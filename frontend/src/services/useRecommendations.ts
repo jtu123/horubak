@@ -6,12 +6,13 @@ import { fullTrackingApi, uploadResumable } from './full-tracking';
 import { sourceUploadKey, withSourceUpload } from './source-upload';
 import { validateVideo } from '../lib';
 import { readVideoDuration } from '../video-metadata';
-import { activeRecommendationJob, recommendationCandidates, recommendationsApi, requireRecommendationSource, watchRecommendationJob } from './recommendations';
+import { analysisRangeError } from '../recommendation-range';
+import { activeRecommendationJob, recommendationCandidates, recommendationInputIdentity, recommendationsApi, requireRecommendationSource, watchRecommendationJob } from './recommendations';
 import type { RecommendationInput, RecommendationJob, RecommendationResult } from './recommendations';
 
 type Operation = 'preparing' | 'upload' | 'start' | 'cancel' | 'resume' | null;
-interface Remote { key: string; source: FullSource | null; upload: UploadSession | null; job: RecommendationJob | null; configured: boolean | null; reason: string | null }
-const initial = (key: string): Remote => ({ key, source: null, upload: null, job: null, configured: null, reason: null });
+interface Remote { key: string; source: FullSource | null; upload: UploadSession | null; job: RecommendationJob | null; configured: boolean | null; reason: string | null; analysisRangeVersion: 0 | 1 }
+const initial = (key: string): Remote => ({ key, source: null, upload: null, job: null, configured: null, reason: null, analysisRangeVersion: 0 });
 const message = (value: unknown) => value instanceof Error ? value.message : '추천 작업을 확인하지 못했어요.';
 function matchesProject(source: FullSource, project: Project) {
   if (source.filename.normalize('NFC') !== project.sourceName.normalize('NFC') || Math.abs(source.duration - project.duration) > .5
@@ -95,6 +96,11 @@ export function useRecommendations(project: Project | undefined, enabled: boolea
   };
   const generate = async (input: RecommendationInput, chosen?: File) => {
     if (!project || !enabled || !supported || remote.key !== key || remote.configured !== true || operationRef.current || loading || activeRecommendationJob(job)) return;
+    if (input.analysisRange) {
+      const invalid = analysisRangeError(input.analysisRange, source?.duration ?? project.duration);
+      if (invalid) { setError(invalid); return; }
+      if (remote.analysisRangeVersion !== 1) { setError('분석 서버가 구간 지정을 지원하지 않아요. 다시 불러온 뒤 확인해 주세요.'); return; }
+    }
     const request = begin(source ? 'start' : 'preparing');
     try {
       let original = source;
@@ -123,8 +129,12 @@ export function useRecommendations(project: Project | undefined, enabled: boolea
       const current = await fullTrackingApi.source(project.id, request.abort.signal);
       if (!current.source || !sameStoredSource(current.source, original)) throw new Error('원본이 변경됐어요. 현재 원본을 다시 불러와 주세요.');
       matchesProject(original, project);
+      if (input.analysisRange) {
+        const invalid = analysisRangeError(input.analysisRange, original.duration);
+        if (invalid) throw new Error(invalid);
+      }
       if (request.current()) setRemote(current => current.key === key ? { ...current, source: original, upload: null } : current);
-      const identity = JSON.stringify([key, original.uploadId, input]);
+      const identity = JSON.stringify([key, original.uploadId, recommendationInputIdentity(input)]);
       if (retryKey.current?.input !== identity) retryKey.current = { input: identity, id: crypto.randomUUID() };
       const next = await recommendationsApi.create(project.id, input, retryKey.current.id, request.abort.signal);
       requireRecommendationSource(next, original);
@@ -138,6 +148,9 @@ export function useRecommendations(project: Project | undefined, enabled: boolea
   };
   const changeJob = async (kind: 'cancel' | 'resume') => {
     if (!project || !enabled || !job || !source || operationRef.current) return;
+    if (kind === 'resume' && job.input.analysisRange && remote.analysisRangeVersion !== 1) {
+      setError('분석 서버가 구간 지정을 지원하지 않아 이 작업을 재개할 수 없어요.'); return;
+    }
     const request = begin(kind);
     try {
       const next = await recommendationsApi[kind](project.id, job.id, request.abort.signal); requireRecommendationSource(next, source);
@@ -153,6 +166,7 @@ export function useRecommendations(project: Project | undefined, enabled: boolea
   const candidates = useMemo(() => usable ? recommendationCandidates(usable.result, usable.job) : [], [usable]);
   return { source, job, candidates, result: usable?.result ?? null, showingPrevious: !!usable && usable.job.id !== job?.id,
     configured: remote.key === key ? remote.configured : null, reason: remote.key === key ? remote.reason : null,
+    analysisRangeVersion: remote.key === key ? remote.analysisRangeVersion : 0,
     loading, resultLoading, operation, error, notice, uploadedBytes, selectedFile, supported,
     generate, cancel: () => changeJob('cancel'), resume: () => changeJob('resume'), stopUpload, reload: () => setReload(value => value + 1) };
 }

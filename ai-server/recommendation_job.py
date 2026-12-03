@@ -9,16 +9,16 @@ import uuid
 from full_tracking_job import JobCancelled, JobInterrupted, Lease, LeaseLost, digest, validate_source
 from full_tracking_store import Conflict
 from recommendation_budget import usage
-from recommendation_config import compatible_configuration, configuration
+from recommendation_config import analysis_range_enabled, compatible_configuration, configuration
 from recommendation_contract import RecommendationInput
 from recommendation_media import collect_media, dependency_evidence
 from recommendation_model import generate
 from recommendation_evaluation import evaluated_result, run_evaluation, retryable_work
 from recommendation_evaluation_media import preserve_media
 from recommendation_scan import BUDGET_STOP_CODES, generate_chunk
+from recommendation_range import CHUNK_SECONDS, analysis_bounds, analysis_windows, range_configuration, validate_range_evidence
 from tracking_worker import TrackingFailure
 
-CHUNK_SECONDS = 300
 ACTIVE = {'queued', 'running', 'cancelling'}
 RETRYABLE = {'PROVIDER_RETRYABLE', 'RESOURCE_BUSY', 'EXECUTION_INTERRUPTED', 'MODEL_RESPONSE_INVALID', 'EVALUATION_INCOMPLETE'}
 PUBLIC = ('id', 'state', 'source', 'input', 'inputHash', 'transcript', 'tracking', 'processedSeconds', 'duration',
@@ -41,10 +41,13 @@ def create_job(store, job_id, source, input_value, transcript=None, tracking=Non
     if source['duration'] < 30:
         raise ValueError('Recommendations require at least 30 seconds')
     normalized = RecommendationInput.model_validate(input_value).model_dump(exclude_none=True)
+    analysis_bounds(source, normalized)
+    if 'analysisRange' in normalized and not analysis_range_enabled():
+        raise TrackingFailure('RECOMMENDATION_RANGE_UNSUPPORTED', '지정 구간 추천이 아직 활성화되지 않았습니다.')
     if 'speech' not in normalized['signals']:
         transcript = None
     plan = {'id': job_id, 'source': source, 'input': normalized, 'transcript': transcript, 'tracking': tracking,
-            'configuration': configuration(), 'createdAt': now()}
+            'configuration': range_configuration(configuration(), normalized), 'createdAt': now()}
     plan['inputHash'] = digest({name: plan[name] for name in ('source', 'input', 'transcript', 'tracking', 'configuration')})
     try:
         store.write_json(key(job_id, 'plan.json'), plan, expected='0')
@@ -55,7 +58,7 @@ def create_job(store, job_id, source, input_value, transcript=None, tracking=Non
         plan = original
     initial = {'id': job_id, **{name: plan[name] for name in ('source', 'input', 'inputHash', 'transcript', 'tracking')},
                'state': 'queued', 'processedSeconds': 0, 'duration': source['duration'], 'chunkSeconds': CHUNK_SECONDS,
-               'completedChunks': 0, 'totalChunks': math.ceil(source['duration'] / CHUNK_SECONDS), 'sourceSha256': None,
+               'completedChunks': 0, 'totalChunks': len(analysis_windows(source, normalized)), 'sourceSha256': None,
                'error': None, 'createdAt': plan['createdAt'], 'updatedAt': plan['createdAt'], 'candidateCount': 0,
                'resultVersion': 0, 'phase': 'queued', 'scanRanges': [], 'analyzedRanges': [], 'failedRanges': [], '_publishedVersions': []}
     try:
@@ -81,14 +84,15 @@ def checkpoint_for(store, plan):
     if not checkpoint:
         return {'inputHash': plan['inputHash'], 'sourceSha256': None, 'manifest': []}, version
     entries = checkpoint.get('manifest')
+    windows = {index: (start, end) for index, start, end in analysis_windows(plan['source'], plan['input'])}
     if (checkpoint.get('inputHash') != plan['inputHash'] or not isinstance(entries, list)
-            or len(entries) > math.ceil(plan['source']['duration'] / CHUNK_SECONDS)):
+            or len(entries) > len(windows)):
         raise ValueError('Recommendation checkpoint changed')
     previous = -1
     for entry in entries:
         index = entry.get('index')
-        if (not isinstance(index, int) or isinstance(index, bool) or not previous < index < math.ceil(plan['source']['duration'] / CHUNK_SECONDS)
-                or entry['start'] != index * CHUNK_SECONDS or entry['end'] != min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
+        if (not isinstance(index, int) or isinstance(index, bool) or not previous < index or index not in windows
+                or (entry['start'], entry['end']) != windows[index]
                 or entry['key'] != key(plan['id'], f'chunks/{index}-{entry["sha256"]}.json')):
             raise ValueError('Invalid recommendation manifest')
         previous = index
@@ -97,7 +101,9 @@ def checkpoint_for(store, plan):
 
 def _configuration_supported(plan):
     try:
-        return compatible_configuration(plan['configuration'], configuration())
+        if 'analysisRange' in plan['input'] and not analysis_range_enabled():
+            return False
+        return compatible_configuration(plan['configuration'], range_configuration(configuration(), plan['input']))
     except TrackingFailure:
         return False
 
@@ -144,8 +150,16 @@ def job_status(store, job_id):
         result['resumeAllowed'] = False
     if checkpoint['sourceSha256'] is not None and result['sourceSha256'] not in (None, checkpoint['sourceSha256']):
         raise ValueError('Recommendation original fingerprint changed')
-    if result['state'] == 'completed' and (result['completedChunks'] != result['totalChunks'] or result['failedRanges']):
-        raise ValueError('Incomplete recommendation marked completed')
+    if result['state'] == 'completed':
+        windows = analysis_windows(plan['source'], plan['input'])
+        expected_ranges = [{'start': start, 'end': end} for _, start, end in windows]
+        actual = checkpoint_progress(checkpoint['manifest'])
+        if (result['totalChunks'] != len(windows) or result['completedChunks'] != len(windows)
+                or actual['completedChunks'] != len(windows) or result['failedRanges'] or actual['failedRanges']
+                or result['scanRanges'] != expected_ranges or result['analyzedRanges'] != expected_ranges
+                or actual['scanRanges'] != expected_ranges or actual['analyzedRanges'] != expected_ranges
+                or result['processedSeconds'] != actual['processedSeconds']):
+            raise ValueError('Incomplete recommendation marked completed')
     return result
 
 
@@ -195,8 +209,14 @@ def _read_chunk(store, plan, checkpoint, entry):
 
 def checkpoint_progress(manifest):
     good = [entry for entry in manifest if entry['errorCode'] is None]
+    scanned = []
+    for entry in manifest:
+        if scanned and scanned[-1][1] == entry['start']:
+            scanned[-1] = (scanned[-1][0], entry['end'])
+        else:
+            scanned.append((entry['start'], entry['end']))
     return {
-        'processedSeconds': max((entry['end'] for entry in manifest), default=0),
+        'processedSeconds': math.fsum(end - start for start, end in scanned),
         'completedChunks': len(good),
         'scanRanges': [{'start': entry['start'], 'end': entry['end']} for entry in manifest],
         'analyzedRanges': [{'start': entry['start'], 'end': entry['end']} for entry in good],
@@ -210,6 +230,12 @@ def candidate_pool(store, plan, checkpoint):
     for entry in checkpoint['manifest']:
         value = _read_chunk(store, plan, checkpoint, entry)
         for candidate in value['candidates']:
+            if 'analysisRange' in plan['input']:
+                left, right = analysis_bounds(plan['source'], plan['input'])
+                validate_range_evidence(candidate['evidence'], left, right)
+                if (not left <= candidate['startSeconds'] < candidate['endSeconds'] <= right
+                        or not 30 - 1e-9 <= candidate['endSeconds'] - candidate['startSeconds'] <= 60 + 1e-9):
+                    raise ValueError('Candidate exceeds the analysis range')
             candidate = dict(candidate)
             if plan['configuration'].get('evaluation'):
                 evidence_ids = {ref['id'] for ref in candidate['evidence']}
@@ -275,6 +301,10 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
         return job_status(store, job_id)
     if current['state'] not in {'queued', 'running'}:
         return current
+    if 'analysisRange' in plan['input'] and not analysis_range_enabled():
+        update_state(store, job_id, {'state': 'failed', 'error': {'code': 'RECOMMENDATION_RANGE_UNSUPPORTED',
+                     'message': '이 실행기는 지정 구간 추천이 활성화되지 않았습니다.'}}, allowed=ACTIVE)
+        return job_status(store, job_id)
     if not _configuration_supported(plan):
         update_state(store, job_id, {'state': 'failed', 'error': {'code': 'CONFIG_CHANGED',
                      'message': '추천 설정이 변경되어 기존 작업을 실행할 수 없습니다.'}}, allowed=ACTIVE)
@@ -347,11 +377,10 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
         update_state(store, job_id, {'sourceSha256': checkpoint['sourceSha256'],
                      **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
         lease.release(); owns = False
-        for index in range(math.ceil(plan['source']['duration'] / CHUNK_SECONDS)):
+        for index, start, end in analysis_windows(plan['source'], plan['input']):
             existing = next((entry for entry in checkpoint['manifest'] if entry['index'] == index), None)
             if existing and verified_chunks[index]['errorCode'] not in RETRYABLE:
                 continue
-            start, end = index * CHUNK_SECONDS, min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
             guard()
             if plan['configuration'].get('coverage'):
                 update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
@@ -370,13 +399,22 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 generation_exhausted = generation_stop is not None
             else:
                 acquire()
-                pack = collect(store, plan['source'], start, end, {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
+                selected = plan['input'].get('analysisRange')
+                config = {**plan['configuration'], 'selectedSignals': plan['input']['signals']}
+                if selected is not None:
+                    config['analysisRange'] = selected
+                pack = collect(store, plan['source'], start, end, config, guard)
+                extra = {'analysis_range': selected} if selected is not None else {}
                 if 'speech' in plan['input']['signals']:
-                    pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end))
-                pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end))
+                    pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end, **extra))
+                pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end, **extra))
+                if selected is not None:
+                    left, right = analysis_bounds(plan['source'], plan['input'])
+                    validate_range_evidence([*pack['evidence'], *pack['observations']], left, right)
                 guard(); release()
                 update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
                 error_code = None
+                stop_error = None
                 try:
                     candidates = recommend(store, plan, pack, start, end, guard)
                 except TrackingFailure as error:
@@ -385,7 +423,9 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                         generation_stop = error.code
                         break
                     if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'}:
-                        raise
+                        if selected is None:
+                            raise
+                        stop_error = error
                     error_code = error.code
                     candidates = []
                 observations = pack['observations']
@@ -410,6 +450,8 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
             update_state(store, job_id, {'phase': 'evidence', **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
             if generation_exhausted:
                 break
+            if not plan['configuration'].get('coverage') and stop_error is not None:
+                raise stop_error
         guard()
         evaluation_incomplete = False
         if plan['configuration'].get('evaluation'):
@@ -435,7 +477,9 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 publish(store, plan, checkpoint, run_id, lambda: guard(check_deadline=False))
             except Exception:
                 pass
-        terminal = 'paused' if error.code == 'RESOURCE_BUSY' else 'partial' if checkpoint['manifest'] else 'failed'
+        analyzed = any(entry['errorCode'] is None for entry in checkpoint['manifest'])
+        partial = (analyzed or bool(candidate_pool(store, plan, checkpoint))) if 'analysisRange' in plan['input'] else bool(checkpoint['manifest'])
+        terminal = 'paused' if error.code == 'RESOURCE_BUSY' else 'partial' if partial else 'failed'
         update_state(store, job_id, {'state': terminal, 'error': {'code': error.code, 'message': error.message}}, run_id=run_id, allowed=ACTIVE)
     except Exception:
         update_state(store, job_id, {'state': 'failed', 'error': {'code': 'RECOMMENDATION_FAILED', 'message': '추천 원본·근거·결과를 처리하지 못했습니다.'}}, run_id=run_id, allowed=ACTIVE)

@@ -14,6 +14,7 @@ from full_tracking_engine_process import process_options
 from full_tracking_engine_media import scaled_dimensions
 from full_tracking_job import digest
 from recommendation_config import TRACK_EVIDENCE_LIMIT
+from recommendation_range import analysis_bounds, context_bounds, excerpt_bounds
 from tracking_worker import TrackingFailure, trusted_loopback_source
 
 
@@ -213,13 +214,18 @@ def extract_video(url, source, start, end, heartbeat):
 def collect_media(store, source, start, end, config, heartbeat):
     import cv2
     samples = config['framesPerWindow']
-    left, right = max(0., start - 60), min(source['duration'], end + 60)
+    selected = config.get('analysisRange')
+    left, right = context_bounds(source, start, end, selected)
     parts, evidence, observations = [], [], []
     with store.source_url(source) as (url, _):
         frames = iter_recommendation_frames(url, left, right, source, samples, heartbeat)
         try:
             for stamp, display_end, frame in frames:
                 heartbeat()
+                if selected is not None:
+                    stamp, display_end = max(left, stamp), min(right, display_end)
+                    if stamp >= display_end:
+                        continue
                 ok, image = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 65])
                 if not ok or image.nbytes > 256 * 1024:
                     raise TrackingFailure('RESULT_LIMIT', '추천 프레임이 처리 한도를 초과했습니다.')
@@ -233,8 +239,7 @@ def collect_media(store, source, start, end, config, heartbeat):
             frames.close()
         if not parts:
             raise TrackingFailure('NO_VISUAL_EVIDENCE', '추천할 원본 화면을 읽지 못했습니다.')
-        excerpt_start = max(0., (start + end - 20) / 2)
-        excerpt_end = min(source['duration'], excerpt_start + 20)
+        excerpt_start, excerpt_end = excerpt_bounds(source, start, end, 20, selected)
         if 'video' in config['capabilities']:
             payload = extract_video(url, source, excerpt_start, excerpt_end, heartbeat)
             identity = 'video-' + digest({'source': source, 'start': excerpt_start, 'end': excerpt_end,
@@ -246,8 +251,7 @@ def collect_media(store, source, start, end, config, heartbeat):
         if 'audio' in config['capabilities'] and {'speech', 'music'}.intersection(config.get('selectedSignals', ['speech', 'visual'])):
             try:
                 metadata = probe_audio(url, source['duration'], heartbeat)
-                audio_start = max(0., (start + end - config['audioSeconds']) / 2)
-                audio_end = min(source['duration'], audio_start + config['audioSeconds'])
+                audio_start, audio_end = excerpt_bounds(source, start, end, config['audioSeconds'], selected)
                 with tempfile.TemporaryDirectory(prefix='horubak-rec-') as temporary:
                     path = Path(temporary) / 'evidence.wav'
                     extract_audio(url, metadata, audio_start, audio_end, path, heartbeat)
@@ -268,7 +272,8 @@ def collect_media(store, source, start, end, config, heartbeat):
 
 def collect_event_media(store, source, ranges, config, heartbeat):
     """Observe every supplied interval directly, without a central-window sample."""
-    if not 1 <= len(ranges) <= 2 or any(not 0 <= left < right <= source['duration'] or right - left > 20.001
+    lower, upper = analysis_bounds(source, {'analysisRange': config['analysisRange']} if config.get('analysisRange') is not None else {})
+    if not 1 <= len(ranges) <= 2 or any(not lower <= left < right <= upper or right - left > 20.001
                                       for left, right in ranges):
         raise ValueError('Unbounded continuous recommendation media')
     parts, evidence, observations = [], [], []
@@ -308,7 +313,7 @@ def collect_event_media(store, source, ranges, config, heartbeat):
     return {'parts': parts, 'evidence': evidence, 'observations': observations}
 
 
-def dependency_evidence(store, source, reference, kind, start, end, *, context_seconds=60):
+def dependency_evidence(store, source, reference, kind, start, end, analysis_range=None, *, context_seconds=60):
     if reference is None:
         return []
     import full_stt_job
@@ -320,7 +325,10 @@ def dependency_evidence(store, source, reference, kind, start, end, *, context_s
             or plan['source'] != source):
         raise TrackingFailure('DEPENDENCY_CHANGED', '같은 원본의 완료된 전사·추적 결과가 필요합니다.')
     chunk = module.CHUNK_SECONDS
-    left, right = max(0., start - context_seconds), min(source['duration'], end + context_seconds)
+    lower, upper = analysis_bounds(source, {'analysisRange': analysis_range} if analysis_range is not None else {})
+    if not lower <= start < end <= upper:
+        raise ValueError('Dependency request exceeds the analysis range')
+    left, right = max(lower, start - context_seconds), min(upper, end + context_seconds)
     read_left = max(0., left - .5) if kind != 'speech' and context_seconds == 0 else left
     output, track_groups = [], []
     for index in range(int(read_left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
@@ -329,6 +337,10 @@ def dependency_evidence(store, source, reference, kind, start, end, *, context_s
             raise TrackingFailure('DEPENDENCY_CHANGED', '의존 분석의 불변 구간을 읽지 못했습니다.')
         if kind == 'speech':
             for item in window['segments']:
+                # Stored STT segments have text but no word timings. A crossing
+                # segment cannot be clipped without transmitting outside words.
+                if analysis_range is not None and not left <= item['startSeconds'] < item['endSeconds'] <= right:
+                    continue
                 if item['startSeconds'] < right and item['endSeconds'] > left:
                     description = item['text'] if len(item['text']) <= 1000 else item['text'][:970] + ' … (표시용 발췌)'
                     output.append({'id': f'speech-{reference["jobId"]}-{item["segmentIndex"]}', 'kind': kind,

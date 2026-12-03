@@ -105,7 +105,7 @@ def public_error(error):
     if isinstance(error, (ValueError, KeyError)):
         failure('RECOMMENDATION_INVALID', '추천 입력·원본·작업 정보를 확인해 주세요.', 422)
     if isinstance(error, TrackingFailure):
-        failure(error.code, error.message, 503 if error.code in {'RECOMMENDATION_DISABLED', 'RECOMMENDATION_NOT_CONFIGURED', 'TOOLS_UNAVAILABLE'} else 409)
+        failure(error.code, error.message, 503 if error.code in {'RECOMMENDATION_DISABLED', 'RECOMMENDATION_NOT_CONFIGURED', 'RECOMMENDATION_RANGE_UNSUPPORTED', 'TOOLS_UNAVAILABLE'} else 409)
     failure('RECOMMENDATION_STORAGE_FAILED', '추천 저장소 또는 실행 서버에 연결하지 못했습니다.')
 
 
@@ -122,6 +122,8 @@ def create_recommendation_router():
             ready = readiness()
             if not ready['configured']:
                 failure('RECOMMENDATION_NOT_CONFIGURED', ready['reason'])
+            if value.input.analysisRange is not None and ready.get('analysisRangeVersion') != 1:
+                failure('RECOMMENDATION_RANGE_UNSUPPORTED', '이 실행 구성은 지정 구간 추천을 지원하지 않습니다.')
             return jobs.create_job(configured_store(), str(value.jobId), value.source.model_dump(mode='json'),
                                    value.input.model_dump(exclude_none=True), value.transcript.model_dump(mode='json') if value.transcript else None,
                                    value.tracking.model_dump(mode='json') if value.tracking else None)

@@ -4,6 +4,9 @@ import { activeRecommendationJob } from '../services/recommendations';
 import type { RecommendationInput } from '../services/recommendations';
 import type { useRecommendations } from '../services/useRecommendations';
 import { formatSize, formatTime } from '../lib';
+import { analysisBounds, formatAnalysisTimecode, readAnalysisRange } from '../recommendation-range';
+import type { AnalysisRangeDraft } from '../recommendation-range';
+import { RecommendationRange } from './RecommendationRange';
 import './recommendation-panel.css';
 
 const stateLabels = { queued: '추천 대기', running: '추천 분석 중', cancelling: '중단 요청 중', cancelled: '추천 중단됨', interrupted: '실행 중단됨',
@@ -16,19 +19,30 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
   const [focus, setFocus] = useState(project.contentProfile?.focus ?? '');
   const [signals, setSignals] = useState<ContentSignal[]>(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']);
   const [count, setCount] = useState(5); const file = useRef<HTMLInputElement>(null);
+  const [rangeDraft, setRangeDraft] = useState<AnalysisRangeDraft>({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) });
   const callback = useRef(onSourceReady); callback.current = onSourceReady;
   useEffect(() => { if (state.source) callback.current?.(state.source.uploadId); }, [project.id, state.source?.uploadId]);
   useEffect(() => { setPurpose(project.contentProfile?.purpose ?? '핵심 내용을 이해할 수 있는 하이라이트'); setFocus(project.contentProfile?.focus ?? '');
-    setSignals(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']); setCount(5); }, [project.id]);
+    setSignals(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']); setCount(5);
+    setRangeDraft({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) }); }, [project.id]);
   if (project.source === 'sample') return null;
   const active = activeRecommendationJob(state.job); const busy = state.loading || state.operation !== null;
+  const sourceDuration = state.source?.duration ?? project.duration;
+  const jobRange = state.job ? analysisBounds(state.job.input.analysisRange, state.job.duration) : null;
+  const draft = active && state.job ? { mode: state.job.input.analysisRange ? 'custom' as const : 'all' as const,
+    start: formatAnalysisTimecode(jobRange!.start), end: formatAnalysisTimecode(jobRange!.end) } : rangeDraft;
+  const selected = readAnalysisRange(draft, sourceDuration);
+  const rangeSupported = state.analysisRangeVersion === 1;
+  const rangeValid = !selected.error && (draft.mode === 'all' || rangeSupported);
   const valid = purpose.trim().length > 0 && signals.some(signal => signal === 'visual' || signal === 'screen');
   const disabled = !enabled || !state.supported || state.configured !== true || busy || active;
   const generate = (chosen?: File) => {
-    const value: RecommendationInput = { purpose: purpose.trim(), ...(focus.trim() ? { focus: focus.trim() } : {}), signals, targetCount: count };
+    if (disabled || !valid || !rangeValid) return;
+    const value: RecommendationInput = { purpose: purpose.trim(), ...(focus.trim() ? { focus: focus.trim() } : {}), signals, targetCount: count,
+      ...(selected.range ? { analysisRange: selected.range } : {}) };
     onInput?.(value); void state.generate(value, chosen);
   };
-  const submit = () => { if (!state.source && !state.selectedFile) file.current?.click(); else generate(); };
+  const submit = () => { if (disabled || !valid || !rangeValid) return; if (!state.source && !state.selectedFile) file.current?.click(); else generate(); };
   const rangeSeconds = (values: Array<{ start: number; end: number }>) => values.reduce((sum, range) => sum + range.end - range.start, 0);
   return <section className="recommendation-panel" aria-label="목적 기반 추천" aria-busy={busy}>
     <div className="recommendation-fields">
@@ -36,21 +50,25 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       <label>관심 대상 <span className="muted">선택</span><input maxLength={200} value={focus} disabled={busy || active} onChange={event => setFocus(event.target.value)} placeholder="인물, 동작, 주제" /></label>
       <label>후보 수<select value={count} disabled={busy || active} onChange={event => setCount(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}개</option>)}</select></label>
     </div>
+    <RecommendationRange value={draft} duration={sourceDuration} supported={rangeSupported} disabled={busy || active} onChange={setRangeDraft} />
     <fieldset className="recommendation-signals" disabled={busy || active}><legend>활용할 근거</legend>{signalLabels.map(signal => <label key={signal.value}><input type="checkbox" checked={signals.includes(signal.value)} onChange={event => setSignals(current => event.target.checked ? [...current, signal.value] : current.filter(value => value !== signal.value))} />{signal.label}</label>)}</fieldset>
     {!valid && <p className="field-error">제작 목적과 장면 또는 화면 근거를 선택해 주세요.</p>}
-    <input ref={file} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" aria-label="추천할 원본 파일" disabled={disabled || !valid}
+    <input ref={file} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" aria-label="추천할 원본 파일" disabled={disabled || !valid || !rangeValid}
       onChange={event => { const chosen = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (chosen) generate(chosen); }} />
-    <div className="recommendation-actions"><button type="button" className="btn primary" disabled={disabled || !valid} onClick={submit}>{state.operation === 'upload' ? '원본 업로드 중…' : state.operation === 'preparing' ? '원본 확인 중…' : state.operation === 'start' ? '추천 시작 중…' : 'AI 추천 받기'}</button>
-      <span className="muted">후보 30~60초</span><button type="button" className="text-link" disabled={!enabled || busy} onClick={state.reload}>다시 불러오기</button></div>
+    <div className="recommendation-actions"><button type="button" className="btn primary" disabled={disabled || !valid || !rangeValid} onClick={submit}>{state.operation === 'upload' ? '원본 업로드 중…' : state.operation === 'preparing' ? '원본 확인 중…' : state.operation === 'start' ? '추천 시작 중…' : 'AI 추천 받기'}</button>
+      <span className="muted">후보 30~{selected.range ? Math.min(60, Number((selected.range.endSeconds - selected.range.startSeconds).toFixed(3))) : 60}초</span><button type="button" className="text-link" disabled={!enabled || busy} onClick={state.reload}>다시 불러오기</button></div>
     {!enabled ? <p className="muted">로그인 후 추천을 사용할 수 있어요.</p> : state.configured === false ? <p className="muted">{state.reason ?? '추천 분석 서버의 연결을 준비하고 있어요.'}</p> : null}
     {!state.supported && <p className="field-error">30초~10시간, 최대 4GiB의 MP4·MOV 원본을 지원합니다.</p>}
     {state.source && <p className="muted">{state.source.filename} · 서버 원본 사용</p>}
     {state.operation === 'upload' && state.selectedFile && <div className="recommendation-progress"><span>{formatSize(state.uploadedBytes)} / {formatSize(state.selectedFile.size)}</span><progress aria-label="추천 원본 업로드 진행" value={state.uploadedBytes} max={state.selectedFile.size} /><button type="button" className="text-link" onClick={state.stopUpload}>원본 전송 중단</button></div>}
-    {state.job && <div className="recommendation-progress"><strong role="status">{stateLabels[state.job.state]}</strong><span>근거 조사 {formatTime(rangeSeconds(state.job.scanRanges))} · 분석 성공 {formatTime(rangeSeconds(state.job.analyzedRanges))} / {formatTime(state.job.duration)}</span>
-      <progress aria-label="추천 분석 완료 범위" value={rangeSeconds(state.job.analyzedRanges)} max={state.job.duration} />
+    {state.job && jobRange && <div className="recommendation-progress" data-recommendation-job-id={state.job.id} data-result-version={state.job.resultVersion}
+      data-analysis-start={jobRange.start} data-analysis-end={jobRange.end} data-analysis-duration={jobRange.end - jobRange.start}><strong role="status">{stateLabels[state.job.state]}</strong>
+      <span className="recommendation-job-range">분석 범위 {state.job.input.analysisRange ? `${formatAnalysisTimecode(jobRange.start)}–${formatAnalysisTimecode(jobRange.end)}` : '전체 원본'}</span>
+      <span>근거 조사 {formatTime(rangeSeconds(state.job.scanRanges))} · 분석 성공 {formatTime(rangeSeconds(state.job.analyzedRanges))} / {formatTime(jobRange.end - jobRange.start)}</span>
+      <progress aria-label="추천 분석 완료 범위" value={rangeSeconds(state.job.analyzedRanges)} max={jobRange.end - jobRange.start} />
       {state.job.failedRanges.length > 0 && <p className="muted">분석하지 못한 구간 {state.job.failedRanges.length}개</p>}
       {active && <button type="button" className="text-link" disabled={busy || state.job.state === 'cancelling'} onClick={() => void state.cancel()}>추천 중단</button>}
-      {state.job.resumeAllowed && <button type="button" className="btn secondary" disabled={busy || state.configured !== true} onClick={() => void state.resume()}>저장된 지점부터 재개</button>}
+      {state.job.resumeAllowed && <button type="button" className="btn secondary" disabled={busy || state.configured !== true || !!state.job.input.analysisRange && !rangeSupported} onClick={() => void state.resume()}>저장된 지점부터 재개</button>}
       {state.job.error && <p className="field-error">{state.job.error.message}</p>}</div>}
     {state.showingPrevious && <p className="muted">새 추천을 분석하는 동안 이전 후보를 표시합니다.</p>}
     {state.result?.evaluation && <div className="recommendation-evaluation" aria-label="표시한 후보 평가" role="status">

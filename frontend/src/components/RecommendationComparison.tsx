@@ -1,5 +1,6 @@
 import type { Candidate } from '../types';
 import { formatTime } from '../lib';
+import { analysisBounds, formatAnalysisTimecode } from '../recommendation-range';
 import { comparisonReferenceKey } from '../services/recommendation-comparison';
 import type { useRecommendationComparison } from '../services/useRecommendationComparison';
 import type { RecommendationJob } from '../services/recommendations';
@@ -7,6 +8,11 @@ import './recommendation-comparison.css';
 
 const stateLabels = { queued: '추천 대기', running: '분석 중', cancelling: '중단 요청 중', cancelled: '중단됨', interrupted: '실행 중단',
   failed: '실패', completed: '완료', partial: '일부 분석', paused: '일시중지' };
+
+function rangeLabel(job: RecommendationJob) {
+  const bounds = analysisBounds(job.input.analysisRange, job.duration);
+  return `${job.input.analysisRange ? '구간 지정' : '전체 원본'} · ${formatAnalysisTimecode(bounds.start)}–${formatAnalysisTimecode(bounds.end)}`;
+}
 
 export function RecommendationComparison({ state, currentJob, disabled, onPreview, onAdopt }: {
   state: ReturnType<typeof useRecommendationComparison>; currentJob: RecommendationJob | null; disabled: boolean;
@@ -38,16 +44,17 @@ export function RecommendationComparison({ state, currentJob, disabled, onPrevie
           <label>그룹 {index === 0 ? 'A' : 'B'}<select aria-label={'그룹 ' + (index === 0 ? 'A' : 'B') + ' 결과'} value={key}
             disabled={state.loading || state.saving || index === 1 && !state.draft[0]} onChange={event => state.select(index, event.target.value)}>
             <option value="" disabled={!!reference}>결과 선택</option>
-            {[...options].map(([optionKey, option]) => <option key={optionKey} value={optionKey}>{option.job.input.purpose} · 결과 v{option.resultVersion}</option>)}
+            {[...options].map(([optionKey, option]) => <option key={optionKey} value={optionKey}>{option.job.input.purpose} · 결과 v{option.resultVersion} · {rangeLabel(option.job)}</option>)}
           </select></label>
           {group?.job && <><h3>{group.job.input.purpose}</h3><p className="muted">결과 v{group.reference.resultVersion} · {stateLabels[group.job.state]}</p>
+            <p className="muted">분석 범위 {rangeLabel(group.job)}</p>
             <details><summary>작업 정보</summary><p className="muted">{group.reference.jobId}</p></details></>}
           {group?.error && <p className="field-error" role="alert">{group.error}</p>}
           {reference && !group && <p className="muted" role="status">저장된 결과를 불러오는 중…</p>}
           {group?.result?.evaluation && <p className="muted">평가 {group.result.evaluation.coverage.evaluated}/{group.result.evaluation.coverage.total}개 · 중복 정리 {group.result.evaluation.coverage.duplicates}개</p>}
           {group?.result?.emptyReason && <p className="muted">{group.result.emptyReason}</p>}
           {!reference && pending && index === state.draft.length && <><h3>{pending.input.purpose}</h3>
-            <p className="muted" role="status">{stateLabels[pending.state]}</p>{pending.error && <p className="field-error">{pending.error.message}</p>}</>}
+            <p className="muted" role="status">{stateLabels[pending.state]}</p><p className="muted">분석 범위 {rangeLabel(pending)}</p>{pending.error && <p className="field-error">{pending.error.message}</p>}</>}
           {group?.candidates.map(candidate => <div className="recommendation-comparison-candidate" key={candidate.id}>
             <p className="muted">{candidate.assessment?.rank ? '추천 ' + candidate.assessment.rank + '위' : '미평가'}{candidate.score !== null && candidate.score !== undefined ? ' · ' + candidate.score + '점' : ''}</p>
             <h4>{candidate.title}</h4><p>{candidate.summary}</p>

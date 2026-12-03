@@ -1,6 +1,7 @@
 """Continuous purpose-event discovery and independent source-video verification."""
 import json
 import copy
+from decimal import Decimal
 from typing import Literal
 
 import httpx
@@ -15,6 +16,7 @@ from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import preserve_media
 from recommendation_media import collect_event_media, dependency_evidence
 from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
+from recommendation_range import analysis_bounds, validate_range_evidence
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
@@ -106,9 +108,22 @@ class VerificationResponse(BaseModel):
         return self
 
 
-def scan_spans(start, end, duration):
+def scan_spans(start, end, duration, analysis_range=None):
     if not 0 <= start < end <= duration:
         raise ValueError('Invalid scan range')
+    if analysis_range is not None:
+        lower, upper = analysis_bounds({'duration': duration}, {'analysisRange': analysis_range})
+        if not lower <= start < end <= upper:
+            raise ValueError('Scan window exceeds the analysis range')
+        left = max(Decimal(str(lower)), Decimal(str(start)) - 5)
+        right = min(Decimal(str(upper)), Decimal(str(end)) + 5)
+        spans = []
+        while left < right:
+            spans.append((float(left), float(min(right, left + 20))))
+            if left + 20 >= right:
+                break
+            left += 15
+        return spans
     left, right = max(0., start - 5), min(duration, end + 5)
     spans = []
     cursor = left
@@ -124,9 +139,17 @@ def event_owned(start, end, owner_start, owner_end):
     return owner_start <= (start + end) / 2 < owner_end
 
 
-def candidate_bounds(start, end, duration):
+def candidate_bounds(start, end, duration, analysis_range=None):
     if not 0 <= start < end <= duration or duration < 30:
         raise ValueError('Invalid purpose event')
+    if analysis_range is not None:
+        lower, upper = analysis_bounds({'duration': duration}, {'analysisRange': analysis_range})
+        if not lower <= start < end <= upper:
+            raise ValueError('Purpose event exceeds the analysis range')
+        first, last, observed_start, observed_end = [Decimal(str(value)) for value in (lower, upper, start, end)]
+        length = min(Decimal(30), last - first)
+        left = max(first, min(last - length, (observed_start + observed_end - length) / 2))
+        return float(left), float(left + length)
     left = round(max(0., min(duration - 30, (start + end) / 2 - 15)), 9)
     return left, round(left + 30, 9)
 
@@ -138,10 +161,15 @@ def _text(value, maximum):
     return result
 
 
-def _validate_event_evidence(row, evidence, duration):
+def _validate_event_evidence(row, evidence, duration, analysis_range=None):
     start, end = row.eventStartSeconds, row.eventEndSeconds
     if not 0 <= start < end <= duration:
         raise ValueError('Invalid purpose-event time')
+    tolerance = .000001
+    if analysis_range is not None:
+        lower, upper = analysis_bounds({'duration': duration}, {'analysisRange': analysis_range})
+        validate_range_evidence([*evidence, {'start': start, 'end': end}], lower, upper)
+        tolerance = 0
     by_id = {item['id']: item for item in evidence}
     ids = row.evidenceIds
     if len(ids) != len(set(ids)) or any(identity not in by_id for identity in ids):
@@ -151,23 +179,23 @@ def _validate_event_evidence(row, evidence, duration):
         raise ValueError('Purpose event requires actual continuous video evidence')
     cursor = start
     for left, right in videos:
-        if left <= cursor + .000001 and right > cursor:
+        if left <= cursor + tolerance and right > cursor:
             cursor = right
-    if cursor <= start or cursor + .000001 < end:
+    if cursor <= start or cursor + tolerance < end:
         raise ValueError('Purpose event is outside continuous video evidence')
 
 
-def _event(value, evidence, duration):
+def _event(value, evidence, duration, analysis_range=None):
     row = Event.model_validate(value)
-    _validate_event_evidence(row, evidence, duration)
+    _validate_event_evidence(row, evidence, duration, analysis_range)
     start, end, ids = row.eventStartSeconds, row.eventEndSeconds, row.evidenceIds
     return {'eventStartSeconds': start, 'eventEndSeconds': end, 'title': _text(row.title, 150),
             'observation': _text(row.observation, 1000), 'reason': _text(row.reason, 1000), 'evidenceIds': ids}
 
 
-def _observation(value, evidence, duration):
+def _observation(value, evidence, duration, analysis_range=None):
     row = Observation.model_validate(value)
-    _validate_event_evidence(row, evidence, duration)
+    _validate_event_evidence(row, evidence, duration, analysis_range)
     return {**row.model_dump(), 'subject': _text(row.subject, 120), 'action': _text(row.action, 240),
             'outcome': _text(row.outcome, 240),
             'uncertainty': _text(row.uncertainty, 160) if row.uncertainty.strip(_PUBLIC_WHITESPACE) else ''}
@@ -193,10 +221,19 @@ def response_schema(schema, extra, evidence=None):
 
 def request(store, plan, pack, schema, instruction, extra, fps, guard):
     config = plan['configuration']
+    selected = plan['input'].get('analysisRange')
+    if selected is not None:
+        lower, upper = analysis_bounds(plan['source'], plan['input'])
+        validate_range_evidence([*pack['evidence'], *pack.get('observations', [])], lower, upper)
+        by_id = {ref['id'] for ref in pack['evidence']}
+        if any(part['id'] not in by_id for part in pack['parts']):
+            raise TrackingFailure('EVIDENCE_OUT_OF_RANGE', '추천 미디어의 범위 근거를 확인하지 못했습니다.')
     api_key, model = gemini_settings()
     if model != config['model']:
         raise TrackingFailure('CONFIG_CHANGED', '추천 모델 설정이 변경됐습니다.')
     payload = {'sourceDuration': plan['source']['duration'], 'evidence': pack['evidence'], **extra}
+    if selected is not None:
+        payload['analysisRange'] = selected
     if schema is not ScanResponse:
         payload.update(purpose=plan['input']['purpose'], focus=plan['input'].get('focus', ''))
     encoded = json.dumps(payload, ensure_ascii=False)
@@ -275,20 +312,30 @@ def _save(store, path, fingerprint, value, guard):
 
 def _dependency_refs(store, plan, left, right):
     refs = []
+    selected = plan['input'].get('analysisRange')
+    extra = {'analysis_range': selected} if selected is not None else {}
     if 'speech' in plan['input']['signals']:
-        speech = dependency_evidence(store, plan['source'], plan['transcript'], 'speech', left, right)
+        speech = dependency_evidence(store, plan['source'], plan['transcript'], 'speech', left, right, **extra)
         refs.extend(ref for ref in speech if left <= ref['start'] < ref['end'] <= right)
     if plan.get('tracking'):
-        refs.extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', left, right, context_seconds=0))
+        refs.extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', left, right, context_seconds=0, **extra))
     return refs
 
 
 def _collect(store, plan, ranges, guard, acquire, release):
+    selected = plan['input'].get('analysisRange')
+    config = {**plan['configuration'], 'selectedSignals': plan['input']['signals']}
+    if selected is not None:
+        config['analysisRange'] = selected
+        lower, upper = analysis_bounds(plan['source'], plan['input'])
+        validate_range_evidence([{'start': left, 'end': right} for left, right in ranges], lower, upper)
     acquire()
     try:
         pack = collect_event_media(store, plan['source'], ranges,
-            {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
+            config, guard)
         pack['evidence'].extend(_dependency_refs(store, plan, ranges[0][0], ranges[-1][1]))
+        if selected is not None:
+            validate_range_evidence([*pack['evidence'], *pack['observations']], lower, upper)
         return pack
     finally:
         release()
@@ -303,6 +350,9 @@ def source_fingerprint(plan, source_sha256):
                                   ('model', 'profileVersion', 'capabilities', 'coverage', 'promptVersion', 'thinkingLevel',
                                    'maxInputTokens', 'maxOutputTokens', 'evidenceVersion', 'trackEvidenceLimit')},
                    'mediaVersion': 'continuous-640px-8fps-actual-track-intervals-v1',
+                   **({'analysisRange': plan['input']['analysisRange'],
+                       'analysisRangeVersion': config.get('analysisRangeVersion')}
+                      if 'analysisRange' in plan['input'] else {}),
                    'instruction': SCAN_INSTRUCTION, 'schema': ScanResponse.model_json_schema()})
 
 
@@ -381,9 +431,10 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                           'matchSchema': MatchResponse.model_json_schema(), 'scanSchema': ScanResponse.model_json_schema(),
                           'verificationSchema': VerificationResponse.model_json_schema()})
     neutral_fingerprint = source_fingerprint(plan, source_sha256)
+    selected = plan['input'].get('analysisRange')
     all_events, observations, errors_found = [], [], []
     provider_failures = _ProviderFailures()
-    for span_index, (left, right) in enumerate(scan_spans(start, end, plan['source']['duration'])):
+    for span_index, (left, right) in enumerate(scan_spans(start, end, plan['source']['duration'], selected)):
         guard()
         _dependency_refs(store, plan, left, right)
         span_fingerprint = digest({'input': neutral_fingerprint, 'range': [left, right]})
@@ -395,7 +446,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             try:
                 response = model_request(store, plan, pack, ScanResponse, SCAN_INSTRUCTION,
                                          {'scanRange': {'start': left, 'end': right}}, 4, guard)
-                events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration']) for row in response.events]
+                events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration'], selected) for row in response.events]
             except TrackingFailure as error:
                 record_failure(store, plan, 'discovery.request', error, context={'scanRange': {'start': left, 'end': right}})
                 errors_found.append(error.code)
@@ -408,6 +459,12 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                 continue
             saved = {'events': events, 'observations': pack['observations'], 'range': {'start': left, 'end': right}}
             saved = _save_source(store, path, span_fingerprint, saved, guard)
+        if selected is not None:
+            lower, upper = analysis_bounds(plan['source'], plan['input'])
+            validate_range_evidence([*saved['observations'],
+                                    *[{'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']} for event in saved['events']]], left, right)
+            if saved['range'] != {'start': left, 'end': right}:
+                raise ValueError('Cached source observation scope changed')
         provider_failures.success()
         observations.extend(saved['observations'])
         for event in saved['events']:
@@ -422,19 +479,20 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
     stop_reason = None
     for event in matched:
         guard()
-        left, right = candidate_bounds(event['eventStartSeconds'], event['eventEndSeconds'], plan['source']['duration'])
+        left, right = candidate_bounds(event['eventStartSeconds'], event['eventEndSeconds'], plan['source']['duration'], selected)
         identity = digest({'fingerprint': fingerprint, 'event': event, 'candidate': [left, right]})
         path = _cache_path(plan, index, 'verified', identity)
         saved = _read(store, path, identity)
         if saved is None:
-            ranges = [(left, left + 15), (left + 15, right)]
+            middle = float((Decimal(str(left)) + Decimal(str(right))) / 2) if selected is not None else left + 15
+            ranges = [(left, middle), (middle, right)]
             pack = _collect(store, plan, ranges, guard, acquire, release)
             response = None
             try:
                 response = model_request(store, plan, pack, VerificationResponse, VERIFY_INSTRUCTION,
                                          {'candidateRange': {'start': left, 'end': right},
                                           'eventRange': {'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']}}, 3, guard)
-                verified = _event(response.event.model_dump(), pack['evidence'], plan['source']['duration']) if response.matchesPurpose and response.event else None
+                verified = _event(response.event.model_dump(), pack['evidence'], plan['source']['duration'], selected) if response.matchesPurpose and response.event else None
                 if verified and (verified['eventStartSeconds'] < left or verified['eventEndSeconds'] > right
                         or min(verified['eventEndSeconds'], event['eventEndSeconds']) <= max(verified['eventStartSeconds'], event['eventStartSeconds'])):
                     raise ValueError('Verified purpose event changed')
@@ -463,6 +521,11 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                     descriptors = preserve_media(store, plan, source_sha256, pack, [candidate], guard)
             saved = {'candidate': candidate, 'media': descriptors}
             _save(store, path, identity, saved, guard)
+        if selected is not None and saved['candidate']:
+            candidate = saved['candidate']
+            lower, upper = analysis_bounds(plan['source'], plan['input'])
+            validate_range_evidence([*candidate['evidence'],
+                                    {'start': candidate['startSeconds'], 'end': candidate['endSeconds']}], lower, upper)
         provider_failures.success()
         if saved['candidate'] and saved['candidate']['id'] not in candidate_ids and len(candidates) < 5:
             candidate_ids.add(saved['candidate']['id'])

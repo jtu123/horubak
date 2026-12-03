@@ -35,4 +35,18 @@ describe('purpose comparison groups', () => {
       expect(html).toContain(status === 'failed' ? '실패' : '중단됨');
     }
   });
+  it('keeps each saved group range frozen while C uses a different range, including fractional source times', () => {
+    const a = { ...job, id: 'A', duration: 600, input: { ...job.input, purpose: '동점골', analysisRange: { startSeconds: 150.001, endSeconds: 200.001 } } };
+    const b = { ...job, id: 'B', duration: 600, input: { ...job.input, purpose: '선방' } };
+    const groups = [a, b].map(value => ({ reference: { jobId: value.id, resultVersion: 1 }, job: value, result: null, candidates: [], error: '' }));
+    const currentJob = { ...job, id: 'C', state: 'running' as const, input: { ...job.input, purpose: '새 목적', analysisRange: { startSeconds: 420, endSeconds: 480 } } };
+    const html = renderToStaticMarkup(<RecommendationComparison state={state({ history: [a, b], draft: groups.map(group => group.reference), groups })}
+      currentJob={currentJob} disabled={false} onPreview={() => {}} onAdopt={() => {}} />);
+    const aPanel = html.match(/aria-label="후보 그룹 A"[\s\S]*?<\/article>/)![0];
+    const bPanel = html.match(/aria-label="후보 그룹 B"[\s\S]*?<\/article>/)![0];
+    expect(aPanel).toContain('분석 범위 구간 지정 · 02:30.001–03:20.001');
+    expect(bPanel).toContain('분석 범위 전체 원본 · 00:00–10:00');
+    expect(aPanel + bPanel).not.toContain('07:00–08:00');
+    expect(html).toContain('새 목적');
+  });
 });
