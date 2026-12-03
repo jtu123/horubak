@@ -3,8 +3,13 @@ import math
 import os
 
 from tracking_worker import TrackingFailure
+from recommendation_range import ANALYSIS_RANGE_VERSION
 
 TRACK_EVIDENCE_LIMIT = 24
+
+
+def analysis_range_enabled():
+    return os.getenv('RECOMMENDATION_ANALYSIS_RANGE_ENABLED', '').lower() == 'true'
 
 
 def _number(name, low, high, integer=False):
@@ -48,6 +53,8 @@ def readiness():
         config = configuration()
         if not os.getenv('GEMINI_API_KEY', '').strip():
             raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 서버의 모델 연결 설정이 준비되지 않았습니다.')
-        return {'configured': True, 'reason': None, **{key: config[key] for key in ('model', 'profileVersion', 'capabilities')}}
+        return {'configured': True, 'reason': None,
+                'analysisRangeVersion': ANALYSIS_RANGE_VERSION if analysis_range_enabled() else 0,
+                **{key: config[key] for key in ('model', 'profileVersion', 'capabilities')}}
     except TrackingFailure as error:
-        return {'configured': False, 'reason': error.message}
+        return {'configured': False, 'reason': error.message, 'analysisRangeVersion': 0}

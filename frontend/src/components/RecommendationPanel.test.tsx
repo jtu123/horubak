@@ -8,7 +8,7 @@ type State = ReturnType<typeof useRecommendations>;
 const project = { id: 'project', source: 'file', sourceName: 'source.mp4', duration: 36000,
   contentProfile: { purpose: '인상적인 장면', focus: '주요 대상', signals: ['visual', 'speech'] } } as Project;
 const state = (patch: Partial<State> = {}): State => ({ source: null, job: null, candidates: [], result: null, showingPrevious: false,
-  configured: true, reason: null, loading: false, resultLoading: false, operation: null, error: '', notice: '',
+  configured: true, reason: null, analysisRangeVersion: 1, loading: false, resultLoading: false, operation: null, error: '', notice: '',
   uploadedBytes: 0, supported: true, ...patch } as State);
 const render = (value: State, item = project, enabled = true) => renderToStaticMarkup(<RecommendationPanel project={item} enabled={enabled} state={value} />);
 describe('purpose-based recommendation controls', () => {
@@ -27,7 +27,7 @@ describe('purpose-based recommendation controls', () => {
     expect(render(state(), { ...project, source: 'sample' })).toBe('');
   });
   it('distinguishes scanned and successfully analyzed ranges and offers explicit resume for partial results', () => {
-    const job = { state: 'partial', duration: 36000, scanRanges: [{ start: 0, end: 600 }], analyzedRanges: [{ start: 0, end: 300 }],
+    const job = { input: { purpose: '장면', signals: ['visual'], targetCount: 5 }, state: 'partial', duration: 36000, scanRanges: [{ start: 0, end: 600 }], analyzedRanges: [{ start: 0, end: 300 }],
       failedRanges: [{ start: 300, end: 600, code: 'PROVIDER_ERROR' }], resumeAllowed: true, error: { code: 'PROVIDER_ERROR', message: '일부 응답 실패' } } as NonNullable<State['job']>;
     const html = render(state({ job }));
     expect(html).toContain('일부 구간 분석됨'); expect(html).toContain('근거 조사 10:00');
@@ -37,7 +37,24 @@ describe('purpose-based recommendation controls', () => {
   it('uses separate upload and processing status and shows an explicit cancellation control', () => {
     const upload = render(state({ operation: 'upload', selectedFile: { name: 'source.mp4', size: 4 * 1024 ** 3 } as File, uploadedBytes: 8 * 1024 ** 2 }));
     expect(upload).toContain('원본 전송 중단'); expect(upload).toContain('aria-label="추천 원본 업로드 진행"');
-    const running = render(state({ job: { state: 'running', duration: 36000, scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']> }));
+    const running = render(state({ job: { input: { purpose: '장면', signals: ['visual'], targetCount: 5 }, state: 'running', duration: 36000, scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']> }));
     expect(running).toContain('추천 중단'); expect(running).not.toContain('저장된 지점부터 재개');
+  });
+  it('defaults to whole source and disables unsupported custom-range selection', () => {
+    const html = render(state({ analysisRangeVersion: 0 }));
+    expect(html).toMatch(/<input(?=[^>]*value="all")(?=[^>]*checked="")[^>]*>/);
+    expect(html).toMatch(/<input(?=[^>]*value="custom")(?=[^>]*disabled="")[^>]*>/);
+    expect(html).not.toContain('aria-label="분석 시작 시각"');
+  });
+  it('locks the active job range and uses its fifty-second progress independently of the form default', () => {
+    const job = { id: 'range-job', resultVersion: 0, input: { purpose: '장면', signals: ['visual'], targetCount: 2,
+      analysisRange: { startSeconds: 150, endSeconds: 200 } }, state: 'running', duration: 262.757007,
+      scanRanges: [{ start: 150, end: 175 }], analyzedRanges: [{ start: 150, end: 175 }], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']>;
+    const html = render(state({ job }), { ...project, duration: 262.757007 });
+    expect(html).toContain('02:30–03:20'); expect(html).toContain('후보 30~50초');
+    expect(html).toContain('분석 성공 0:25'); expect(html).toContain('/ 0:50');
+    expect(html).toContain('value="25" max="50"'); expect(html).toContain('data-recommendation-job-id="range-job"');
+    expect(html).toContain('data-analysis-duration="50"'); expect(html).toMatch(/<fieldset[^>]*disabled=""/);
+    expect(html).toMatch(/disabled=""[^>]*>AI 추천 받기/);
   });
 });

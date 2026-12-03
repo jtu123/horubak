@@ -1,8 +1,8 @@
 import { HttpError } from './security.js';
-import { sameSource, sourceResult } from './full-tracking-contract.js';
+import { MAX_SOURCE_SECONDS, sameSource, sourceResult } from './full-tracking-contract.js';
 import type { FullSource } from './full-tracking-contract.js';
 
-export interface RecommendationInput { purpose: string; focus?: string; signals: ('speech' | 'visual' | 'music' | 'screen')[]; targetCount: number }
+export interface RecommendationInput { purpose: string; focus?: string; signals: ('speech' | 'visual' | 'music' | 'screen')[]; targetCount: number; analysisRange?: { startSeconds: number; endSeconds: number } }
 export interface AnalysisReference { jobId: string; sourceSha256: string }
 export interface Evidence { id: string; kind: 'speech' | 'scene' | 'sound' | 'track'; start: number; end: number; description: string }
 export interface RecommendedCandidate { id: string; startSeconds: number; endSeconds: number; title: string; summary: string; reason: string; evidence: Evidence[]; warnings: string[] }
@@ -29,48 +29,59 @@ const code = (v: unknown): string => typeof v === 'string' && /^[A-Z0-9_]{1,80}$
 const date = (v: unknown): string => Number.isFinite(Date.parse(string(v, 35))) ? v as string : invalid();
 export const activeRecommendation = (j: Pick<RecommendationJob, 'state'>) => ['queued', 'running', 'cancelling'].includes(j.state);
 
-export function recommendationInput(value: unknown): RecommendationInput {
+export function recommendationInput(value: unknown, duration = MAX_SOURCE_SECONDS): RecommendationInput {
   const row = object(value);
   const signals = row.signals ?? ['visual', 'speech'];
   if (!Array.isArray(signals) || !signals.length || signals.length > 4 || new Set(signals).size !== signals.length
     || signals.some(s => !['speech', 'visual', 'music', 'screen'].includes(String(s))) || !signals.some(s => s === 'visual' || s === 'screen')) invalid();
   const purpose = string(row.purpose, 1000).trim();
   const focus = row.focus === undefined || row.focus === '' ? undefined : string(row.focus, 200).trim();
-  return { purpose, ...(focus ? { focus } : {}), signals: [...signals].sort() as RecommendationInput['signals'], targetCount: integer(row.targetCount ?? 5, 10, 1) };
+  let analysisRange: RecommendationInput['analysisRange'];
+  if (row.analysisRange !== undefined) {
+    const range = object(row.analysisRange);
+    if (Object.keys(range).some(key => !['startSeconds', 'endSeconds'].includes(key))) invalid();
+    const startSeconds = number(range.startSeconds, 0, duration), endSeconds = number(range.endSeconds, startSeconds, duration);
+    // An exact millisecond span can subtract to 29.999999999999996.
+    if (endSeconds - startSeconds < 30 - 1e-9) invalid();
+    analysisRange = { startSeconds, endSeconds };
+  }
+  return { purpose, ...(focus ? { focus } : {}), signals: [...signals].sort() as RecommendationInput['signals'], targetCount: integer(row.targetCount ?? 5, 10, 1), ...(analysisRange ? { analysisRange } : {}) };
 }
+export const recommendationRange = (input: RecommendationInput, duration: number): Range => ({ start: input.analysisRange?.startSeconds ?? 0, end: input.analysisRange?.endSeconds ?? duration });
 const reference = (v: unknown): AnalysisReference | null => { if (v === null) return null; const row = object(v); return { jobId: uuid(row.jobId), sourceSha256: sha(row.sourceSha256) }; };
-const ranges = (value: unknown, duration: number) => {
+const ranges = (value: unknown, bounds: Range) => {
   if (!Array.isArray(value) || value.length > 120) invalid();
-  let end = 0;
-  return value.map(v => { const row = object(v); const start = number(row.start, end, duration); end = number(row.end, start, duration); if (start === end) invalid(); return { start, end }; });
+  let end = bounds.start;
+  return value.map(v => { const row = object(v); const start = number(row.start, end, bounds.end); end = number(row.end, start, bounds.end); if (start === end) invalid(); return { start, end }; });
 };
-const covers = (ranges: Range[], duration: number) => {
-  let cursor = 0;
+const covers = (ranges: Range[], bounds: Range) => {
+  let cursor = bounds.start;
   for (const range of ranges) { if (Math.abs(range.start - cursor) > .001) return false; cursor = range.end; }
-  return Math.abs(cursor - duration) <= .001;
+  return Math.abs(cursor - bounds.end) <= .001;
 };
 
 export function recommendationJob(value: unknown, id: string, source: FullSource): RecommendationJob {
-  const row = object(value), count = Math.ceil(source.duration / 300);
+  const row = object(value), input = recommendationInput(row.input, source.duration), bounds = recommendationRange(input, source.duration);
+  const duration = bounds.end - bounds.start, count = Math.ceil(bounds.end / 300) - Math.floor(bounds.start / 300);
   if (row.id !== id || !sameSource(sourceResult(row.source), source)
     || !['queued', 'running', 'cancelling', 'cancelled', 'interrupted', 'failed', 'completed', 'partial', 'paused'].includes(String(row.state))
     || !['queued', 'evidence', 'generating', 'completed'].includes(String(row.phase)) || typeof row.resumeAllowed !== 'boolean') invalid();
   const usage = object(row.usage);
-  const failedRanges = ranges(row.failedRanges, source.duration).map((range, i) => ({ ...range, code: code(object((row.failedRanges as unknown[])[i]).code) }));
+  const failedRanges = ranges(row.failedRanges, bounds).map((range, i) => ({ ...range, code: code(object((row.failedRanges as unknown[])[i]).code) }));
   const result: RecommendationJob = {
-    id, source, input: recommendationInput(row.input), inputHash: row.inputHash === null ? null : sha(row.inputHash),
+    id, source, input, inputHash: row.inputHash === null ? null : sha(row.inputHash),
     transcript: reference(row.transcript), tracking: reference(row.tracking), state: row.state as RecommendationJob['state'], phase: row.phase as RecommendationJob['phase'],
-    duration: number(row.duration, source.duration, source.duration), processedSeconds: number(row.processedSeconds, 0, source.duration),
+    duration: number(row.duration, source.duration, source.duration), processedSeconds: number(row.processedSeconds, 0, duration),
     chunkSeconds: number(row.chunkSeconds, 300, 300), totalChunks: integer(row.totalChunks, count, count), completedChunks: integer(row.completedChunks, count),
     sourceSha256: row.sourceSha256 === null ? null : sha(row.sourceSha256), candidateCount: integer(row.candidateCount, 10), resultVersion: integer(row.resultVersion, 10000),
-    scanRanges: ranges(row.scanRanges, source.duration), analyzedRanges: ranges(row.analyzedRanges, source.duration), failedRanges,
+    scanRanges: ranges(row.scanRanges, bounds), analyzedRanges: ranges(row.analyzedRanges, bounds), failedRanges,
     usage: { calls: integer(usage.calls, 100000), inputTokens: integer(usage.inputTokens, 1e10), outputTokens: integer(usage.outputTokens, 1e9), reservedUsd: number(usage.reservedUsd, 0, 1e6) },
     resumeAllowed: row.resumeAllowed, error: row.error === null ? null : { code: code(object(row.error).code), message: string(object(row.error).message, 1000) },
     createdAt: date(row.createdAt), updatedAt: date(row.updatedAt),
   };
   if (result.candidateCount > result.input.targetCount || result.resultVersion > 0 && (!result.inputHash || !result.sourceSha256)
-    || result.state === 'completed' && (result.completedChunks !== count || result.processedSeconds !== source.duration || result.error || !result.sourceSha256 || !result.inputHash
-      || result.resultVersion < 1 || result.failedRanges.length || !covers(result.scanRanges, source.duration) || !covers(result.analyzedRanges, source.duration))) invalid();
+    || result.state === 'completed' && (result.completedChunks !== count || Math.abs(result.processedSeconds - duration) > .001 || result.error || !result.sourceSha256 || !result.inputHash
+      || result.resultVersion < 1 || result.failedRanges.length || !covers(result.scanRanges, bounds) || !covers(result.analyzedRanges, bounds))) invalid();
   for (const dependency of [result.transcript, result.tracking]) if (dependency && result.sourceSha256 && dependency.sourceSha256 !== result.sourceSha256) invalid();
   return result;
 }
@@ -79,15 +90,15 @@ export function recommendationResult(value: unknown, job: RecommendationJob, ver
   const row = object(value);
   if (row.jobId !== job.id || row.inputHash !== job.inputHash || row.sourceSha256 !== job.sourceSha256 || row.resultVersion !== version
     || !Array.isArray(row.candidates) || row.candidates.length > job.input.targetCount || version < 1 || version > job.resultVersion) invalid();
-  const ids = new Set<string>();
+  const ids = new Set<string>(), bounds = recommendationRange(job.input, job.duration);
   const candidates = row.candidates.map(value => {
-    const candidate = object(value), id = string(candidate.id, 200), startSeconds = number(candidate.startSeconds, 0, job.duration), endSeconds = number(candidate.endSeconds, startSeconds, job.duration);
+    const candidate = object(value), id = string(candidate.id, 200), startSeconds = number(candidate.startSeconds, bounds.start, bounds.end), endSeconds = number(candidate.endSeconds, startSeconds, bounds.end);
     if (ids.has(id) || endSeconds - startSeconds < 30 - .001 || endSeconds - startSeconds > 60 + .001
       || !Array.isArray(candidate.evidence) || !candidate.evidence.length || candidate.evidence.length > 20 || !Array.isArray(candidate.warnings) || candidate.warnings.length > 10) invalid();
     ids.add(id);
     const evidenceIds = new Set<string>();
     const evidence = candidate.evidence.map(value => {
-      const item = object(value), evidenceId = string(item.id, 200), start = number(item.start, 0, job.duration), end = number(item.end, start, job.duration);
+      const item = object(value), evidenceId = string(item.id, 200), start = number(item.start, bounds.start, bounds.end), end = number(item.end, start, bounds.end);
       if (evidenceIds.has(evidenceId) || end <= start || start >= endSeconds || end <= startSeconds || !['speech', 'scene', 'sound', 'track'].includes(String(item.kind))) invalid();
       evidenceIds.add(evidenceId);
       return { id: evidenceId, kind: item.kind as Evidence['kind'], start, end, description: string(item.description, 1000) };

@@ -3,8 +3,10 @@ import { parseFullSource } from './full-tracking';
 import { sameStoredSource } from '../full-tracking-model';
 import type { FullSource } from '../full-tracking-model';
 import type { Candidate, ContentSignal, RecommendationEvidence } from '../types';
+import { analysisBounds, analysisRangeError } from '../recommendation-range';
+import type { RecommendationAnalysisRange } from '../recommendation-range';
 
-export interface RecommendationInput { purpose: string; focus?: string; signals: ContentSignal[]; targetCount: number }
+export interface RecommendationInput { purpose: string; focus?: string; signals: ContentSignal[]; targetCount: number; analysisRange?: RecommendationAnalysisRange }
 export interface RecommendationDependency { jobId: string; sourceSha256: string }
 export interface RecommendationRange { start: number; end: number }
 export type RecommendationState = 'queued' | 'running' | 'cancelling' | 'cancelled' | 'interrupted' | 'failed' | 'completed' | 'partial' | 'paused';
@@ -30,56 +32,71 @@ const text = (value: unknown, maximum: number): value is string => typeof value 
 const sha = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 const date = (value: unknown) => typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value));
 
-function input(value: unknown): RecommendationInput {
+function input(value: unknown, duration: number): RecommendationInput {
   const row = object(value);
   if (!text(row.purpose, 1000) || row.focus !== undefined && !text(row.focus, 200)
     || !Array.isArray(row.signals) || row.signals.length > 4 || !row.signals.some(signal => ['visual', 'screen'].includes(signal))
     || row.signals.some(signal => !['speech', 'visual', 'music', 'screen'].includes(signal))
     || new Set(row.signals).size !== row.signals.length || !integer(row.targetCount, 1, 10)) invalid();
-  return { purpose: row.purpose, ...(row.focus ? { focus: row.focus as string } : {}), signals: row.signals as ContentSignal[], targetCount: row.targetCount as number };
+  let analysisRange: RecommendationAnalysisRange | undefined;
+  if (row.analysisRange !== undefined) {
+    const selected = object(row.analysisRange);
+    if (!finite(selected.startSeconds) || !finite(selected.endSeconds)) invalid();
+    analysisRange = { startSeconds: selected.startSeconds, endSeconds: selected.endSeconds };
+    if (analysisRangeError(analysisRange, duration)) invalid();
+  }
+  return { purpose: row.purpose, ...(row.focus ? { focus: row.focus as string } : {}), signals: row.signals as ContentSignal[], targetCount: row.targetCount as number,
+    ...(analysisRange ? { analysisRange } : {}) };
 }
 function dependency(value: unknown): RecommendationDependency | null {
   if (value === null) return null;
   const row = object(value); if (!text(row.jobId, 128) || !sha(row.sourceSha256)) invalid();
   return { jobId: row.jobId, sourceSha256: row.sourceSha256 };
 }
-function ranges(value: unknown, duration: number, failures = false) {
+function ranges(value: unknown, bounds: RecommendationRange, failures = false) {
   if (!Array.isArray(value) || value.length > 240) invalid();
   let previous = -1;
   return value.map(raw => {
     const row = object(raw);
-    if (!finite(row.start, 0, duration) || !finite(row.end, 0, duration) || row.end <= row.start || row.start < previous
+    if (!finite(row.start, bounds.start, bounds.end) || !finite(row.end, bounds.start, bounds.end) || row.end <= row.start || row.start < previous
       || failures && !text(row.code, 100)) invalid();
     previous = row.end;
     return { start: row.start, end: row.end, ...(failures ? { code: row.code as string } : {}) };
   });
 }
 export const activeRecommendationJob = (job: RecommendationJob | null) => !!job && ['queued', 'running', 'cancelling'].includes(job.state);
+export const recommendationInputIdentity = (value: RecommendationInput) => JSON.stringify([
+  value.purpose.trim(), value.focus?.trim() || null, [...new Set(value.signals)].sort(), value.targetCount,
+  value.analysisRange ? [value.analysisRange.startSeconds, value.analysisRange.endSeconds] : null,
+]);
 export function requireRecommendationSource(job: RecommendationJob, source: FullSource) {
   if (!sameStoredSource(job.source, source) || job.source.filename !== source.filename || job.source.duration !== source.duration
     || job.source.width !== source.width || job.source.height !== source.height) throw new ApiError(409, 'RECOMMENDATION_SOURCE_CHANGED', '추천의 원본이 바뀌었어요. 현재 원본으로 다시 추천해 주세요.');
 }
 export function parseRecommendationJob(value: unknown): RecommendationJob {
   const row = object(value); const source = parseFullSource(row.source);
+  const settings = input(row.input, source.duration);
+  const bounds = analysisBounds(settings.analysisRange, source.duration), analysisDuration = bounds.end - bounds.start;
+  const totalChunks = Math.ceil(bounds.end / 300) - Math.floor(bounds.start / 300);
   if (!text(row.id, 128) || !['queued', 'running', 'cancelling', 'cancelled', 'interrupted', 'failed', 'completed', 'partial', 'paused'].includes(String(row.state))
-    || row.duration !== source.duration || row.chunkSeconds !== 300 || !finite(row.processedSeconds, 0, source.duration)
-    || !integer(row.completedChunks, 0, Math.ceil(source.duration / 300)) || row.totalChunks !== Math.ceil(source.duration / 300)
+    || row.duration !== source.duration || row.chunkSeconds !== 300 || !finite(row.processedSeconds, 0, analysisDuration + .001)
+    || !integer(row.completedChunks, 0, totalChunks) || row.totalChunks !== totalChunks
     || row.inputHash !== null && !sha(row.inputHash) || row.sourceSha256 !== null && !sha(row.sourceSha256)
     || !['queued', 'evidence', 'generating', 'completed'].includes(String(row.phase)) || !integer(row.candidateCount, 0, 10)
     || !integer(row.resultVersion) || typeof row.resumeAllowed !== 'boolean' || !date(row.createdAt) || !date(row.updatedAt)) invalid();
   const usage = object(row.usage);
   if (!integer(usage.calls) || !integer(usage.inputTokens) || !integer(usage.outputTokens) || !finite(usage.reservedUsd)) invalid();
   if ((row.completedChunks as number) > 0 && (!sha(row.sourceSha256) || !sha(row.inputHash))) invalid();
-  if (row.state === 'completed' && (row.completedChunks !== row.totalChunks || row.processedSeconds !== source.duration || !integer(row.resultVersion, 1))) invalid();
+  if (row.state === 'completed' && (row.completedChunks !== row.totalChunks || Math.abs((row.processedSeconds as number) - analysisDuration) > .001 || !integer(row.resultVersion, 1))) invalid();
   let error: RecommendationJob['error'] = null;
   if (row.error !== null) { const failure = object(row.error); if (!text(failure.code, 128) || !text(failure.message, 2000)) invalid(); error = { code: failure.code, message: failure.message }; }
-  const result = { ...row, source, input: input(row.input), transcript: dependency(row.transcript), tracking: dependency(row.tracking),
-    scanRanges: ranges(row.scanRanges, source.duration), analyzedRanges: ranges(row.analyzedRanges, source.duration),
-    failedRanges: ranges(row.failedRanges, source.duration, true), error } as RecommendationJob;
+  const result = { ...row, source, input: settings, transcript: dependency(row.transcript), tracking: dependency(row.tracking),
+    scanRanges: ranges(row.scanRanges, bounds), analyzedRanges: ranges(row.analyzedRanges, bounds),
+    failedRanges: ranges(row.failedRanges, bounds, true), error } as RecommendationJob;
   const coversSource = (values: RecommendationRange[]) => {
-    let cursor = 0;
+    let cursor = bounds.start;
     for (const range of values) { if (Math.abs(range.start - cursor) > .001) return false; cursor = range.end; }
-    return Math.abs(cursor - result.duration) <= .001;
+    return Math.abs(cursor - bounds.end) <= .001;
   };
   if (result.candidateCount > result.input.targetCount || result.resultVersion > 0 && (!result.inputHash || !result.sourceSha256)
     || result.state === 'completed' && (result.failedRanges.length > 0 || !coversSource(result.scanRanges) || !coversSource(result.analyzedRanges))) invalid();
@@ -88,13 +105,14 @@ export function parseRecommendationJob(value: unknown): RecommendationJob {
 }
 export function parseRecommendationResult(value: unknown, job: RecommendationJob, version = job.resultVersion): RecommendationResult {
   const row = object(value);
+  const bounds = analysisBounds(job.input.analysisRange, job.duration);
   if (row.jobId !== job.id || row.inputHash !== job.inputHash || row.sourceSha256 !== job.sourceSha256
     || !sha(row.inputHash) || !sha(row.sourceSha256) || row.resultVersion !== version || !integer(version, 1, job.resultVersion)
     || !Array.isArray(row.candidates) || row.candidates.length > job.input.targetCount || row.emptyReason !== null && !text(row.emptyReason, 2000)) invalid();
   const ids = new Set<string>();
   const candidates = row.candidates.map(raw => {
     const candidate = object(raw);
-    if (!text(candidate.id, 128) || ids.has(candidate.id) || !finite(candidate.startSeconds, 0, job.duration) || !finite(candidate.endSeconds, 0, job.duration)
+    if (!text(candidate.id, 128) || ids.has(candidate.id) || !finite(candidate.startSeconds, bounds.start, bounds.end) || !finite(candidate.endSeconds, bounds.start, bounds.end)
       || candidate.endSeconds - candidate.startSeconds < 30 - .001 || candidate.endSeconds - candidate.startSeconds > 60 + .001
       || !text(candidate.title, 150) || !text(candidate.summary, 2000) || !text(candidate.reason, 2000)
       || !Array.isArray(candidate.evidence) || !candidate.evidence.length || candidate.evidence.length > 20
@@ -105,7 +123,7 @@ export function parseRecommendationResult(value: unknown, job: RecommendationJob
     const evidence = candidate.evidence.map(rawEvidence => {
       const item = object(rawEvidence);
       if (!text(item.id, 128) || evidenceIds.has(item.id) || !['speech', 'scene', 'sound', 'track'].includes(String(item.kind))
-        || !finite(item.start, 0, job.duration) || !finite(item.end, 0, job.duration) || item.end <= item.start
+        || !finite(item.start, bounds.start, bounds.end) || !finite(item.end, bounds.start, bounds.end) || item.end <= item.start
         || item.start >= endSeconds || item.end <= startSeconds || !text(item.description, 1000)) invalid();
       evidenceIds.add(item.id);
       return { id: item.id, kind: item.kind, start: item.start, end: item.end, description: item.description } as RecommendationEvidence;
@@ -136,7 +154,8 @@ export const recommendationsApi = {
   config: async (project: string, signal?: AbortSignal) => {
     const value = object(await request<unknown>(`${prefix(project)}/config`, { signal }));
     if (typeof value.configured !== 'boolean' || value.reason !== null && !text(value.reason, 2000)) invalid();
-    return { configured: value.configured, reason: value.reason as string | null };
+    if (value.analysisRangeVersion !== undefined && value.analysisRangeVersion !== 0 && value.analysisRangeVersion !== 1) invalid();
+    return { configured: value.configured, reason: value.reason as string | null, analysisRangeVersion: value.analysisRangeVersion === 1 ? 1 as const : 0 as const };
   },
   latest: async (project: string, signal?: AbortSignal) => {
     const value = object(await request<unknown>(`${prefix(project)}/jobs/latest`, { signal }));
@@ -146,7 +165,11 @@ export const recommendationsApi = {
     if (previousJob && job) requireRecommendationSource(previousJob, job.source);
     return { job, previousJob };
   },
-  create: async (project: string, value: RecommendationInput, key: string, signal?: AbortSignal) => matchingJob(await request<unknown>(`${prefix(project)}/jobs`, mutation({ ...value, idempotencyKey: key }, signal), 60000)),
+  create: async (project: string, value: RecommendationInput, key: string, signal?: AbortSignal) => {
+    const job = matchingJob(await request<unknown>(`${prefix(project)}/jobs`, mutation({ ...value, idempotencyKey: key }, signal), 60000));
+    if (recommendationInputIdentity(job.input) !== recommendationInputIdentity(value)) invalid();
+    return job;
+  },
   status: async (project: string, id: string, signal?: AbortSignal) => matchingJob(await request<unknown>(path(project, id), { signal }), id),
   cancel: async (project: string, id: string, signal?: AbortSignal) => matchingJob(await request<unknown>(`${path(project, id)}/cancel`, mutation({}, signal)), id),
   resume: async (project: string, id: string, signal?: AbortSignal) => matchingJob(await request<unknown>(`${path(project, id)}/resume`, mutation({}, signal), 60000), id),
@@ -166,7 +189,7 @@ export async function watchRecommendationJob(project: string, job: Recommendatio
   while (!signal.aborted) {
     await delay(2000, signal);
     const next = await api.status(project, job.id, signal); signal.throwIfAborted();
-    if (next.id !== job.id || job.inputHash && next.inputHash !== job.inputHash) invalid();
+    if (next.id !== job.id || job.inputHash && next.inputHash !== job.inputHash || recommendationInputIdentity(next.input) !== recommendationInputIdentity(job.input)) invalid();
     requireRecommendationSource(next, job.source); onJob(next);
     if (!activeRecommendationJob(next)) return;
   }

@@ -1,4 +1,5 @@
 """Purpose-aware multimodal generation with explicit limits and evidence validation."""
+from decimal import Decimal
 import json
 import re
 
@@ -9,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from full_tracking_job import digest
 from recommendation_budget import reserve, settle
+from recommendation_range import analysis_bounds, validate_range_evidence
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
@@ -43,14 +45,25 @@ class ModelResult(BaseModel):
     candidates: list[ProposedCandidate] = Field(max_length=5)
 
 
-def validated_candidates(payload, evidence, source, job_id, start, end):
+def validated_candidates(payload, evidence, source, job_id, start, end, analysis_range=None):
+    lower, upper = analysis_bounds(source, {'analysisRange': analysis_range} if analysis_range is not None else {})
+    if analysis_range is not None:
+        validate_range_evidence(evidence, lower, upper)
     result = ModelResult.model_validate(payload)
     by_id = {item['id']: item for item in evidence}
     output = []
     for item in result.candidates:
         left = item.startSeconds
-        right = left + item.durationSeconds
-        if not (0 <= left < right <= source['duration'] and 30 <= round(right - left, 3) <= 60
+        # Keep omitted-range arithmetic unchanged for legacy candidate identities.
+        if analysis_range is None:
+            right = left + item.durationSeconds
+        else:
+            # Check decimal model times before converting back to a binary float.
+            decimal_end = Decimal(str(left)) + Decimal(str(item.durationSeconds))
+            if decimal_end > Decimal(str(upper)):
+                continue
+            right = float(decimal_end)
+        if not (lower <= left < right <= upper and 30 <= round(right - left, 3) <= 60
                 and start <= (left + right) / 2 < end):
             continue
         evidence_ids = list(dict.fromkeys(item.evidenceIds))
@@ -77,6 +90,15 @@ def validated_candidates(payload, evidence, source, job_id, start, end):
 
 def generate(store, plan, pack, start, end, heartbeat):
     config = plan['configuration']
+    selected = plan['input'].get('analysisRange')
+    if selected is not None:
+        lower, upper = analysis_bounds(plan['source'], plan['input'])
+        if not lower <= start < end <= upper:
+            raise TrackingFailure('EVIDENCE_OUT_OF_RANGE', '추천 모델의 조사 구간이 분석 범위를 벗어났습니다.')
+        validate_range_evidence([*pack['evidence'], *pack.get('observations', [])], lower, upper)
+        by_id = {item['id'] for item in pack['evidence']}
+        if any(item['id'] not in by_id for item in pack['parts']):
+            raise TrackingFailure('EVIDENCE_OUT_OF_RANGE', '추천 미디어의 원본 시각 근거를 확인할 수 없습니다.')
     key, model = gemini_settings()
     if model != config['model']:
         raise TrackingFailure('CONFIG_CHANGED', '추천 모델이 변경됐습니다. 새 작업을 생성해 주세요.')
@@ -85,6 +107,8 @@ def generate(store, plan, pack, start, end, heartbeat):
         'sourceDuration': plan['source']['duration'], 'ownerRange': {'start': start, 'end': end},
         'evidence': pack['evidence'],
     }
+    if selected is not None:
+        prompt['analysisRange'] = selected
     encoded_prompt = json.dumps(prompt, ensure_ascii=False)
     if len(encoded_prompt.encode()) > 256 * 1024 or sum(len(item['data']) for item in pack['parts']) > 8 * 1024 * 1024:
         raise TrackingFailure('RESULT_LIMIT', '추천 근거 입력이 요청 한도를 초과했습니다.')
@@ -104,6 +128,10 @@ def generate(store, plan, pack, start, end, heartbeat):
                    '영상 발췌는 무음이다. 실제 audio- 근거 없이 환호 같은 소리 의미를 단정하지 않는다. '
                    '정지 화면 관찰은 observable, 실제 발췌 소리 관찰은 sound다. 조건에 맞지 않으면 후보0개. '
                    '목적·관심 대상에 맞는 제목과 근거를 한국어로 쓰고 과장·인기 점수는 만들지 않는다.')
+    if selected is not None:
+        instruction += (' analysisRange는 분석을 요청한 원본 시작·종료 초다. 모든 후보와 인용 근거는 이 범위 안에 있어야 한다. '
+                        '후보 길이는 30초 이상이며 analysisRange 길이와 60초 중 작은 값을 넘지 않는다. '
+                        '시간을 0부터 다시 세지 않고 원본 타임코드로 반환한다.')
     owner = plan['source']['objectKey'].split('/')[1]
     try:
         with genai.Client(api_key=key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version='v1',
@@ -132,7 +160,7 @@ def generate(store, plan, pack, start, end, heartbeat):
                 settle(store, plan['id'], reservation, metadata.prompt_token_count, metadata.candidates_token_count)
             if not response.text:
                 raise TrackingFailure('MODEL_REFUSAL', '모델이 추천 응답을 제공하지 않았습니다.')
-            return validated_candidates(json.loads(response.text), pack['evidence'], plan['source'], plan['id'], start, end)
+            return validated_candidates(json.loads(response.text), pack['evidence'], plan['source'], plan['id'], start, end, selected)
     except errors.APIError as error:
         raise TrackingFailure('PROVIDER_RETRYABLE' if error.code == 429 or error.code >= 500 else 'PROVIDER_REJECTED',
                               '추천 공급자 요청을 완료하지 못했습니다. 할당량·지원 입력을 확인해 주세요.') from error

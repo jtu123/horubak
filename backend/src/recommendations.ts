@@ -7,7 +7,7 @@ import type { AnalysisOptions } from './analysis.js';
 import { fullTrackingConfigured } from './full-tracking.js';
 import { dictionary, MAX_SOURCE_SECONDS, sourceResult } from './full-tracking-contract.js';
 import type { FullSource } from './full-tracking-contract.js';
-import { activeRecommendation, adoptionSnapshot, recommendationInput, recommendationJob, recommendationResult } from './recommendation-contract.js';
+import { activeRecommendation, adoptionSnapshot, recommendationInput, recommendationJob, recommendationRange, recommendationResult } from './recommendation-contract.js';
 import type { RecommendationJob } from './recommendation-contract.js';
 import { createSecurity, HttpError } from './security.js';
 
@@ -33,6 +33,14 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
   const configured = () => { if (!fullTrackingConfigured(options.analysis)) throw new HttpError(503, 'RECOMMENDATIONS_NOT_CONFIGURED', '전체 영상 추천 저장소와 작업 서버가 아직 연결되지 않았습니다.'); };
   const provider = (action: string, input: unknown, maximum = 128 * 1024, timeout = 60000) => callService(options.analysis, '/api/recommendations/full/jobs/' + action,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, timeout, maximum);
+  const configuration = async () => {
+    const value = await provider('config', {});
+    if (typeof value.configured !== 'boolean' || value.reason !== null && (typeof value.reason !== 'string' || value.reason.length > 1000)
+      || value.analysisRangeVersion !== undefined && value.analysisRangeVersion !== 0 && value.analysisRangeVersion !== 1) {
+      throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '추천 연결 상태를 확인하지 못했습니다.');
+    }
+    return { configured: value.configured, reason: value.reason, analysisRangeVersion: value.configured && value.analysisRangeVersion === 1 ? 1 : 0 };
+  };
   const sourceFor = (ctx: Context) => {
     const row = db.prepare('SELECT source_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1')
       .get(ctx.ownerId, ctx.projectId, ctx.sourceRevision);
@@ -40,6 +48,15 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
     const source = sourceResult(JSON.parse(String(row.source_json)));
     if (source.objectKey !== `originals/${ctx.ownerId}/${ctx.projectId}/${source.uploadId}`) throw changed();
     return source;
+  };
+  const requireRangeSupport = async (req: Request, ctx: Context, source: FullSource, input: ReturnType<typeof recommendationInput>) => {
+    if (!input.analysisRange) return;
+    const value = await configuration();
+    const current = context(req);
+    if (current.ownerId !== ctx.ownerId || current.sourceRevision !== ctx.sourceRevision || JSON.stringify(sourceFor(current)) !== JSON.stringify(source)) throw changed();
+    if (!value.configured || value.analysisRangeVersion !== 1) {
+      throw new HttpError(503, 'RECOMMENDATION_RANGE_UNSUPPORTED', '현재 분석 서버는 구간 지정 추천을 지원하지 않습니다.');
+    }
   };
   const latest = (ctx: Context) => db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
     .get(ctx.ownerId, ctx.projectId) as unknown as JobRow | undefined;
@@ -157,10 +174,9 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
   const empty = (req: Request, _res: express.Response, next: express.NextFunction) => { if (Object.keys(req.body).length) throw new HttpError(400, 'INVALID_INPUT', '빈 JSON 요청이 필요합니다.'); next(); };
   router.get('/config', async (req, res) => {
     context(req);
-    if (!fullTrackingConfigured(options.analysis)) return res.json({ configured: false, reason: '분석 서버가 연결되지 않았어요.' });
-    const value = await provider('config', {});
-    if (typeof value.configured !== 'boolean' || value.reason !== null && (typeof value.reason !== 'string' || value.reason.length > 1000)) throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '추천 연결 상태를 확인하지 못했습니다.');
-    context(req); res.json({ configured: value.configured, reason: value.reason });
+    if (!fullTrackingConfigured(options.analysis)) return res.json({ configured: false, reason: '분석 서버가 연결되지 않았어요.', analysisRangeVersion: 0 });
+    const value = await configuration();
+    context(req); res.json(value);
   });
   router.get('/jobs/latest', async (req, res) => {
     const ctx = context(req); configured(); const row = latest(ctx); const source = sourceFor(ctx);
@@ -172,15 +188,17 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
   });
   router.post('/jobs', ...mutation, async (req, res) => {
     const body = dictionary(req.body);
-    if (Object.keys(body).some(key => !['purpose', 'focus', 'signals', 'targetCount', 'idempotencyKey'].includes(key))) throw new HttpError(400, 'INVALID_INPUT', '목적과 추천 조건만 전달해 주세요.');
+    if (Object.keys(body).some(key => !['purpose', 'focus', 'signals', 'targetCount', 'idempotencyKey', 'analysisRange'].includes(key))) throw new HttpError(400, 'INVALID_INPUT', '목적과 추천 조건만 전달해 주세요.');
     let input: ReturnType<typeof recommendationInput>;
-    try { input = recommendationInput(body); } catch { throw new HttpError(422, 'INVALID_RECOMMENDATION_INPUT', '목적·시각 신호·추천 개수를 확인해 주세요.'); }
+    try { input = recommendationInput(body); } catch { throw new HttpError(422, 'INVALID_RECOMMENDATION_INPUT', '목적·시각 신호·추천 개수와 30초 이상 분석 범위를 확인해 주세요.'); }
     const requestKey = body.idempotencyKey === undefined ? randomUUID() : body.idempotencyKey;
     if (typeof requestKey !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(requestKey)) throw new HttpError(422, 'INVALID_RECOMMENDATION_INPUT', '요청 식별자를 확인해 주세요.');
     const ctx = context(req), source = sourceFor(ctx);
     if (ctx.project.duration < 30 || ctx.project.duration > MAX_SOURCE_SECONDS) throw new HttpError(422, 'VIDEO_LENGTH_UNSUPPORTED', '추천은 30초 이상 10시간 이하 원본을 지원합니다.');
     if (!source) throw new HttpError(409, 'SOURCE_UPLOAD_REQUIRED', '원본 업로드를 완료한 뒤 전체 추천을 시작해 주세요.');
+    try { input = recommendationInput(input, source.duration); } catch { throw new HttpError(422, 'INVALID_RECOMMENDATION_INPUT', '분석 범위는 원본 안의 30초 이상 구간이어야 합니다.'); }
     noPendingUpload(ctx, source);
+    await requireRangeSupport(req, ctx, source, input);
     const previous = (db.prepare('SELECT j.* FROM recommendation_jobs j JOIN recommendation_requests r ON r.job_id=j.id WHERE r.owner_id=? AND r.project_id=? AND r.request_key=?').get(ctx.ownerId, ctx.projectId, requestKey)
       ?? db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? AND request_key=?').get(ctx.ownerId, ctx.projectId, requestKey)) as unknown as JobRow | undefined;
     if (previous) {
@@ -197,10 +215,10 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
       }
     }
     security.rate(req, 'recommendation:' + ctx.ownerId);
-    const id = randomUUID(), created = new Date().toISOString();
+    const id = randomUUID(), created = new Date().toISOString(), bounds = recommendationRange(input, source.duration);
     const initial: RecommendationJob = { id, source, state: 'queued', phase: 'queued', input, inputHash: null,
       transcript: input.signals.includes('speech') ? dependency(ctx, source, 'transcript_full_jobs') : null, tracking: dependency(ctx, source, 'tracking_full_jobs'),
-      processedSeconds: 0, duration: source.duration, chunkSeconds: 300, completedChunks: 0, totalChunks: Math.ceil(source.duration / 300),
+      processedSeconds: 0, duration: source.duration, chunkSeconds: 300, completedChunks: 0, totalChunks: Math.ceil(bounds.end / 300) - Math.floor(bounds.start / 300),
       sourceSha256: null, candidateCount: 0, resultVersion: 0, scanRanges: [], analyzedRanges: [], failedRanges: [],
       usage: { calls: 0, inputTokens: 0, outputTokens: 0, reservedUsd: 0 }, resumeAllowed: false, error: null, createdAt: created, updatedAt: created };
     const joined = db.transaction(() => {
@@ -237,7 +255,10 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
     res.json({ job: await refresh(req, ctx, row) });
   });
   router.post('/jobs/:jobId/resume', ...mutation, empty, async (req, res) => {
-    const ctx = context(req), row = bound(ctx, String(req.params.jobId)), current = await refresh(req, ctx, row);
+    const ctx = context(req), row = bound(ctx, String(req.params.jobId));
+    const stored = cachedJob(row);
+    await requireRangeSupport(req, ctx, stored.source, stored.input);
+    const current = await refresh(req, ctx, row);
     if (row.provisioned && !current.resumeAllowed) throw new HttpError(409, 'JOB_NOT_RESUMABLE', '현재 입력과 남은 예산으로 재개할 수 없는 추천입니다.');
     const newest = latest(ctx);
     if (newest?.id !== row.id) throw new HttpError(409, 'RECOMMENDATION_CHANGED', '최신 추천 작업을 확인해 주세요.');

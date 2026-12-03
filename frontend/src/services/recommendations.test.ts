@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseRecommendationJob, parseRecommendationResult, recommendationCandidates, recommendationsApi, watchRecommendationJob } from './recommendations';
+import { parseRecommendationJob, parseRecommendationResult, recommendationCandidates, recommendationInputIdentity, recommendationsApi, watchRecommendationJob } from './recommendations';
+import type { RecommendationInput } from './recommendations';
 
 const source = () => ({ uploadId: 'upload', filename: 'source.mp4', size: 4 * 1024 ** 3, duration: 36000,
   width: 1920, height: 1080, objectKey: 'originals/owner/project/upload', generation: '123', checksum: 'test-crc' });
-const jobValue = () => ({ id: 'job', state: 'completed', source: source(), input: { purpose: '동작 설명', signals: ['visual', 'speech'], targetCount: 5 }, inputHash: 'a'.repeat(64),
+const jobValue = () => ({ id: 'job', state: 'completed', source: source(), input: { purpose: '동작 설명', signals: ['visual', 'speech'], targetCount: 5 } satisfies RecommendationInput, inputHash: 'a'.repeat(64),
   transcript: { jobId: 'stt', sourceSha256: 'b'.repeat(64) }, tracking: null, processedSeconds: 36000, duration: 36000,
   chunkSeconds: 300, completedChunks: 120, totalChunks: 120, sourceSha256: 'b'.repeat(64), phase: 'completed', candidateCount: 1, resultVersion: 2,
   scanRanges: [{ start: 0, end: 36000 }], analyzedRanges: [{ start: 0, end: 36000 }], failedRanges: [],
@@ -47,7 +48,7 @@ describe('recommendation result contract', () => {
       : path.endsWith('/config') ? json({ configured: false, reason: '설정 대기' })
       : json({ code: 'RECOMMENDATIONS_NOT_CONFIGURED', message: '추천 분석 연결 대기' }, 503));
     vi.stubGlobal('fetch', fetcher);
-    expect(await recommendationsApi.config('a/b')).toEqual({ configured: false, reason: '설정 대기' });
+    expect(await recommendationsApi.config('a/b')).toEqual({ configured: false, reason: '설정 대기', analysisRangeVersion: 0 });
     await expect(recommendationsApi.create('a/b', { purpose: '장면', signals: ['visual'], targetCount: 1 }, 'request-id')).rejects.toMatchObject({ status: 503, code: 'RECOMMENDATIONS_NOT_CONFIGURED' });
     const call = fetcher.mock.calls.find(([path]) => path.includes('/jobs'))!;
     expect(call[0]).toBe('/api/recommendations/projects/a%2Fb/jobs');
@@ -75,5 +76,80 @@ describe('recommendation result contract', () => {
     const pending = watchRecommendationJob('project', job, stopped.signal, onJob, { status }).catch(error => error);
     stopped.abort(); await pending;
     expect(status).toHaveBeenCalledTimes(1);
+  });
+});
+
+const rangedJob = () => ({ ...jobValue(), source: { ...source(), duration: 262.757007 }, duration: 262.757007,
+  input: { ...jobValue().input, analysisRange: { startSeconds: 150, endSeconds: 200 } },
+  processedSeconds: 50, completedChunks: 1, totalChunks: 1,
+  scanRanges: [{ start: 150, end: 200 }], analyzedRanges: [{ start: 150, end: 200 }], failedRanges: [] });
+const rangedResult = () => ({ ...resultValue(), candidates: [{ ...resultValue().candidates[0], startSeconds: 160, endSeconds: 200,
+  evidence: [{ id: 'video', kind: 'scene', start: 170, end: 190, description: '지정 구간 안의 실제 플레이' }] }] });
+
+describe('original-source analysis range contract', () => {
+  it('keeps omitted legacy range absent and distinguishes explicit range intents', () => {
+    const legacy = parseRecommendationJob(jobValue());
+    expect(Object.hasOwn(legacy.input, 'analysisRange')).toBe(false);
+    const value = rangedJob().input;
+    expect(recommendationInputIdentity(value)).not.toBe(recommendationInputIdentity({ ...value, analysisRange: { startSeconds: 151, endSeconds: 201 } }));
+    expect(recommendationInputIdentity(value)).toBe(recommendationInputIdentity({ ...value, signals: [...value.signals].reverse() as typeof value.signals }));
+    expect(recommendationInputIdentity(value)).toBe(recommendationInputIdentity({ ...value, signals: [...value.signals, 'visual'] }));
+  });
+  it('accepts fifty-second completion while retaining source duration and absolute candidate times', () => {
+    const job = parseRecommendationJob(rangedJob());
+    expect(job.duration).toBe(262.757007); expect(job.processedSeconds).toBe(50);
+    expect(job.input.analysisRange).toEqual({ startSeconds: 150, endSeconds: 200 });
+    const candidate = recommendationCandidates(parseRecommendationResult(rangedResult(), job), job)[0];
+    expect(candidate).toMatchObject({ start: 160, end: 200, evidence: [{ start: 170, end: 190 }] });
+  });
+  it('uses intersections with the original 300-second grid and rejects missing selected coverage', () => {
+    const value = { ...rangedJob(), source: { ...source(), duration: 600 }, duration: 600,
+      input: { ...rangedJob().input, analysisRange: { startSeconds: 299, endSeconds: 331 } },
+      processedSeconds: 32, completedChunks: 2, totalChunks: 2,
+      scanRanges: [{ start: 299, end: 300 }, { start: 300, end: 331 }], analyzedRanges: [{ start: 299, end: 331 }] };
+    expect(parseRecommendationJob(value).totalChunks).toBe(2);
+    expect(() => parseRecommendationJob({ ...value, completedChunks: 1, totalChunks: 1 })).toThrow();
+    expect(() => parseRecommendationJob({ ...value, analyzedRanges: [{ start: 300, end: 331 }] })).toThrow();
+    expect(() => parseRecommendationJob({ ...rangedJob(), processedSeconds: 200 })).toThrow();
+  });
+  it.each([null, { startSeconds: 170, endSeconds: 199 }, { startSeconds: 200, endSeconds: 150 },
+    { startSeconds: -1, endSeconds: 50 }, { startSeconds: 150, endSeconds: 300 }, { startSeconds: NaN, endSeconds: 200 }])('rejects invalid requested range %j', analysisRange => {
+    expect(() => parseRecommendationJob({ ...rangedJob(), input: { ...rangedJob().input, analysisRange } })).toThrow();
+  });
+  it('rejects evidence, candidates and processing records outside the selected source range', () => {
+    const job = parseRecommendationJob(rangedJob()); const candidate = rangedResult().candidates[0];
+    expect(() => parseRecommendationResult({ ...rangedResult(), candidates: [{ ...candidate, startSeconds: 149, endSeconds: 189 }] }, job)).toThrow();
+    expect(() => parseRecommendationResult({ ...rangedResult(), candidates: [{ ...candidate, evidence: [{ ...candidate.evidence[0], end: 201 }] }] }, job)).toThrow();
+    expect(() => parseRecommendationJob({ ...rangedJob(), scanRanges: [{ start: 149, end: 200 }] })).toThrow();
+    expect(() => parseRecommendationJob({ ...rangedJob(), failedRanges: [{ start: 200, end: 210, code: 'PROVIDER_RETRYABLE' }] })).toThrow();
+  });
+  it('requires an explicit supported capability and rejects unknown capability versions', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ configured: true, reason: null, analysisRangeVersion: 1 })));
+    expect((await recommendationsApi.config('project')).analysisRangeVersion).toBe(1);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ configured: true, reason: null })));
+    expect((await recommendationsApi.config('project')).analysisRangeVersion).toBe(0);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ configured: true, reason: null, analysisRangeVersion: 2 })));
+    await expect(recommendationsApi.config('project')).rejects.toMatchObject({ code: 'INVALID_RECOMMENDATION_RESPONSE' });
+  });
+  it('sends the selected range with its retry key and refuses an echoed whole-source request', async () => {
+    const fetcher = vi.fn(async (path: string) => path === '/api/auth/csrf' ? json({ csrfToken: 'test-csrf' }) : json({ job: rangedJob() }));
+    vi.stubGlobal('fetch', fetcher);
+    expect((await recommendationsApi.create('project', rangedJob().input, 'range-request-key')).input.analysisRange).toEqual({ startSeconds: 150, endSeconds: 200 });
+    const options = (fetcher.mock.calls as unknown as Array<[string, RequestInit]>).find(([path]) => path.endsWith('/jobs'))![1];
+    expect(JSON.parse(options.body as string)).toMatchObject({ analysisRange: { startSeconds: 150, endSeconds: 200 }, idempotencyKey: 'range-request-key' });
+    vi.stubGlobal('fetch', vi.fn(async () => json({ job: jobValue() })));
+    await expect(recommendationsApi.create('project', rangedJob().input, 'range-request-key')).rejects.toMatchObject({ code: 'INVALID_RECOMMENDATION_RESPONSE' });
+  });
+  it('refuses a range change during polling even when the job id and input hash are unchanged', async () => {
+    vi.useFakeTimers();
+    const job = parseRecommendationJob({ ...rangedJob(), state: 'running', phase: 'generating', processedSeconds: 0,
+      completedChunks: 0, scanRanges: [], analyzedRanges: [] });
+    const next = parseRecommendationJob({ ...rangedJob(), input: { ...rangedJob().input, analysisRange: { startSeconds: 151, endSeconds: 201 } },
+      scanRanges: [{ start: 151, end: 201 }], analyzedRanges: [{ start: 151, end: 201 }] });
+    const onJob = vi.fn();
+    const result = watchRecommendationJob('project', job, new AbortController().signal, onJob, { status: async () => next }).catch(error => error);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await result).toMatchObject({ code: 'INVALID_RECOMMENDATION_RESPONSE' });
+    expect(onJob).not.toHaveBeenCalled();
   });
 });
