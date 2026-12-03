@@ -26,7 +26,7 @@ def collect(store, source, start, end, config, heartbeat):
 
 def recommend(store, plan, pack, start, end, heartbeat):
     heartbeat()
-    payload = {'candidates': [{'startSeconds': max(0, end - 35), 'endSeconds': end,
+    payload = {'candidates': [{'startSeconds': max(0, end - 35), 'durationSeconds': min(35, end),
                 'title': '시험 후보', 'reason': '고정 시험 근거', 'evidenceIds': [pack['evidence'][0]['id']], 'claimKind': 'observable'}]}
     return validated_candidates(payload, pack['evidence'], plan['source'], plan['id'], start, end)
 

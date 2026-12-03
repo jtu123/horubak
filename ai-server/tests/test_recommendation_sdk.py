@@ -82,7 +82,10 @@ def test_installed_developer_sdk_can_count_then_generate_with_the_same_media(mon
     assert generation['responseMimeType'] == 'application/json'
     schema = generation.get('responseSchema') or generation.get('responseJsonSchema')
     assert 'candidates' in schema['properties']
-    assert schema['$defs']['ProposedCandidate']['properties']['endSeconds']['exclusiveMinimum'] == 0
+    properties = schema['$defs']['ProposedCandidate']['properties']
+    assert 'endSeconds' not in properties
+    assert properties['durationSeconds']['minimum'] == 30
+    assert properties['durationSeconds']['maximum'] == 60
     assert generation['maxOutputTokens'] == plan['configuration']['maxOutputTokens']
     assert usage(store, 'job') == {'calls': 2, 'inputTokens': 100, 'outputTokens': 30, 'reservedUsd': .0024}
 
@@ -110,7 +113,7 @@ def test_count_limit_prevents_generation_and_keeps_the_reservation(monkeypatch):
 
 @pytest.mark.parametrize('patch', [
     {'title': ' '}, {'reason': '\t\n'}, {'title': 'a\x00b'},
-    {'title': '😀' * 76}, {'reason': '😀' * 501}, {'endSeconds': 0},
+    {'title': '😀' * 76}, {'reason': '😀' * 501}, {'durationSeconds': 20},
 ])
 def test_sdk_response_validation_failure_is_reported_as_model_error(monkeypatch, patch):
     store, plan, pack, requests = sdk_fixture(monkeypatch, patch=patch)

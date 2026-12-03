@@ -24,7 +24,7 @@ def configuration():
     if not model or not profile or len(profile) > 100 or 'images' not in capabilities or not set(capabilities) <= {'images', 'audio', 'video'}:
         raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 모델의 입력 지원과 프로필 버전이 준비되지 않았습니다.')
     return {
-        'schemaVersion': 1, 'promptVersion': 'purpose-evidence-v1', 'profileVersion': profile,
+        'schemaVersion': 1, 'promptVersion': 'purpose-evidence-v2', 'profileVersion': profile,
         'model': model, 'capabilities': capabilities, 'chunkSeconds': 300,
         'maxCalls': _number('RECOMMENDATION_MAX_CALLS', 1, 500, True),
         'ownerDailyCalls': _number('RECOMMENDATION_OWNER_DAILY_CALLS', 1, 2000, True),

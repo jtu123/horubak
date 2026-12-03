@@ -1,16 +1,57 @@
 import pytest
 
-from recommendation_model import validated_candidates
+from recommendation_model import ModelResult, validated_candidates
 from tracking_worker import TrackingFailure
 
 
 def proposal(**patch):
-    return {'startSeconds': 10, 'endSeconds': 45, 'title': '시연 장면', 'reason': '제작 목적과 맞는 시각 자료',
+    return {'startSeconds': 10, 'durationSeconds': 35, 'title': '시연 장면', 'reason': '제작 목적과 맞는 시각 자료',
             'evidenceIds': ['frame-one'], 'claimKind': 'observable', **patch}
 
 
 def evidence():
     return [{'id': 'frame-one', 'kind': 'scene', 'start': 25, 'end': 25.001, 'description': '원본 화면'}]
+
+
+def test_private_model_schema_requires_a_30_to_60_second_duration():
+    schema = ModelResult.model_json_schema()['$defs']['ProposedCandidate']
+    assert 'endSeconds' not in schema['properties']
+    assert 'durationSeconds' in schema['required']
+    duration = schema['properties']['durationSeconds']
+    assert duration['minimum'] == 30 and duration['maximum'] == 60
+
+
+@pytest.mark.parametrize('duration', [20, 29.9999, 60.0001, float('inf'), float('nan')])
+def test_excerpt_or_out_of_range_duration_cannot_be_a_model_candidate(duration):
+    candidate = proposal(startSeconds=121.3785035, endSeconds=141.3785035, durationSeconds=duration)
+    with pytest.raises(ValueError):
+        ModelResult.model_validate({'candidates': [candidate]})
+
+
+def test_model_duration_maps_to_existing_public_end_without_padding():
+    candidate = {'startSeconds': 121.3785035, 'durationSeconds': 30, 'title': '검증 후보',
+                 'reason': '실제 발췌 근거', 'evidenceIds': ['video-actual', 'audio-actual'], 'claimKind': 'sequence'}
+    refs = [{'id': 'video-actual', 'kind': 'scene', 'start': 121.3785035, 'end': 141.3785035, 'description': '무음 발췌'},
+            {'id': 'audio-actual', 'kind': 'sound', 'start': 121.3785035, 'end': 141.3785035, 'description': '음성 발췌'}]
+    result = validated_candidates({'candidates': [candidate]}, refs, {'duration': 262.757007}, 'job', 0, 262.757007)
+    assert result[0]['startSeconds'] == candidate['startSeconds']
+    assert result[0]['endSeconds'] == candidate['startSeconds'] + candidate['durationSeconds']
+    assert result[0]['endSeconds'] == pytest.approx(151.3785035)
+    assert 'durationSeconds' not in result[0]
+
+
+def test_duration_does_not_relax_candidate_center_guard():
+    with pytest.raises(TrackingFailure):
+        validated_candidates({'candidates': [proposal(durationSeconds=30)]}, evidence(), {'duration': 100}, 'job', 0, 25)
+
+
+def test_duration_does_not_relax_audio_containment_guard():
+    candidate = proposal(durationSeconds=30, claimKind='sound', evidenceIds=['audio-actual'])
+    refs = [{'id': 'audio-actual', 'kind': 'sound', 'start': 20, 'end': 40, 'description': '실제 음성 발췌'}]
+    assert validated_candidates({'candidates': [candidate]}, refs, {'duration': 100}, 'job', 0, 100)
+    refs[0]['end'] = 41
+    with pytest.raises(TrackingFailure):
+        validated_candidates({'candidates': [candidate]}, refs, {'duration': 100}, 'job', 0, 100)
 
 
 def test_candidate_ids_are_stable_and_real_evidence_is_required():
@@ -19,7 +60,7 @@ def test_candidate_ids_are_stable_and_real_evidence_is_required():
     assert first == validated_candidates({'candidates': [proposal()]}, *args)
     assert first[0]['warnings']
     assert first[0]['id'] != validated_candidates({'candidates': [proposal(startSeconds=11)]}, *args)[0]['id']
-    for change in ({'evidenceIds': ['fabricated']}, {'startSeconds': 50, 'endSeconds': 90}, {'endSeconds': 1000},
+    for change in ({'evidenceIds': ['fabricated']}, {'startSeconds': 50, 'durationSeconds': 40}, {'startSeconds': 90},
                    {'claimKind': 'sequence'}, {'claimKind': 'sound'}):
         with pytest.raises(TrackingFailure):
             validated_candidates({'candidates': [proposal(**change)]}, *args)
