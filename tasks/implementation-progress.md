@@ -31,3 +31,5 @@ Agency Agents의 AI Engineer는 Python 분석·입력 근거·작업 실행을, 
 따라서 SFR-007 전체를 운영 검증 완료로 표시하지 않는다. [검증 기록](../docs/sfr-007-validation.md), [측정 프로필](../docs/sfr-007-measurement-profile.md), [배포·롤백 준비](../docs/sfr-007-release.md)가 현재 상태의 상세 근거다.
 
 최종 집계는 [구현 결과](../docs/sfr-007-implementation.md)를 참고한다. 후속 지적·EOF·출력 감시 보완에 이어 B-frame VFR의 유효 표본 폐기 P2를 수정했다. Python 268·서버 89·프런트 168개로 총 525개 통과, POSIX 전용 1개 건너뜀이다. 타입·빌드와 독립 재검토도 통과했다. 이전 1,000초 단일 프레임 합성 영상의 4개 창 확인과, 최신 B-frame 원본의 앞 2개 창/후보 2개·partial 결과 TS 왕복을 구분한다. 최신 원본의 후반 EOF는 변경 전과 같은 입력 제약이므로 전체 완주로 표시하지 않는다. [후속 수정](../docs/sfr-007-review-fixes.md), [EOF·출력 감시](../docs/sfr-007-eof-fix.md), [B-frame VFR·입력 제약](../docs/sfr-007-bframe-fix.md)에 근거를 기록했다. 커밋·푸시·병합·배포는 수행하지 않았다.
+
+2026-12-04 동작 보존 코드 정리 완료: 제품 7개 파일에서 단일 호출 래퍼·중복 조회·미사용 검증 옵션·중첩/반복 단언을 정리했다. 기존 테스트는 변경하지 않았고 전체 525개·타입/빌드·27개 분기 차등 비교를 통과했다. [정리 기록](../docs/sfr-007-simplification.md)을 참고한다. 기능·기존 제약·기본 OFF·롤백 준비는 유지하며 커밋은 하지 않았다.

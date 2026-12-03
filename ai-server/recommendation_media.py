@@ -111,12 +111,12 @@ def _covering_video_packet(url, target, origin, source_options, deadline, heartb
             valid_period = True
             if 0 <= stamp <= target < stamp + length:
                 candidates.append((stamp, round(stamp + length, 9)))
-    if not candidates:
-        if valid_period and not invalid_period:
-            return None
-        raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면의 유효한 표시 구간을 확인하지 못했습니다.')
-    # Demux packet order can differ from presentation order for B-frames.
-    return max(candidates)
+    if candidates:
+        # Demux packet order can differ from presentation order for B-frames.
+        return max(candidates)
+    if valid_period and not invalid_period:
+        return None
+    raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면의 유효한 표시 구간을 확인하지 못했습니다.')
 
 
 def iter_recommendation_frames(url, start, end, metadata, samples, heartbeat):

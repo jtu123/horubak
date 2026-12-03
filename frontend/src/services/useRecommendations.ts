@@ -110,7 +110,7 @@ export function useRecommendations(project: Project | undefined, enabled: boolea
         original = await withSourceUpload(key, request.abort.signal, async () => {
           const existing = await fullTrackingApi.source(project.id, request.abort.signal);
           if (existing.source) { matchesProject(existing.source, project); return existing.source; }
-          let upload = existing.upload ?? (remote.key === key ? remote.upload : null);
+          let upload = existing.upload ?? remote.upload;
           if (!upload || Date.parse(upload.expiresAt) <= Date.now()) upload = await fullTrackingApi.init(project.id, file, request.abort.signal);
           if (!request.current()) throw request.abort.signal.reason;
           setRemote(current => current.key === key ? { ...current, upload } : current);

@@ -43,9 +43,13 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
   };
   const latest = (ctx: Context) => db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
     .get(ctx.ownerId, ctx.projectId) as unknown as JobRow | undefined;
+  const liveRow = (row: Pick<JobRow, 'id' | 'owner_id' | 'project_id'>) => {
+    const current = db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? AND id=?').get(row.owner_id, row.project_id, row.id) as unknown as JobRow | undefined;
+    if (!current) throw missing();
+    return current;
+  };
   const bound = (ctx: Context, id: string) => {
-    const row = db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? AND id=?').get(ctx.ownerId, ctx.projectId, id) as unknown as JobRow | undefined;
-    if (!row) throw missing();
+    const row = liveRow({ id, owner_id: ctx.ownerId, project_id: ctx.projectId });
     const source = sourceFor(ctx);
     if (row.source_revision !== ctx.sourceRevision || !source || source.uploadId !== row.upload_id || JSON.stringify(source) !== row.source_json) throw changed();
     return row;
@@ -54,11 +58,6 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
     const current = context(req);
     if (current.ownerId !== ctx.ownerId || current.sourceRevision !== ctx.sourceRevision) throw changed();
     return bound(current, row.id);
-  };
-  const liveRow = (row: JobRow) => {
-    const current = db.prepare('SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? AND id=?').get(row.owner_id, row.project_id, row.id) as unknown as JobRow | undefined;
-    if (!current) throw missing();
-    return current;
   };
   const control = (row: JobRow): Control => JSON.parse(row.job_json)._control ?? {};
   const cachedJob = (row: JobRow) => recommendationJob(JSON.parse(row.job_json), row.id, JSON.parse(row.source_json));
@@ -216,7 +215,7 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
       if (db.prepare("SELECT 1 FROM recommendation_jobs WHERE owner_id=? AND json_extract(job_json,'$.state') IN ('queued','running','cancelling') LIMIT 1").get(ctx.ownerId)) throw new HttpError(409, 'RECOMMENDATION_IN_PROGRESS', '계정에서 진행 중인 추천을 먼저 완료해 주세요.');
       db.prepare('INSERT INTO recommendation_jobs(id,owner_id,project_id,source_revision,upload_id,source_json,job_json,request_key,provisioned,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
         .run(id, ctx.ownerId, ctx.projectId, ctx.sourceRevision, source.uploadId, JSON.stringify(source), JSON.stringify(initial), requestKey, 0, created, created);
-      rememberRequest(liveRow({ id, owner_id: ctx.ownerId, project_id: ctx.projectId } as JobRow), requestKey);
+      rememberRequest(liveRow({ id, owner_id: ctx.ownerId, project_id: ctx.projectId }), requestKey);
       return null;
     });
     if (joined) return res.status(202).json({ job: await refresh(req, ctx, joined) });

@@ -4,8 +4,8 @@ const sha = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/i.t
 export function validRecommendationRef(value: unknown): value is RecommendationRef {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const row = value as RecommendationRef;
-  return ['jobId', 'candidateId', 'sourceUploadId'].every(key => typeof row[key as keyof RecommendationRef] === 'string'
-    && (row[key as keyof RecommendationRef] as string).length > 0 && (row[key as keyof RecommendationRef] as string).length <= 128)
+  return (['jobId', 'candidateId', 'sourceUploadId'] as const).every(key => typeof row[key] === 'string'
+    && row[key].length > 0 && row[key].length <= 128)
     && Number.isSafeInteger(row.resultVersion) && row.resultVersion > 0 && sha(row.inputHash) && sha(row.sourceSha256)
     && (row.transcript == null || typeof row.transcript === 'object' && typeof row.transcript.jobId === 'string'
       && row.transcript.jobId.length > 0 && row.transcript.jobId.length <= 128 && sha(row.transcript.sourceSha256));
@@ -31,7 +31,7 @@ export function savedClipCandidate(clip: Clip, candidates: Candidate[]) {
   const snapshot = clip.recommendationCandidate;
   if (clip.recommendationRef === undefined) return candidates.find(item => item.id === clip.edit.candidateId);
   if (!validRecommendationRef(clip.recommendationRef) || !snapshot || snapshot.id !== clip.edit.candidateId
-    || !['title', 'summary', 'reason'].every(key => typeof snapshot[key as keyof typeof snapshot] === 'string')
+    || !(['title', 'summary', 'reason'] as const).every(key => typeof snapshot[key] === 'string')
     || !Number.isFinite(snapshot.start) || !Number.isFinite(snapshot.end) || snapshot.end <= snapshot.start
     || !Array.isArray(snapshot.evidenceIds) || snapshot.evidenceIds.some(id => typeof id !== 'string')
     || snapshot.warnings && (!Array.isArray(snapshot.warnings) || snapshot.warnings.some(warning => typeof warning !== 'string'))

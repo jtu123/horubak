@@ -20,7 +20,7 @@ export interface RecommendationResult { jobId: string; inputHash: string; source
 interface Range { start: number; end: number }
 function invalid(): never { throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '추천 결과의 원본·구간·근거를 확인하지 못했습니다.'); }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : invalid();
-const string = (v: unknown, max: number, empty = false): string => typeof v === 'string' && v.length <= max && (empty || !!v.trim()) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(v) ? v : invalid();
+const string = (v: unknown, max: number): string => typeof v === 'string' && v.length <= max && !!v.trim() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(v) ? v : invalid();
 const number = (v: unknown, min: number, max: number): number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : invalid();
 const integer = (v: unknown, max: number, min = 0): number => Number.isSafeInteger(number(v, min, max)) ? v as number : invalid();
 const sha = (v: unknown): string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v) ? v : invalid();

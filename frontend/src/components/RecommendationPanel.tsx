@@ -24,8 +24,10 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
   const active = activeRecommendationJob(state.job); const busy = state.loading || state.operation !== null;
   const valid = purpose.trim().length > 0 && signals.some(signal => signal === 'visual' || signal === 'screen');
   const disabled = !enabled || !state.supported || state.configured !== true || busy || active;
-  const input = (): RecommendationInput => ({ purpose: purpose.trim(), ...(focus.trim() ? { focus: focus.trim() } : {}), signals, targetCount: count });
-  const generate = (chosen?: File) => { const value = input(); onInput?.(value); void state.generate(value, chosen); };
+  const generate = (chosen?: File) => {
+    const value: RecommendationInput = { purpose: purpose.trim(), ...(focus.trim() ? { focus: focus.trim() } : {}), signals, targetCount: count };
+    onInput?.(value); void state.generate(value, chosen);
+  };
   const submit = () => { if (!state.source && !state.selectedFile) file.current?.click(); else generate(); };
   const rangeSeconds = (values: Array<{ start: number; end: number }>) => values.reduce((sum, range) => sum + range.end - range.start, 0);
   return <section className="recommendation-panel" aria-label="목적 기반 추천" aria-busy={busy}>

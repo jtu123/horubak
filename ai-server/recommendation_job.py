@@ -293,10 +293,8 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
         lease.release(); owns = False
         for index in range(math.ceil(plan['source']['duration'] / CHUNK_SECONDS)):
             existing = next((entry for entry in checkpoint['manifest'] if entry['index'] == index), None)
-            if existing:
-                previous = verified_chunks[index]
-                if previous['errorCode'] not in RETRYABLE:
-                    continue
+            if existing and verified_chunks[index]['errorCode'] not in RETRYABLE:
+                continue
             start, end = index * CHUNK_SECONDS, min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
             guard()
             acquire()
