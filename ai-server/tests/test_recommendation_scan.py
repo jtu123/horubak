@@ -465,6 +465,7 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
     class Models:
         def count_tokens(self, *, model, contents):
             counted.extend(contents[2:])
+            self.counted_schema = json.loads(contents[1].text)
             payload = json.loads(contents[2].text)
             assert 'purpose' not in payload and 'focus' not in payload
             media = [part for part in contents if part.inline_data is not None]
@@ -472,6 +473,11 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
             return SimpleNamespace(total_tokens=100)
         def generate_content(self, *, model, contents, config):
             assert counted == contents
+            assert config.response_json_schema == self.counted_schema
+            bounds = self.counted_schema['$defs']['Observation']['properties']
+            assert bounds['eventStartSeconds']['minimum'] == 0 and bounds['eventStartSeconds']['maximum'] == 20
+            assert bounds['eventEndSeconds']['exclusiveMinimum'] == 0 and bounds['eventEndSeconds']['maximum'] == 20
+            assert bounds['evidenceIds']['items']['enum'] == ['video-one']
             assert config.automatic_continuation is False
             return SimpleNamespace(text=json.dumps({'events': []}),
                                    usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=20))
@@ -488,3 +494,39 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
                           {'scanRange': {'start': 0, 'end': 20}}, 4, lambda: None)
     assert result.events == []
     assert usage(store, plan['id'])['calls'] == 2
+
+
+def test_wire_time_bounds_do_not_mutate_stable_source_schema_or_fingerprint(monkeypatch):
+    scan, _, plan, _, _, _ = scan_fixture(monkeypatch)
+    original_schema = scan.ScanResponse.model_json_schema()
+    fingerprint = scan.source_fingerprint(plan, 'a' * 64)
+    wire = scan.response_schema(scan.ScanResponse, {'scanRange': {'start': 45, 'end': 65}})
+    assert wire['$defs']['Observation']['properties']['eventStartSeconds']['minimum'] == 45
+    assert wire['$defs']['Observation']['properties']['eventEndSeconds']['maximum'] == 65
+    verified = scan.response_schema(scan.VerificationResponse, {'candidateRange': {'start': 100.25, 'end': 130.25}})
+    assert verified['$defs']['Event']['properties']['eventStartSeconds']['minimum'] == 100.25
+    assert verified['$defs']['Event']['properties']['eventEndSeconds']['maximum'] == 130.25
+    assert scan.ScanResponse.model_json_schema() == original_schema
+    assert scan.source_fingerprint(plan, 'a' * 64) == fingerprint
+    match = scan.response_schema(scan.MatchResponse, {'observations': [{'eventId': 'event-a'}, {'eventId': 'event-b'}]})
+    assert match['$defs']['MatchedEvent']['properties']['eventId']['enum'] == ['event-a', 'event-b']
+
+
+def test_mixed_valid_and_outside_observations_record_raw_failure_without_clamping_or_completion(monkeypatch):
+    import json
+    scan, store, plan, locks, acquire, release = scan_fixture(monkeypatch)
+    plan['configuration']['maxCalls'] = 20
+    def request(store, plan, pack, schema, instruction, extra, fps, guard):
+        if schema is scan.ScanResponse and extra['scanRange']['start'] == 45:
+            return schema(events=[observation_payload(pack, 57, 59), observation_payload(pack, 64, 66)])
+        return scan.ScanResponse(events=[])
+    result = scan.generate_chunk(store, plan, 'a' * 64, 0, 0, plan['source']['duration'], lambda: None,
+                                 acquire, release, request)
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID'
+    records = [value[0]['diagnostic'] for key, value in store.objects.items() if '/diagnostics/' in key]
+    assert len(records) == 1 and records[0]['stage'] == 'discovery.grounding'
+    assert 'outside continuous video' in records[0]['errors'][0]['message']
+    raw = json.loads(records[0]['rawResponse'])
+    assert raw['events'][0]['eventStartSeconds'] == 57 and raw['events'][1]['eventEndSeconds'] == 66
+    assert not any(value[0].get('value', {}).get('range', {}).get('start') == 45
+                   for key, value in store.objects.items() if key.startswith('source-events/'))

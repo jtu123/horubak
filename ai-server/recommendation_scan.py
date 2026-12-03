@@ -1,5 +1,6 @@
 """Continuous purpose-event discovery and independent source-video verification."""
 import json
+import copy
 from typing import Literal
 
 import httpx
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from full_tracking_job import digest
 from full_tracking_store import Conflict
 from recommendation_budget import reserve
+from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import preserve_media
 from recommendation_media import collect_event_media, dependency_evidence
 from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
@@ -169,6 +171,24 @@ def _observation(value, evidence, duration):
             'uncertainty': _text(row.uncertainty, 160) if row.uncertainty.strip(_PUBLIC_WHITESPACE) else ''}
 
 
+def response_schema(schema, extra, evidence=None):
+    wire = copy.deepcopy(schema.model_json_schema())
+    interval = extra.get('scanRange') if schema is ScanResponse else extra.get('candidateRange') if schema is VerificationResponse else None
+    if interval is not None:
+        left, right = interval['start'], interval['end']
+        definition = wire['$defs']['Observation' if schema is ScanResponse else 'Event']['properties']
+        definition['eventStartSeconds'].update(minimum=left, maximum=right)
+        definition['eventEndSeconds'].update(exclusiveMinimum=left, maximum=right)
+        ids = sorted({item['id'] for item in evidence or []})
+        if ids:
+            definition['evidenceIds']['items']['enum'] = ids
+    elif schema is MatchResponse:
+        ids = sorted({item['eventId'] for item in extra.get('observations', [])})
+        if ids:
+            wire['$defs']['MatchedEvent']['properties']['eventId']['enum'] = ids
+    return wire
+
+
 def request(store, plan, pack, schema, instruction, extra, fps, guard):
     config = plan['configuration']
     api_key, model = gemini_settings()
@@ -187,32 +207,44 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard):
             media.video_metadata = types.VideoMetadata(fps=fps)
         contents.extend([types.Part.from_text(text='Evidence ID: ' + part['id']), media])
     owner = plan['source']['objectKey'].split('/')[1]
+    wire_schema = response_schema(schema, extra, pack['evidence'])
+    stage = {ScanResponse: 'discovery', MatchResponse: 'purpose_match', VerificationResponse: 'verification'}[schema]
+    raw = None
     try:
         with genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version='v1',
                           retry_options=types.HttpRetryOptions(attempts=1))) as client:
             guard()
             reserve(store, plan['id'], owner, config)
             count = client.models.count_tokens(model=model, contents=[types.Part.from_text(text=instruction),
-                types.Part.from_text(text=json.dumps(schema.model_json_schema(), ensure_ascii=False)), *contents])
+                types.Part.from_text(text=json.dumps(wire_schema, ensure_ascii=False)), *contents])
             if type(count.total_tokens) is not int or count.total_tokens > config['maxInputTokens']:
                 raise TrackingFailure('INPUT_TOKEN_LIMIT', '연속 장면 입력 토큰 상한에 도달했습니다.')
             guard()
             reservation = reserve(store, plan['id'], owner, config)
             response = client.models.generate_content(model=model, contents=contents, config=types.GenerateContentConfig(
-                system_instruction=instruction, response_mime_type='application/json', response_json_schema=schema.model_json_schema(),
+                system_instruction=instruction, response_mime_type='application/json', response_json_schema=wire_schema,
                 max_output_tokens=config['maxOutputTokens'], automatic_continuation=False, **_thinking_options(config)))
             guard()
             _settle_usage(store, plan['id'], reservation, response.usage_metadata)
             if not response.text:
                 raise TrackingFailure('MODEL_REFUSAL', '연속 장면 응답이 없습니다.')
-            return schema.model_validate_json(response.text)
+            raw = response.text
+            parsed = schema.model_validate_json(raw)
+            object.__setattr__(parsed, '_diagnostic_raw_response', raw)
+            return parsed
     except errors.APIError as error:
+        record_failure(store, plan, stage + '.provider', error, context=extra)
         raise TrackingFailure('PROVIDER_RETRYABLE' if error.code == 429 or error.code >= 500 else 'PROVIDER_REJECTED',
                               '연속 장면 공급자 응답을 완료하지 못했습니다.') from error
     except (httpx.RequestError, TimeoutError) as error:
+        record_failure(store, plan, stage + '.provider', error, context=extra)
         raise TrackingFailure('PROVIDER_RETRYABLE', '연속 장면 응답을 받지 못했습니다. 예약은 유지됩니다.') from error
     except (ValueError, TypeError) as error:
+        record_failure(store, plan, stage + '.schema', error, raw_response=raw, context=extra)
         raise TrackingFailure('MODEL_RESPONSE_INVALID', '연속 장면 응답의 형식·근거를 확인하지 못했습니다.') from error
+    except TrackingFailure as error:
+        record_failure(store, plan, stage + '.request', error, raw_response=raw, context=extra)
+        raise
 
 
 def _cache_path(plan, outer, kind, identity):
@@ -310,6 +342,7 @@ def _match_events(store, plan, index, events, fingerprint, guard, model_request)
         path = _cache_path(plan, index, 'matched', identity)
         saved = _read(store, path, identity)
         if saved is None:
+            response = None
             try:
                 response = model_request(store, plan, {'parts': [], 'evidence': []}, MatchResponse,
                                          MATCH_INSTRUCTION, {'observations': batch}, 0, guard)
@@ -321,10 +354,13 @@ def _match_events(store, plan, index, events, fingerprint, guard, model_request)
                 saved = {'matches': matches}
                 _save(store, path, identity, saved, guard)
             except TrackingFailure as error:
+                record_failure(store, plan, 'purpose_match.request', error, context={'batchStart': offset})
                 provider_failures.record(error)
                 failures.append(error.code)
                 continue
-            except ValueError:
+            except ValueError as error:
+                record_failure(store, plan, 'purpose_match.grounding', error,
+                               raw_response=raw_response(response), context={'batchStart': offset})
                 failures.append('MODEL_RESPONSE_INVALID')
                 continue
         provider_failures.success()
@@ -353,15 +389,19 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
         saved = _read(store, path, span_fingerprint)
         if saved is None:
             pack = _collect(store, plan, [(left, right)], guard, acquire, release)
+            response = None
             try:
                 response = model_request(store, plan, pack, ScanResponse, SCAN_INSTRUCTION,
                                          {'scanRange': {'start': left, 'end': right}}, 4, guard)
                 events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration']) for row in response.events]
             except TrackingFailure as error:
+                record_failure(store, plan, 'discovery.request', error, context={'scanRange': {'start': left, 'end': right}})
                 errors_found.append(error.code)
                 provider_failures.record(error)
                 continue
-            except ValueError:
+            except ValueError as error:
+                record_failure(store, plan, 'discovery.grounding', error,
+                               raw_response=raw_response(response), context={'scanRange': {'start': left, 'end': right}})
                 errors_found.append('MODEL_RESPONSE_INVALID')
                 continue
             saved = {'events': events, 'observations': pack['observations'], 'range': {'start': left, 'end': right}}
@@ -386,6 +426,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
         if saved is None:
             ranges = [(left, left + 15), (left + 15, right)]
             pack = _collect(store, plan, ranges, guard, acquire, release)
+            response = None
             try:
                 response = model_request(store, plan, pack, VerificationResponse, VERIFY_INSTRUCTION,
                                          {'candidateRange': {'start': left, 'end': right},
@@ -395,10 +436,15 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                         or min(verified['eventEndSeconds'], event['eventEndSeconds']) <= max(verified['eventStartSeconds'], event['eventStartSeconds'])):
                     raise ValueError('Verified purpose event changed')
             except TrackingFailure as error:
+                record_failure(store, plan, 'verification.request', error, context={'candidateRange': {'start': left, 'end': right}})
                 errors_found.append(error.code)
+                if error.code == 'GENERATION_BUDGET_EXHAUSTED':
+                    break
                 provider_failures.record(error)
                 continue
-            except ValueError:
+            except ValueError as error:
+                record_failure(store, plan, 'verification.grounding', error,
+                               raw_response=raw_response(response), context={'candidateRange': {'start': left, 'end': right}})
                 errors_found.append('MODEL_RESPONSE_INVALID')
                 continue
             candidate = None
