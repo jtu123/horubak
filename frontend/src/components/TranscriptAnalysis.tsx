@@ -20,7 +20,9 @@ export function TranscriptAnalysis({ project, enabled, transcript, onSourceReady
   const { job, source, operation } = transcript;
   const busy = operation !== null || transcript.loading;
   const active = activeTranscriptionJob(job);
-  const disabled = busy || !enabled || !transcript.supported || transcript.configured !== true;
+  // 전체 전사 저장소가 없는 로컬 환경에서는 기존 단일 요청 STT를 사용한다.
+  const legacyMode = transcript.configured === false;
+  const disabled = busy || !enabled || !transcript.supported || (transcript.configured !== true && !legacyMode);
   const begin = () => {
     if (!source && !transcript.selectedFile) input.current?.click();
     else void transcript.analyze();
@@ -29,11 +31,11 @@ export function TranscriptAnalysis({ project, enabled, transcript, onSourceReady
     <input ref={input} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" aria-label="전사할 원본 파일" disabled={disabled || active}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void transcript.analyze(file); }} />
     <div className="transcript-analysis-actions">
-      <button type="button" className="btn secondary" disabled={disabled || active} onClick={begin}>{operation === 'preparing' ? '원본 확인 중…' : operation === 'upload' ? '원본 업로드 중…' : operation === 'start' ? '전사 시작 중…' : transcript.loading ? '전사 불러오는 중…' : job?.state === 'completed' ? '전체 전사 다시 생성' : source ? '전체 한국어 전사 시작' : transcript.selectedFile ? '원본 이어 올리고 전사' : '원본 업로드 후 전사'}</button>
+      <button type="button" className="btn secondary" disabled={disabled || active} onClick={begin}>{operation === 'preparing' ? '원본 확인 중…' : operation === 'upload' ? '원본 업로드 중…' : operation === 'start' ? '한국어 자막 분석 중…' : transcript.loading ? '전사 불러오는 중…' : legacyMode ? '한국어 자막 분석 시작' : job?.state === 'completed' ? '전체 전사 다시 생성' : source ? '전체 한국어 전사 시작' : transcript.selectedFile ? '원본 이어 올리고 전사' : '원본 업로드 후 전사'}</button>
       <button type="button" className="text-link" disabled={busy || !enabled} onClick={transcript.reload}>다시 불러오기</button>
     </div>
     {!enabled && <p className="muted">로그인 후 원본을 전사할 수 있어요.</p>}
-    {enabled && transcript.configured === false && <p className="muted">전체 영상 전사 저장소와 작업 서버가 아직 연결되지 않았어요.</p>}
+    {enabled && transcript.configured === false && <p className="muted">로컬 STT 모드로 분석합니다. 원본 영상을 다시 선택하면 자막이 저장돼요.</p>}
     {!transcript.supported && <p className="field-error">최대 4GiB·10시간의 MP4·MOV 파일 원본으로 등록해 주세요.</p>}
     {source ? <p className="muted">{source.filename} · 서버 원본 연결됨</p> : <p className="muted">{transcript.selectedFile ? `${transcript.selectedFile.name} · ${formatSize(transcript.selectedFile.size)}` : '등록한 원본 파일 · 최대 4GiB·10시간'}</p>}
     {['preparing', 'upload'].includes(operation ?? '') && <div className="transcript-progress" role="status">

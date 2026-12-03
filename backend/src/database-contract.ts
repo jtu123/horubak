@@ -67,6 +67,19 @@ export const DATABASE_SCHEMA = `
     PRIMARY KEY(owner_id, project_id),
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
   );
+    CREATE TABLE IF NOT EXISTS generated_clips (
+    owner_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    filename TEXT NOT NULL UNIQUE,
+    start_seconds REAL NOT NULL,
+    duration_seconds REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id)
+      REFERENCES projects(owner_id, id)
+      ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS generated_clips_owner
+    ON generated_clips(owner_id, project_id, created_at);
   CREATE TABLE IF NOT EXISTS project_transcripts (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, source_revision TEXT NOT NULL,
     source_sha256 TEXT NOT NULL, segments TEXT NOT NULL CHECK(json_valid(segments)),

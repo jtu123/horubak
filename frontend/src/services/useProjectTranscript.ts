@@ -115,7 +115,30 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
     return { abort, current: () => !abort.signal.aborted && active.current === requestKey && actionVersion.current === version };
   };
   const analyze = async (chosen?: File) => {
-    if (!project || !enabled || sample || !supported || operationRef.current || loading || remote.configured !== true || activeTranscriptionJob(job)) return;
+    if (!project || !enabled || sample || !supported || operationRef.current || loading || activeTranscriptionJob(job)) return;
+    // 로컬 개발 환경에서는 전체 전사 저장소가 설정되지 않을 수 있다.
+    // 이 경우 기존 단일 요청 STT API를 사용해 자막을 즉시 저장한다.
+    if (remote.configured !== true) {
+      const file = chosen ?? selectedFile;
+      if (!file) {
+        setError('STT 분석에 사용할 원본 영상 파일을 선택해 주세요.');
+        return;
+      }
+      const request = begin('start');
+      try {
+        const result = await analysisApi.transcribe(project.id, project.duration, file, request.abort.signal);
+        if (request.current()) {
+          setRemote(current => current.key === key ? { ...current, legacy: result } : current);
+          setSelected({ key, file });
+          setNotice('한국어 자막 분석과 저장이 완료됐어요.');
+        }
+      } catch (reason) {
+        if (request.current()) setError(message(reason));
+      } finally {
+        if (request.current()) setOperation(null);
+      }
+      return;
+    }
     const request = begin(source ? 'start' : 'preparing');
     try {
       let original = source;

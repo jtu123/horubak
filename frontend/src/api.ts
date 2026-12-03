@@ -1,24 +1,30 @@
-const API_BASE_URL = 'http://localhost:8080';
+let csrfToken = '';
+
+async function getCsrfToken() {
+  if (csrfToken) return csrfToken;
+  const response = await fetch('/api/auth/csrf', { credentials: 'include' });
+  if (!response.ok) throw new Error(`CSRF 토큰 요청 실패 (${response.status})`);
+  const result = await response.json() as { csrfToken?: string };
+  if (!result.csrfToken) throw new Error('CSRF 토큰을 받지 못했어요.');
+  csrfToken = result.csrfToken;
+  return csrfToken;
+}
 
 export async function apiFetch(
   path: string,
   options: RequestInit = {}
 ): Promise<Response> {
 
-  // 로그인할 때 저장한 JWT 가져오기
-  const token = sessionStorage.getItem('moment.accessToken');
-
-  // 기존 헤더 유지
   const headers = new Headers(options.headers);
-
-  // JWT가 있으면 Authorization 헤더 추가
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+  const method = (options.method ?? 'GET').toUpperCase();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    headers.set('X-CSRF-Token', await getCsrfToken());
   }
-
-  // Spring Boot API 요청
-  return fetch(`${API_BASE_URL}${path}`, {
+  const response = await fetch(path, {
     ...options,
     headers,
+    credentials: 'include',
   });
+  if (response.status === 403) csrfToken = '';
+  return response;
 }

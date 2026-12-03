@@ -1,4 +1,7 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Request } from 'express';
 import env from './config/env.js';
@@ -11,7 +14,15 @@ import type { StagedProject } from './types/project.types.js';
 export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
-  mkdirSync(originals, { recursive: true, mode: 0o700 });
+  const clips = join(uploadDir, 'clips');
+  mkdirSync(originals, {
+    recursive: true,
+    mode: 0o700,
+  });
+  mkdirSync(clips, {
+    recursive: true,
+    mode: 0o700,
+  });
 
   return (app, security) => {
     function expectedOwner(req: Request) {
@@ -89,6 +100,155 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         next(error);
       });
     });
+        app.post(
+      '/api/videos/projects/:id/clips',
+      async (req, res) => {
+        const user = security.user(req);
+        security.verifyMutation(req);
+
+        const projectId = String(req.params.id);
+        const start = Number(req.query.start);
+        const duration = Number(req.query.duration);
+
+        if (
+          !Number.isFinite(start) ||
+          !Number.isFinite(duration) ||
+          start < 0 ||
+          duration <= 0 ||
+          duration > 60
+        ) {
+          throw new HttpError(
+            400,
+            'INVALID_CLIP_RANGE',
+            '클립 시작 시간과 길이를 확인해 주세요.'
+          );
+        }
+
+        const source = db.prepare(`
+          SELECT s.filename
+          FROM project_sources s
+          JOIN projects p
+            ON p.owner_id = s.owner_id
+           AND p.id = s.project_id
+          WHERE s.owner_id=?
+            AND s.project_id=?
+            AND p.archived_at IS NULL
+        `).get(user.id, projectId) as {
+          filename: string;
+        } | undefined;
+
+        if (
+          !source?.filename ||
+          !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(
+            source.filename
+          )
+        ) {
+          throw new HttpError(
+            404,
+            'NOT_FOUND',
+            '원본 영상을 찾을 수 없습니다.'
+          );
+        }
+
+        const clipFileName = `${randomUUID()}.mp4`;
+        const input = join(originals, source.filename);
+        const output = join(clips, clipFileName);
+
+        try {
+          await promisify(execFile)(
+            'ffmpeg',
+            [
+              '-y',
+              '-ss',
+              String(start),
+              '-i',
+              input,
+              '-t',
+              String(duration),
+              '-vf',
+              'scale=1080:1920:force_original_aspect_ratio=increase,' +
+              'crop=1080:1920,setsar=1',
+              '-c:v',
+              'libx264',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'aac',
+              output,
+            ],
+            {
+              timeout: 120000,
+              windowsHide: true,
+            }
+          );
+        } catch {
+          rmSync(output, { force: true });
+
+          throw new HttpError(
+            422,
+            'CLIP_GENERATION_FAILED',
+            '영상 클립을 생성하지 못했습니다. ' +
+            'FFmpeg와 원본 영상을 확인해 주세요.'
+          );
+        }
+
+        db.prepare(`
+          INSERT INTO generated_clips
+            (owner_id, project_id, filename,
+             start_seconds, duration_seconds, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+          user.id,
+          projectId,
+          clipFileName,
+          start,
+          duration,
+          new Date().toISOString()
+        );
+
+        res.status(201).json({
+          clipFileName,
+        });
+      }
+    );
+
+    app.get(
+      '/api/videos/clips/:filename',
+      (req, res, next) => {
+        const user = security.user(req);
+        const filename = String(req.params.filename);
+
+        const row = db.prepare(
+          'SELECT filename FROM generated_clips ' +
+          'WHERE owner_id=? AND filename=?'
+        ).get(user.id, filename) as {
+          filename: string;
+        } | undefined;
+
+        if (
+          !row ||
+          !/^[0-9a-f-]{36}\.mp4$/i.test(filename)
+        ) {
+          throw new HttpError(
+            404,
+            'NOT_FOUND',
+            '클립 영상을 찾을 수 없습니다.'
+          );
+        }
+
+        res.sendFile(
+          filename,
+          {
+            root: clips,
+            cacheControl: false,
+            acceptRanges: true,
+          },
+          error => {
+            if (error) next(error);
+          }
+        );
+      }
+    );
   };
 }
 

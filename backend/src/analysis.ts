@@ -279,5 +279,77 @@ export function mountAnalysis(app: Express, db: Database, security: Security, op
     const current = db.prepare('SELECT source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as { source_sha256: string; segments: string } | undefined;
     if (current?.source_sha256 !== row.source_sha256 || current.segments !== row.segments) throw new HttpError(409, 'TRANSCRIPT_CHANGED', '검토 중 전사가 변경됐습니다. 다시 검토해 주세요.');
     res.json(contextResult(payload, start, end, source.duration));
-  });
+    });
+      app.post(prefix + '/highlights', (req, res, next) => {
+      security.user(req);
+      security.verifyMutation(req);
+      next();
+    }, express.json({ limit: '1kb' }), async (req, res) => {
+      const owner = security.user(req);
+      const projectId = String(req.params.id);
+      const source = ownedProject(db, owner.id, projectId);
+
+      const genre =
+        typeof req.query.genre === 'string'
+          ? req.query.genre
+          : '';
+
+      if (!['lecture', 'speech', 'podcast'].includes(genre)) {
+        throw new HttpError(
+          400,
+          'INVALID_GENRE',
+          '지원하지 않는 장르입니다.'
+        );
+      }
+
+      service(options);
+
+      const row = db.prepare(
+        'SELECT source_revision,segments ' +
+        'FROM project_transcripts ' +
+        'WHERE owner_id=? AND project_id=?'
+      ).get(owner.id, projectId) as unknown as {
+        source_revision: string;
+        segments: string;
+      } | undefined;
+
+      if (!row || row.source_revision !== revision(source)) {
+        throw new HttpError(
+          409,
+          'TRANSCRIPT_REQUIRED',
+          '현재 원본의 전사를 먼저 생성해 주세요.'
+        );
+      }
+
+      const payload = await callService(
+        options,
+        '/api/highlights/recommend',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            genre,
+            segments: JSON.parse(row.segments),
+          }),
+        },
+        120_000
+      );
+
+      const result = dictionary(payload);
+
+      if (!Array.isArray(result.highlights)) {
+        throw new HttpError(
+          502,
+          'HIGHLIGHTS_INVALID',
+          '하이라이트 추천 결과 형식이 올바르지 않습니다.'
+        );
+      }
+
+      res.json({
+        genre,
+        highlights: result.highlights,
+      });
+    });
 }
