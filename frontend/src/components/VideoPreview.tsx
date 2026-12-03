@@ -60,6 +60,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   const { videos } = useWorkspace();
   const video = useRef<HTMLVideoElement>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const lastTimeUpdate = useRef(0);
   const [error, setError] = useState(false);
   const [muted, setMuted] = useState(false);
   const [sampleMedia, setSampleMedia] = useState<{ source: string; url: string | null }>();
@@ -119,10 +120,23 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
     <div className="preview-stage"><div className={'portrait-frame output-frame' + (edit.layout === 'full' ? ' full-frame' : '')} data-aspect-ratio={profile.ratio} style={{ width: 'min(100%, calc(var(--output-frame-height) * ' + profile.width / profile.height + '))', height: 'auto', maxHeight: 'none', aspectRatio: profile.cssRatio }} ref={frame}>
       <div className="preview-source" style={{ transform: 'scale(' + edit.scale + ')' }}>
         {url ? <video key={url} ref={video} src={url} poster={match && (match.candidateThumbnails?.[edit.candidateId] ?? match.thumbnail)} muted={!!match || muted} playsInline preload="metadata" style={{ objectPosition: edit.cropX + '% ' + edit.cropY + '%' }} onLoadedMetadata={event => { event.currentTarget.currentTime = Math.min(Math.max(0, time), Math.max(0, event.currentTarget.duration - .05)); }} onTimeUpdate={event => {
-          const value = event.currentTarget.currentTime;
-          if (value >= edit.end && playing) { onPlaying(false); event.currentTarget.currentTime = edit.start; onTime(edit.start); }
-          else onTime(value);
-        }} onEnded={() => { onPlaying(false); onTime(edit.start); }} onError={() => { setError(true); onPlaying(false); }} /> : match || stillSample ? <div className="sample-visual" style={stillSample ? { transform: 'translate(' + (50 - edit.cropX) * .5 + '%, ' + (50 - edit.cropY) * .5 + '%)' } : undefined}><Poster project={project} candidateId={edit.candidateId} vertical /></div> : <div className="no-video"><FileVideo size={32} /><b>원본을 연결해 주세요</b><p>이 브라우저에서 영상을 재생합니다.</p></div>}
+  const value = event.currentTarget.currentTime;
+
+  if (value >= edit.end && playing) {
+    onPlaying(false);
+    event.currentTarget.currentTime = edit.start;
+    lastTimeUpdate.current = 0;
+    onTime(edit.start);
+    return;
+  }
+
+  const now = performance.now();
+
+  if (now - lastTimeUpdate.current >= 100) {
+    lastTimeUpdate.current = now;
+    onTime(value);
+  }
+}} onEnded={() => { onPlaying(false); onTime(edit.start); }} onError={() => { setError(true); onPlaying(false); }} /> : match || stillSample ? <div className="sample-visual" style={stillSample ? { transform: 'translate(' + (50 - edit.cropX) * .5 + '%, ' + (50 - edit.cropY) * .5 + '%)' } : undefined}><Poster project={project} candidateId={edit.candidateId} vertical /></div> : <div className="no-video"><FileVideo size={32} /><b>원본을 연결해 주세요</b><p>이 브라우저에서 영상을 재생합니다.</p></div>}
       </div>
       <span className="preview-watermark">{match ? '경기 샘플' : stillSample ? '샘플 이미지' : '원본 미리보기'}</span>
      {edit.subtitleVisible && edit.subtitle && (
