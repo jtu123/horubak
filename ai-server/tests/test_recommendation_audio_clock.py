@@ -3,7 +3,6 @@ from array import array
 import copy
 from decimal import Decimal, ROUND_CEILING
 from io import BytesIO
-import json
 import subprocess
 import wave
 
@@ -114,7 +113,7 @@ def test_selected_speech_projection_reads_previous_stt_chunk_and_never_changes_s
 def test_selected_negative_pts_probe_checks_overlap_on_container_not_video_clock(monkeypatch):
     import full_stt_media as audio
     replies = {
-        'a:0': {'format': {'start_time': '-0.2'}, 'streams': [{'start_time': '-0.2', 'duration': '.1'}]},
+        'a:0': {'format': {'start_time': '-0.2'}, 'streams': [{'start_time': '-0.2', 'duration': '.1', 'sample_rate': '16000'}]},
         'v:0': {'streams': [{'start_time': '0'}]},
     }
     monkeypatch.setattr(audio, '_probe', lambda url, selector, guard: replies[selector])

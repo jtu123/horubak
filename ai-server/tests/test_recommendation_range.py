@@ -79,7 +79,7 @@ def test_range_runs_fifty_seconds_with_original_time_and_version_fence(configure
     store = MemoryStore()
     identity = create(store)
     plan = jobs.plan_for(store, identity)
-    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1, 'analysisMediaVersion': 'container-audio-stt-v2'}
+    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1, 'analysisMediaVersion': 'container-audio-stt-v3'}
     observed = []
 
     def collect(_, original, start, end, config, heartbeat):
@@ -185,9 +185,11 @@ def test_range_disabled_on_execution_job_stops_before_collection(configured, mon
     assert result['usage']['calls'] == 0 and not result['resumeAllowed'] and calls == []
 
 
-def test_prior_selected_media_plan_is_stopped_before_reusing_old_checkpoints(configured, monkeypatch):
+@pytest.mark.parametrize('old_marker', [None, 'container-audio-stt-v2'])
+def test_prior_selected_media_plan_is_stopped_before_reusing_old_checkpoints(configured, monkeypatch, old_marker):
     current = jobs.range_configuration
-    monkeypatch.setattr(jobs, 'range_configuration', lambda config, _: {**config, 'analysisRangeVersion': 1})
+    monkeypatch.setattr(jobs, 'range_configuration', lambda config, _: {**config, 'analysisRangeVersion': 1,
+                        **({'analysisMediaVersion': old_marker} if old_marker is not None else {})})
     store, original = MemoryStore(), source(262.757007)
     identity = create(store, original)
     frozen_hash = jobs.plan_for(store, identity)['inputHash']
@@ -238,7 +240,7 @@ def test_selected_boundaries_apply_to_frame_video_and_audio_inputs(monkeypatch):
     monkeypatch.setattr(media, 'iter_recommendation_frames', frames)
     monkeypatch.setattr(media, 'extract_video', video)
     monkeypatch.setattr(media, 'probe_audio', lambda *_: {'origin': 0, 'videoOrigin': 0, 'audioStart': 0,
-                                                       'audioEnd': original['duration'], 'timelineClock': 'container'})
+                                                       'audioEnd': original['duration'], 'timelineClock': 'container', 'sampleRate': 16000})
     monkeypatch.setattr(media, 'extract_audio', audio)
     pack = media.collect_media(MemoryStore(), original, 150, 200, {
         'framesPerWindow': 12, 'capabilities': ['images', 'video', 'audio'],

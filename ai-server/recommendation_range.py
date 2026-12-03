@@ -6,7 +6,7 @@ from recommendation_contract import AnalysisRange
 from tracking_worker import TrackingFailure
 
 ANALYSIS_RANGE_VERSION = 1
-SELECTED_MEDIA_VERSION = 'container-audio-stt-v2'
+SELECTED_MEDIA_VERSION = 'container-audio-stt-v3'
 CHUNK_SECONDS = 300
 
 

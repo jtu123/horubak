@@ -10,6 +10,7 @@ import time
 import wave
 
 from full_tracking_engine_process import process_options, terminate_tree
+from media_time import native_time
 from tracking_worker import TrackingFailure, trusted_loopback_source
 
 SAMPLE_RATE = 16000
@@ -35,7 +36,7 @@ def _probe(url, selector, heartbeat):
     with tempfile.TemporaryFile() as output:
         command = [os.getenv('FFPROBE_BINARY', 'ffprobe'), '-v', 'error', '-protocol_whitelist', 'http,tcp',
                    '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0', '-select_streams', selector,
-                   '-show_entries', 'format=start_time:stream=codec_type,start_time,duration', '-of', 'json', url]
+                   '-show_entries', 'format=start_time:stream=codec_type,start_time,duration,sample_rate', '-of', 'json', url]
         try:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.DEVNULL, **process_options())
         except FileNotFoundError as error:
@@ -67,7 +68,10 @@ def probe_audio(url, duration, heartbeat=lambda: None, clock='video'):
             raise ValueError('Audio does not intersect video timeline')
         metadata = {'origin': origin, 'audioStart': start, 'audioEnd': start + length}
         if clock == 'container':
-            metadata.update(videoOrigin=video_origin, timelineClock='container')
+            sample_rate = int(stream['sample_rate'])
+            if not 1 <= sample_rate <= 768000:
+                raise ValueError('Unsupported input audio sample rate')
+            metadata.update(videoOrigin=video_origin, timelineClock='container', sampleRate=sample_rate)
         return metadata
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise TrackingFailure('UNSUPPORTED_TIMELINE', '원본과 오디오의 시작 시각·길이를 확인할 수 없습니다.') from error
@@ -83,10 +87,20 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
         first, last, base = (Decimal(str(value)) for value in (start, end, metadata['origin']))
         samples = int(((last - first) * SAMPLE_RATE).to_integral_value(rounding=ROUND_CEILING))
         origin, absolute_end = base + first, base + last
+        rate = metadata['sampleRate']
+        if type(rate) is not int or not 1 <= rate <= 768000:
+            raise ValueError('Invalid selected audio sample rate')
+        first_pts = int((origin * rate).to_integral_value(rounding=ROUND_CEILING))
+        end_pts = int((absolute_end * rate).to_integral_value(rounding=ROUND_CEILING))
+        trim = f'asettb=1/{rate},atrim=start_pts={first_pts}:end_pts={end_pts}'
+        pad_input = 'apad,'
         outside = Decimal(str(metadata['audioStart'])) >= absolute_end or Decimal(str(metadata['audioEnd'])) <= origin
+        outside = outside or first_pts >= end_pts
     else:
         samples = math.ceil((end - start) * SAMPLE_RATE)
         origin, absolute_end = metadata['origin'] + start, metadata['origin'] + end
+        trim = f'atrim=start={native_time(origin)}:end={native_time(absolute_end)}'
+        pad_input = ''
         outside = metadata['audioStart'] >= absolute_end or metadata['audioEnd'] <= origin
     if outside:
         with wave.open(str(target), 'wb') as output:
@@ -98,14 +112,13 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
                 output.writeframesraw(bytes(count * 2))
                 remaining -= count
         return start
-    # copyts keeps absolute input PTS. Subtract the displayed video origin,
-    # not the audio stream origin, before resampling/padding missing samples.
-    filters = (f'atrim=start={origin}:end={absolute_end},'
-               f'asetpts=PTS-({origin})/TB,aresample={SAMPLE_RATE}:async=1:first_pts=0,'
+    # Keep absolute PTS and subtract the selected timeline origin, not the audio stream origin.
+    filters = (f'{trim},asetpts=PTS-({native_time(origin)})/TB,{pad_input}'
+               f'aresample={SAMPLE_RATE}:async=1:first_pts=0,'
                f'apad,atrim=end_sample={samples}')
     command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-y', '-v', 'error', '-max_alloc', '67108864',
                '-threads', '1', '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0',
-               '-use_absolute_path', '0', '-copyts', '-ss', str(max(0, start - 2)), '-i', url,
+               '-use_absolute_path', '0', '-copyts', '-ss', native_time(max(0, start - 2)), '-i', url,
                '-map', '0:a:0', '-vn', '-sn', '-dn', '-af', filters, '-ac', '1', '-ar', str(SAMPLE_RATE),
                '-c:a', 'pcm_s16le', str(target)]
     try:

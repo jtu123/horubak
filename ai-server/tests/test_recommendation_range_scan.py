@@ -45,7 +45,7 @@ def continuous_range(monkeypatch):
     monkeypatch.setattr(media, 'extract_video', video)
     monkeypatch.setattr(media, 'extract_audio', audio)
     monkeypatch.setattr(media, 'probe_audio', lambda *_: {'origin': 0, 'videoOrigin': 0, 'audioStart': 0,
-                                                       'audioEnd': 1000, 'timelineClock': 'container'})
+                                                       'audioEnd': 1000, 'timelineClock': 'container', 'sampleRate': 16000})
     return extracted
 
 
@@ -180,7 +180,7 @@ def test_selected_audio_clock_is_probed_once_per_outer_chunk_under_cpu_lease(mon
         assert lease['jobId'] == 'recommendation:' + identity
         heartbeat()
         calls.append(clock)
-        return {'origin': 0, 'videoOrigin': .2, 'audioStart': 0, 'audioEnd': duration, 'timelineClock': 'container'}
+        return {'origin': 0, 'videoOrigin': .2, 'audioStart': 0, 'audioEnd': duration, 'timelineClock': 'container', 'sampleRate': 16000}
     monkeypatch.setattr(media, 'probe_audio', probe)
     monkeypatch.setattr(scan, 'request', lambda *args: scan.ScanResponse(events=[]))
     selected = {'startSeconds': 295, 'endSeconds': 625}

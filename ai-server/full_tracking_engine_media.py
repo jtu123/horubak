@@ -7,6 +7,7 @@ import threading
 import time
 
 from full_tracking_engine_process import process_options, terminate_tree
+from media_time import native_time
 from tracking_worker import TrackingFailure, probe_source, trusted_loopback_source
 
 
@@ -31,7 +32,7 @@ def iter_frames(url, start, end, metadata, sample_fps, heartbeat):
         raise TrackingFailure('CONFIG_INVALID', '추적 구간의 처리 제한 설정을 확인해 주세요.')
     command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'error', '-max_alloc', '67108864', '-threads', '1',
                '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
-               '-ss', str(start), '-i', url, '-map', '0:v:0', '-an', '-sn', '-dn',
+               '-ss', native_time(start), '-i', url, '-map', '0:v:0', '-an', '-sn', '-dn',
                '-vf', f'fps=fps={sample_fps}:start_time=0:round=near:eof_action=pass,scale={width}:{height},setsar=1',
                '-frames:v', str(count), '-pix_fmt', 'bgr24', '-threads', '1', '-f', 'rawvideo', 'pipe:1']
     # The sample-count cap is the range boundary. A second output -t boundary

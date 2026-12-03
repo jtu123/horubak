@@ -14,6 +14,7 @@ from full_stt_media import extract_audio, probe_audio, wait_process
 from full_tracking_engine_process import process_options
 from full_tracking_engine_media import scaled_dimensions
 from full_tracking_job import digest
+from media_time import native_time
 from recommendation_config import TRACK_EVIDENCE_LIMIT
 from recommendation_range import SELECTED_MEDIA_VERSION, analysis_bounds, context_bounds, excerpt_bounds
 from tracking_worker import TrackingFailure, trusted_loopback_source
@@ -69,7 +70,7 @@ def _read_recommendation_frame(url, target, origin, width, height, source_option
     frame_bytes = width * height * 3
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as details:
         command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'info', '-nostats',
-                   '-max_alloc', '67108864', '-threads', '1', *source_options, '-copyts', '-ss', str(target),
+                   '-max_alloc', '67108864', '-threads', '1', *source_options, '-copyts', '-ss', native_time(target),
                    '-i', url, '-map', '0:v:0', '-an', '-sn', '-dn',
                    '-vf', f'scale={width}:{height},setsar=1,showinfo', '-frames:v', '1',
                    '-fps_mode', 'passthrough', '-pix_fmt', 'bgr24', '-threads', '1', '-f', 'rawvideo', 'pipe:1']
@@ -104,7 +105,7 @@ def _covering_video_packet(url, target, origin, source_options, deadline, heartb
     """Return None only for valid packet metadata without a covering interval."""
     with tempfile.TemporaryFile() as output:
         command = [os.getenv('FFPROBE_BINARY', 'ffprobe'), '-v', 'error', '-max_alloc', '67108864', *source_options,
-                   '-select_streams', 'v:0', '-read_intervals', f'{target + origin}%+#4096',
+                   '-select_streams', 'v:0', '-read_intervals', native_time(target + origin) + '%+#4096',
                    '-show_entries', 'stream=time_base:packet=pts,duration', '-of', 'compact=p=1', url]
         try:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.DEVNULL, **process_options())
@@ -227,7 +228,7 @@ def extract_video(url, source, start, end, heartbeat):
         path = Path(temporary) / 'evidence.mp4'
         command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'error', '-y', '-max_alloc', '67108864',
                    '-threads', '1', '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0',
-                   '-use_absolute_path', '0', '-ss', str(start), '-i', url, '-t', str(end - start),
+                   '-use_absolute_path', '0', '-ss', native_time(start), '-i', url, '-t', native_time(end - start),
                    '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', f'scale={width}:{height},setsar=1', '-r', '8',
                    '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-b:v', '600k', '-maxrate', '600k',
                    '-bufsize', '1200k', '-fs', str(4 * 1024 * 1024), '-movflags', '+faststart', str(path)]
