@@ -1,4 +1,8 @@
 import json
+import hashlib
+
+import pytest
+from pydantic import BaseModel, ValidationError
 
 from full_tracking_job import digest
 from recommendation_diagnostics import MAX_RAW_BYTES, record_failure
@@ -54,3 +58,88 @@ def test_raw_model_text_is_utf8_bounded_and_storage_failure_preserves_original_e
         def read_json(self, *_):
             raise RuntimeError('storage unavailable')
     assert record_failure(BrokenStore(), plan, 'evaluation.batch', ValueError('original')) is None
+
+
+@pytest.mark.parametrize('raw', [
+    '{"token":"inert-fixture-credential",',
+    '{"nested":{"password":"inert-fixture-credential"},',
+    r'{"nested":{"to\u006ben":"inert-fixture-credential"},',
+    '{"headers":{"Authorization":"inert-fixture-credential"},',
+    '{"inlineData":{"data":"inert-fixture-credential"},',
+])
+def test_malformed_json_keeps_hash_and_parse_location_without_payload_preview(raw):
+    store, plan = MemoryStore(), snapshot()
+    path = record_failure(store, plan, 'evaluation.parse', ValueError('bad JSON'), raw_response=raw)
+    record, _ = store.read_json(path)
+    diagnostic = record['diagnostic']
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    assert diagnostic['rawResponse'] == '[invalid JSON omitted]'
+    assert diagnostic['rawResponseSha256'] == hashlib.sha256(raw.encode()).hexdigest()
+    assert diagnostic['rawResponseParseError']['type'] == 'JSONDecodeError'
+    assert diagnostic['rawResponseParseError']['position'] > 0
+    assert record['sha256'] == digest(diagnostic)
+
+
+@pytest.mark.parametrize('fragment', [
+    '{"token":"inert-fixture-credential",',
+    r'{"to\u006ben":"inert-fixture-credential",',
+    "'PASSWORD' = 'inert-fixture-credential'",
+    'headers: inert-fixture-credential',
+    'credentials = inert-fixture-credential',
+])
+def test_exception_text_cannot_retain_sensitive_field_fragments(fragment):
+    store, plan = MemoryStore(), snapshot()
+    path = record_failure(store, plan, 'evaluation.parse', ValueError('invalid response ' + fragment),
+                          raw_response='{"candidateId":"candidate-safe","evidenceIds":["video-safe"]}')
+    record, _ = store.read_json(path)
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    parsed = json.loads(record['diagnostic']['rawResponse'])
+    assert parsed == {'candidateId': 'candidate-safe', 'evidenceIds': ['video-safe']}
+
+
+def test_structured_validation_error_keeps_type_without_echoing_unlabelled_input():
+    class Response(BaseModel):
+        count: int
+    with pytest.raises(ValidationError) as failure:
+        Response.model_validate({'count': 'inert-fixture-credential'})
+    store, plan = MemoryStore(), snapshot()
+    path = record_failure(store, plan, 'evaluation.schema', failure.value)
+    record, _ = store.read_json(path)
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    assert record['diagnostic']['errors'][0]['type'] == 'ValidationError'
+    assert 'int_parsing' in record['diagnostic']['errors'][0]['message']
+
+
+def test_valid_json_retains_evidence_identifiers_while_redacting_nested_sensitive_values():
+    store, plan = MemoryStore(), snapshot()
+    raw = ('{"candidateId":"candidate-safe","evidenceIds":["video-safe"],'
+           '"nested":{"credentials":"inert-fixture-credential",'
+           '"\\u0074oken":"inert-fixture-credential"},'
+           '"note":"token = inert-fixture-credential"}')
+    path = record_failure(store, plan, 'evaluation.schema', ValueError('invalid references'), raw_response=raw)
+    record, _ = store.read_json(path)
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    parsed = json.loads(record['diagnostic']['rawResponse'])
+    assert parsed['candidateId'] == 'candidate-safe' and parsed['evidenceIds'] == ['video-safe']
+    assert parsed['nested'] == {'credentials': '[redacted]', 'token': '[redacted]'}
+
+
+@pytest.mark.parametrize('raw', ['"inert-fixture-credential"', '["inert-fixture-credential"]'])
+def test_non_object_json_retains_only_response_type_and_hash(raw):
+    store, plan = MemoryStore(), snapshot()
+    path = record_failure(store, plan, 'evaluation.schema', ValueError('response object required'), raw_response=raw)
+    record, _ = store.read_json(path)
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    assert record['diagnostic']['rawResponse'] == '[non-object JSON omitted]'
+    assert record['diagnostic']['rawResponseJsonType'] in {'str', 'list'}
+
+
+def test_oversized_json_retains_hash_without_parsing_or_previewing_payload():
+    store, plan = MemoryStore(), snapshot()
+    raw = json.dumps({'candidateId': 'candidate-safe', 'note': 'inert-fixture-credential ' * MAX_RAW_BYTES})
+    path = record_failure(store, plan, 'evaluation.schema', ValueError('oversized response'), raw_response=raw)
+    record, _ = store.read_json(path)
+    assert 'inert-fixture-credential' not in json.dumps(record)
+    assert record['diagnostic']['rawResponse'] == '[oversized response omitted]'
+    assert record['diagnostic']['rawResponseSha256'] == hashlib.sha256(raw.encode()).hexdigest()
+    assert record['diagnostic']['rawResponseTruncated']
