@@ -121,7 +121,7 @@ def generate(store, plan, pack, start, end, heartbeat):
             reservation = reserve(store, plan['id'], owner, config)
             response = client.models.generate_content(model=model, contents=contents, config=types.GenerateContentConfig(
                 system_instruction=instruction, response_mime_type='application/json', response_json_schema=ModelResult.model_json_schema(),
-                max_output_tokens=config['maxOutputTokens']))
+                max_output_tokens=config['maxOutputTokens'], automatic_continuation=False))
             heartbeat()
             metadata = response.usage_metadata
             if metadata and isinstance(metadata.prompt_token_count, int) and isinstance(metadata.candidates_token_count, int):

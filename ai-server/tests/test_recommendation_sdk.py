@@ -13,9 +13,10 @@ from test_recommendation_model import evidence, proposal
 from tracking_worker import TrackingFailure
 
 
-def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None):
+def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False):
     requests = []
     response_candidate = proposal(**(patch or {}))
+    response_text = json.dumps({'candidates': [response_candidate]})
 
     def respond(request):
         body = json.loads(request.content)
@@ -23,9 +24,16 @@ def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None):
         if request.url.path.endswith(':countTokens'):
             return httpx.Response(200, json={'totalTokens': total_tokens})
         assert request.url.path.endswith(':generateContent')
+        candidate = {'content': {'role': 'model', 'parts': [{'text': response_text}]}, 'finishReason': 'STOP'}
+        if continuation:
+            generation = sum(path.endswith(':generateContent') for path, _ in requests)
+            assert generation <= 2
+            split = len(response_text) // 2
+            candidate['content']['parts'][0]['text'] = response_text[:split] if generation == 1 else response_text[split:]
+            if generation == 1:
+                candidate.update(finishReason='CONTINUATION', continuationToken='dGVzdC1vbmx5')
         return httpx.Response(200, json={
-            'candidates': [{'content': {'role': 'model', 'parts': [{'text': json.dumps({'candidates': [response_candidate]})}]},
-                            'finishReason': 'STOP'}],
+            'candidates': [candidate],
             'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 30, 'totalTokenCount': 130},
         })
 
@@ -77,6 +85,18 @@ def test_installed_developer_sdk_can_count_then_generate_with_the_same_media(mon
     assert schema['$defs']['ProposedCandidate']['properties']['endSeconds']['exclusiveMinimum'] == 0
     assert generation['maxOutputTokens'] == plan['configuration']['maxOutputTokens']
     assert usage(store, 'job') == {'calls': 2, 'inputTokens': 100, 'outputTokens': 30, 'reservedUsd': .0024}
+
+
+def test_sdk_continuation_cannot_make_an_unreserved_generation_request(monkeypatch):
+    store, plan, pack, requests = sdk_fixture(monkeypatch, continuation=True)
+    failure = None
+    try:
+        model.generate(store, plan, pack, 0, 100, lambda: None)
+    except TrackingFailure as error:
+        failure = error
+    assert len(requests) == usage(store, 'job')['calls'] == 2
+    assert [path.rsplit(':', 1)[1] for path, _ in requests] == ['countTokens', 'generateContent']
+    assert failure is not None and failure.code == 'MODEL_RESPONSE_INVALID'
 
 
 def test_count_limit_prevents_generation_and_keeps_the_reservation(monkeypatch):
