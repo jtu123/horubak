@@ -196,7 +196,7 @@ def test_job_evaluates_raw_pool_before_target_and_preserves_legacy_when_disabled
     jobs.create_job(store, identity, source(100), {'purpose': '피벗', 'targetCount': 1})
     items = [candidate('a'), candidate('b', 40, '행과 열을 전환한다.')]
     def rate(s, p, batch, pairs, guard):
-        value = response(batch, [])
+        value = response(batch, pairs)
         for row in value['assessments']:
             row['ratings']['purpose'] = 4 if row['candidateId'] == 'b' else 1
         return evaluation.validate_response(value, batch, pairs)
@@ -354,3 +354,211 @@ def test_generation_allowance_exhaustion_still_uses_reserved_evaluation_stage(mo
     status = jobs.run_job(store, identity, collect=collect, recommend=generate, evaluate=rate)
     assert status['state'] == 'partial' and len(evaluated) == 1
     assert jobs.read_result(store, identity)['evaluation']['state'] == 'completed'
+
+
+@pytest.mark.parametrize('first_response', ['invalid', 'empty', 'partial'])
+def test_failed_or_incomplete_batch_does_not_block_others_and_resume_only_rates_missing(monkeypatch, first_response):
+    store, snapshot = MemoryStore(), plan(target=6)
+    snapshot['source'] = source(1000)
+    items = [candidate(str(index), index * 60, 'unique_term_' + str(index)) for index in range(6)]
+    calls = []
+    def request(s, p, batch, pairs, guard):
+        calls.append([item['id'] for item in batch])
+        assert not pairs
+        if len(calls) == 1:
+            if first_response == 'invalid':
+                raise TrackingFailure('MODEL_RESPONSE_INVALID', '로컬 잘못된 첫 배치')
+            chosen = [] if first_response == 'empty' else batch[:1]
+        else:
+            chosen = batch
+        return evaluation.validate_response(response(chosen, []), batch, [])
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    ledger, _ = store.read_json(evaluation._path(snapshot, evaluation.evaluation_input(snapshot, 'a' * 64, items)[0]))
+    assert calls == [['0', '1', '2', '3', '4'], ['5']]
+    assert {row['candidateId'] for row in ledger['evaluation']['assessments']} == ({'0', '5'} if first_response == 'partial' else {'5'})
+    assert ledger['evaluation']['completedBatches'] == [1]
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    assert calls[-1] == (['1', '2', '3', '4'] if first_response == 'partial' else ['0', '1', '2', '3', '4'])
+    _, public = evaluation.evaluated_result(store, snapshot, 'a' * 64, items)
+    assert public['state'] == 'completed' and public['coverage']['evaluated'] == 6
+    count = len(calls)
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    assert len(calls) == count
+
+
+def test_evaluation_batches_keep_whole_candidate_media_within_eight_mib():
+    store, snapshot = MemoryStore(), plan(target=3)
+    items = [candidate(str(index), index * 60, 'unique_term_' + str(index)) for index in range(3)]
+    for item in items:
+        item['_evaluationMedia'] = [{'id': item['evidence'][0]['id'], 'bytes': 5 * 1024 * 1024}]
+    sizes = []
+    def request(s, p, batch, pairs, guard):
+        sizes.append((len(batch), sum(evaluation._media_bytes(item) for item in batch)))
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    assert sizes == [(1, 5 * 1024 * 1024)] * 3
+    assert evaluation.evaluated_result(store, snapshot, 'a' * 64, items)[1]['state'] == 'completed'
+
+
+def test_legacy_completed_batch_marker_does_not_hide_missing_assessment_ids():
+    store, snapshot = MemoryStore(), plan()
+    items = [candidate()]
+    identity = evaluation.evaluation_input(snapshot, 'a' * 64, items)[0]
+    old = {'inputHash': identity, 'assessments': [], 'judgments': [], 'completedBatches': [0]}
+    store.write_json(evaluation._path(snapshot, identity), {'sha256': digest(old), 'evaluation': old})
+    called = []
+    def request(s, p, batch, pairs, guard):
+        called.extend(item['id'] for item in batch)
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    assert called == ['a']
+    assert evaluation.evaluated_result(store, snapshot, 'a' * 64, items)[1]['state'] == 'completed'
+
+
+def test_incomplete_evaluation_job_is_resumable_and_preserves_old_result(monkeypatch):
+    config = {**plan()['configuration'], 'maxCalls': 100, 'maxCostUsd': 1, 'deadlineSeconds': 100}
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(100), {'purpose': '피벗', 'targetCount': 1})
+    item = candidate()
+    first = jobs.run_job(store, identity, collect=collect, recommend=lambda *_: [item],
+                         evaluate=lambda *_: (_ for _ in ()).throw(TrackingFailure('MODEL_RESPONSE_INVALID', '로컬 평가 실패')))
+    original = copy.deepcopy(jobs.read_result(store, identity, 1))
+    assert first['state'] == 'partial' and first['error']['code'] == 'EVALUATION_INCOMPLETE' and first['resumeAllowed']
+    # Older releases persisted completed despite unevaluated candidates; the immutable publication stays intact.
+    jobs.update_state(store, identity, {'state': 'completed', 'error': None})
+    assert jobs.job_status(store, identity)['resumeAllowed']
+    jobs.resume_job(store, identity)
+    def rate(s, p, batch, pairs, guard):
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    second = jobs.run_job(store, identity, collect=lambda *_: pytest.fail('Completed source was decoded again'),
+                          recommend=lambda *_: pytest.fail('Completed source called generation again'), evaluate=rate)
+    assert second['state'] == 'completed' and second['resultVersion'] == 2
+    assert jobs.read_result(store, identity, 1) == original
+    assert jobs.read_result(store, identity, 2)['evaluation']['coverage']['evaluated'] == 1
+
+
+def test_evaluation_only_resume_is_not_offered_after_its_finite_call_allowance(monkeypatch):
+    config = {**plan()['configuration'], 'maxCalls': 100, 'maxCostUsd': 1, 'deadlineSeconds': 100}
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(100), {'purpose': '피벗'})
+    jobs.run_job(store, identity, collect=collect, recommend=lambda *_: [candidate()],
+                 evaluate=lambda *_: (_ for _ in ()).throw(TrackingFailure('MODEL_RESPONSE_INVALID', '평가 실패')))
+    store.write_json(jobs.key(identity, 'budget.json'), {'calls': 20, 'reservedUsd': .1, 'inputTokens': 0,
+                     'outputTokens': 0, 'evaluationCalls': config['evaluation']['maxCalls']})
+    assert not jobs.job_status(store, identity)['resumeAllowed']
+
+
+@pytest.mark.parametrize('variant,stage', [('valid', None), ('json', 'evaluation.schema'),
+                                        ('candidate', 'evaluation.grounding'), ('evidence', 'evaluation.grounding'),
+                                        ('empty', 'evaluation.omission'), ('provider', 'evaluation.provider')])
+def test_local_sdk_failure_diagnostics_keep_raw_cause_without_completed_batch(monkeypatch, variant, stage):
+    import httpx
+    from google import genai
+    store, snapshot = MemoryStore(), plan()
+    snapshot['configuration'].update(budget_config(), maxCalls=30, ownerDailyCalls=100, serviceDailyCalls=100)
+    items = [candidate()]
+    value = response(items, [])
+    if variant == 'candidate':
+        value['assessments'][0]['candidateId'] = 'unavailable-candidate'
+    if variant == 'evidence':
+        value['assessments'][0]['evidenceIds'] = ['unavailable-evidence']
+    if variant == 'empty':
+        value['assessments'] = []
+    text = '{invalid-json' if variant == 'json' else json.dumps(value, ensure_ascii=False)
+    seen = []
+    def respond(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        if request.url.path.endswith(':countTokens'):
+            return httpx.Response(200, json={'totalTokens': 100})
+        wire = body['generationConfig']['responseJsonSchema']
+        counted = json.loads(seen[0]['contents'][0]['parts'][1]['text'])
+        assert wire == counted
+        assert wire['$defs']['Assessment']['properties']['candidateId']['enum'] == ['a']
+        assert wire['$defs']['Assessment']['properties']['evidenceIds']['items']['enum'] == ['speech-a']
+        assert wire['properties']['judgments']['maxItems'] == 0
+        if variant == 'provider':
+            return httpx.Response(503, json={'error': {'code': 503, 'message': 'Offline simulated unavailable', 'status': 'UNAVAILABLE'}})
+        return httpx.Response(200, json={'candidates': [{'content': {'role': 'model', 'parts': [{'text': text}]}, 'finishReason': 'STOP'}],
+                                        'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 30}})
+    real_client = genai.Client
+    def client(*, api_key, http_options):
+        return real_client(api_key=api_key, vertexai=False, http_options=http_options.model_copy(update={
+            'httpx_client': httpx.Client(transport=httpx.MockTransport(respond))}))
+    monkeypatch.setattr(evaluation.genai, 'Client', client)
+    monkeypatch.setattr(evaluation, 'gemini_settings', lambda: ('offline-only-no-network', 'unit-test'))
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None)
+    path = evaluation._path(snapshot, evaluation.evaluation_input(snapshot, 'a' * 64, items)[0])
+    ledger, _ = store.read_json(path)
+    diagnostics = [entry[0]['diagnostic'] for key, entry in store.objects.items() if '/diagnostics/' in key]
+    if variant == 'valid':
+        assert ledger['evaluation']['completedBatches'] == [0] and diagnostics == []
+    else:
+        assert ledger is None and len(diagnostics) == 1 and diagnostics[0]['stage'] == stage
+        if variant != 'provider':
+            assert diagnostics[0]['rawResponse']
+    assert len(seen) == 2 and usage(store, snapshot['id'])['calls'] == 2
+
+
+def test_media_identity_failure_is_diagnosed_before_any_provider_call(monkeypatch):
+    store, snapshot = MemoryStore(), plan()
+    snapshot['configuration'].update(budget_config(), maxCalls=30)
+    item = candidate()
+    pack = {'parts': [{'id': 'speech-a', 'mimeType': 'audio/wav', 'data': b'offline-audio-only'}]}
+    item['_evaluationMedia'] = preserve_media(store, snapshot, 'a' * 64, pack, [item], lambda: None)
+    block = item['_evaluationMedia'][0]['blocks'][0]
+    value, version = store.read_json(block['key'])
+    value['data'] = 'tampered'
+    store.write_json(block['key'], value, expected=version)
+    monkeypatch.setattr(evaluation, 'gemini_settings', lambda: ('offline-only', 'unit-test'))
+    monkeypatch.setattr(evaluation.genai, 'Client', lambda **kwargs: pytest.fail('Corrupt evidence reached provider'))
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, [item], lambda: None)
+    diagnostics = [entry[0]['diagnostic'] for key, entry in store.objects.items() if '/diagnostics/' in key]
+    assert diagnostics[0]['stage'] == 'evaluation.media'
+    assert usage(store, snapshot['id'])['calls'] == 0
+    assert not any('/evaluations/' in key for key in store.objects)
+
+
+def test_later_verification_budget_exhaustion_publishes_same_chunk_verified_candidate_and_evaluates(monkeypatch):
+    import recommendation_scan as scan
+    from test_recommendation_scan import event_payload, observation_payload, matched_response
+    config = {**budget_config(), **plan()['configuration'], 'maxCalls': 22, 'ownerDailyCalls': 100,
+              'serviceDailyCalls': 100, 'deadlineSeconds': 100, 'capabilities': ['video'],
+              'coverage': {'version': 'continuous-facts-v2'},
+              'evaluation': {'maxCalls': 2, 'maxBatches': 1, 'maxCandidates': 50, 'maxPairs': 120,
+                             'maxRequestBytes': 65536, 'maxSeconds': 300}}
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(262.757007), {'purpose': '관측한 사건', 'signals': ['visual'], 'targetCount': 2})
+    def media(store, source, ranges, config, guard):
+        refs = [{'id': f'video-{left}', 'kind': 'scene', 'start': left, 'end': right, 'description': '실제 발췌'} for left, right in ranges]
+        return {'parts': [{'id': ref['id'], 'mimeType': 'video/mp4', 'data': b'offline-verified-evidence'} for ref in refs],
+                'evidence': refs, 'observations': refs}
+    monkeypatch.setattr(scan, 'collect_event_media', media)
+    sent, evaluated = [], []
+    def request(s, p, pack, schema, instruction, extra, fps, guard):
+        reserve(s, p['id'], p['source']['objectKey'].split('/')[1], config)
+        sent.append(schema.__name__)
+        if schema is scan.ScanResponse:
+            left = extra['scanRange']['start']
+            return schema(events=[observation_payload(pack, 10, 11)] if left == 0 else
+                          [observation_payload(pack, 40, 41)] if left == 30 else [])
+        if schema is scan.MatchResponse:
+            return matched_response(scan, extra)
+        return schema(matchesPurpose=True, event=event_payload(pack, extra['eventRange']['start'], extra['eventRange']['end']))
+    def generate(*args):
+        return scan.generate_chunk(*args, model_request=request)
+    monkeypatch.setattr(jobs, 'generate_chunk', generate)
+    def rate(s, p, batch, pairs, guard):
+        reserve(s, p['id'], p['source']['objectKey'].split('/')[1], config, stage='evaluation')
+        evaluated.extend(batch)
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    result = jobs.run_job(store, identity, evaluate=rate)
+    public = jobs.read_result(store, identity)
+    assert result['state'] == 'partial' and result['error']['code'] == 'GENERATION_BUDGET_EXHAUSTED'
+    assert result['completedChunks'] == 0 and result['failedRanges'][0]['code'] == 'GENERATION_BUDGET_EXHAUSTED'
+    assert len(public['candidates']) == len(evaluated) == 1 and public['evaluation']['state'] == 'completed'
+    assert sent.count('VerificationResponse') == 1 and usage(store, identity)['calls'] == 21
+    assert jobs.read_result(store, identity) == public and usage(store, identity)['calls'] == 21

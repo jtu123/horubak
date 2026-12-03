@@ -1,5 +1,6 @@
 """Checkpointed purpose ratings and grounded duplicate judgments before publication."""
 import json
+import copy
 import re
 import time
 
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from full_tracking_job import digest
 from recommendation_budget import reserve
+from recommendation_diagnostics import record_failure
 from recommendation_dedup import discover_pairs, grounded_evidence, orient_pair, select_representatives
 from recommendation_evaluation_media import MAX_MEDIA_BYTES, load_media
 from recommendation_model import _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
@@ -104,6 +106,35 @@ def validate_response(payload, candidates, pairs):
     return assessments, judgments
 
 
+def response_schema(candidates, pairs):
+    wire = copy.deepcopy(Response.model_json_schema())
+    candidate_ids = sorted({item['id'] for item in candidates})
+    evidence_ids = sorted({ref['id'] for item in candidates for ref in grounded_evidence(item)})
+    definitions = wire['$defs']
+    if candidate_ids:
+        definitions['Assessment']['properties']['candidateId']['enum'] = candidate_ids
+        definitions['Judgment']['properties']['candidateId']['enum'] = candidate_ids
+        definitions['Judgment']['properties']['representativeId']['enum'] = candidate_ids
+    if evidence_ids:
+        definitions['Assessment']['properties']['evidenceIds']['items']['enum'] = evidence_ids
+        definitions['Judgment']['properties']['candidateEvidenceIds']['items']['enum'] = evidence_ids
+        definitions['Judgment']['properties']['representativeEvidenceIds']['items']['enum'] = evidence_ids
+    wire['properties']['assessments' if pairs else 'judgments']['maxItems'] = 0
+    return wire
+
+
+def _media_bytes(candidate):
+    admitted = {ref['id'] for ref in grounded_evidence(candidate)}
+    total = 0
+    for descriptor in candidate.get('_evaluationMedia', []):
+        if descriptor['id'] in admitted:
+            size = descriptor['bytes']
+            if type(size) is not int or not 0 < size <= MAX_MEDIA_BYTES:
+                raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '평가할 원본 근거의 크기를 확인해 주세요.')
+            total += size
+    return total
+
+
 def request_evaluation(store, plan, candidates, pairs, guard):
     config = plan['configuration']
     api_key, model = gemini_settings()
@@ -116,9 +147,18 @@ def request_evaluation(store, plan, candidates, pairs, guard):
         descriptors = []
         admitted_ids = {item['id'] for item in grounded_evidence(candidate)}
         for descriptor in candidate.get('_evaluationMedia', []):
-            if descriptor['id'] not in admitted_ids or media_bytes + descriptor['bytes'] > MAX_MEDIA_BYTES:
+            if descriptor['id'] not in admitted_ids:
                 continue
-            payload = load_media(store, plan, plan['_evaluationSourceSha256'], descriptor, guard)
+            if media_bytes + descriptor['bytes'] > MAX_MEDIA_BYTES:
+                error = TrackingFailure('EVALUATION_MEDIA_LIMIT', '평가할 후보들의 전체 근거가 요청 상한을 초과했습니다.')
+                record_failure(store, plan, 'evaluation.media', error, context={'candidateId': candidate['id']})
+                raise error
+            try:
+                payload = load_media(store, plan, plan['_evaluationSourceSha256'], descriptor, guard)
+            except (ValueError, TypeError, KeyError) as error:
+                record_failure(store, plan, 'evaluation.media', error,
+                               context={'candidateId': candidate['id'], 'evidenceId': descriptor['id']})
+                raise TrackingFailure('MODEL_RESPONSE_INVALID', '평가 미디어의 원본 근거를 확인하지 못했습니다.') from error
             media_bytes += len(payload)
             descriptors.append(descriptor)
             attachments.extend([types.Part.from_text(text='Candidate ID: ' + candidate['id'] + '; Evidence ID: ' + descriptor['id']),
@@ -132,31 +172,54 @@ def request_evaluation(store, plan, candidates, pairs, guard):
     if len(encoded.encode('utf-8')) > config['evaluation']['maxRequestBytes']:
         raise TrackingFailure('INPUT_TOKEN_LIMIT', '평가 입력 크기가 상한을 초과했습니다.')
     owner = plan['source']['objectKey'].split('/')[1]
+    wire_schema = response_schema(viewed, pairs)
+    raw = None
+    phase = 'request'
     try:
         with genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version='v1',
                           retry_options=types.HttpRetryOptions(attempts=1))) as client:
             guard()
             reserve(store, plan['id'], owner, config, stage='evaluation')
             count = client.models.count_tokens(model=model, contents=[types.Part.from_text(text=INSTRUCTION),
-                        types.Part.from_text(text=json.dumps(Response.model_json_schema())), *contents])
+                        types.Part.from_text(text=json.dumps(wire_schema)), *contents])
             if type(count.total_tokens) is not int or count.total_tokens > config['maxInputTokens']:
                 raise TrackingFailure('INPUT_TOKEN_LIMIT', '평가 입력 토큰 상한에 도달했습니다.')
             guard()
             reservation = reserve(store, plan['id'], owner, config, stage='evaluation')
             response = client.models.generate_content(model=model, contents=contents, config=types.GenerateContentConfig(
-                system_instruction=INSTRUCTION, response_mime_type='application/json', response_json_schema=Response.model_json_schema(),
+                system_instruction=INSTRUCTION, response_mime_type='application/json', response_json_schema=wire_schema,
                 max_output_tokens=config['maxOutputTokens'], automatic_continuation=False, **_thinking_options(config)))
             guard()
             _settle_usage(store, plan['id'], reservation, response.usage_metadata)
             if not response.text:
                 raise TrackingFailure('MODEL_REFUSAL', '평가 응답이 없습니다.')
-            return validate_response(json.loads(response.text), viewed, pairs)
+            raw = response.text
+            phase = 'schema'
+            parsed = Response.model_validate_json(raw)
+            phase = 'grounding'
+            result = validate_response(parsed.model_dump(), viewed, pairs)
+            complete = (len(result[1]) == len(pairs) if pairs else
+                        {row['candidateId'] for row in result[0]} == {item['id'] for item in viewed})
+            if not complete:
+                error = TrackingFailure('EVALUATION_OMITTED', '공급자가 요청한 후보 평가·중복 판정을 반환하지 않았습니다.')
+                record_failure(store, plan, 'evaluation.omission', error, raw_response=raw,
+                               context={'candidateIds': [item['id'] for item in candidates], 'pairs': pairs})
+                if not result[1 if pairs else 0]:
+                    raise error
+            return result
     except errors.APIError as error:
+        record_failure(store, plan, 'evaluation.provider', error)
         raise TrackingFailure('EVALUATION_UNAVAILABLE', '평가 공급자 응답을 확인하지 못했습니다.') from error
     except (httpx.RequestError, TimeoutError) as error:
+        record_failure(store, plan, 'evaluation.provider', error)
         raise TrackingFailure('EVALUATION_UNAVAILABLE', '평가 응답이 지연됐습니다. 예약 사용량은 유지됩니다.') from error
     except (ValueError, TypeError) as error:
+        record_failure(store, plan, 'evaluation.' + phase, error, raw_response=raw,
+                       context={'candidateIds': [item['id'] for item in candidates], 'pairs': pairs})
         raise TrackingFailure('MODEL_RESPONSE_INVALID', '평가 응답의 근거와 형식을 확인하지 못했습니다.') from error
+    except TrackingFailure as error:
+        record_failure(store, plan, 'evaluation.request', error, raw_response=raw)
+        raise
 
 
 def evaluation_input(plan, source_sha256, candidates):
@@ -209,35 +272,74 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
     eligible = sorted([item for item in candidates if grounded_evidence(item)], key=lambda item: item['id'])
     config = plan['configuration']['evaluation']
     by_id = {item['id']: item for item in eligible}
-    rating_slots = max(1, config['maxBatches'] // 2) if pairs else config['maxBatches']
-    rating_pool = eligible[:min(config['maxCandidates'], rating_slots * 5)]
-    batches = [(rating_pool[index:index + 5], []) for index in range(0, len(rating_pool), 5)]
-    batches.extend(([by_id[identity] for identity in pair], [pair]) for pair in pairs)
+    assessed = {row['candidateId'] for row in ledger['assessments']}
+    judged = {tuple(sorted((row['candidateId'], row['representativeId']))) for row in ledger['judgments']}
+    batches, batch, size = [], [], 0
+    for item in eligible[:config['maxCandidates']]:
+        if item['id'] in assessed:
+            continue
+        try:
+            item_bytes = _media_bytes(item)
+            if item_bytes > MAX_MEDIA_BYTES:
+                raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '후보의 전체 원본 근거가 요청 상한을 초과했습니다.')
+        except (TrackingFailure, ValueError, KeyError, TypeError) as error:
+            record_failure(store, plan, 'evaluation.media', error, context={'candidateId': item['id']})
+            continue
+        if batch and (len(batch) == 5 or size + item_bytes > MAX_MEDIA_BYTES):
+            batches.append((batch, []))
+            batch, size = [], 0
+        batch.append(item)
+        size += item_bytes
+    if batch:
+        batches.append((batch, []))
+    batches.extend(([by_id[identity] for identity in pair], [pair]) for pair in pairs if tuple(sorted(pair)) not in judged)
     deadline = time.monotonic() + config['maxSeconds']
     # Each response is committed separately. A cancelled/incomplete network call has
     # no completed marker and its conservative budget reservation remains spent.
-    for index, (batch, batch_pairs) in enumerate(batches):
-        if index in ledger['completedBatches']:
-            continue
+    attempts = 0
+    for batch, batch_pairs in batches:
         guard()
-        if index >= config['maxBatches'] or time.monotonic() >= deadline:
+        if attempts >= config['maxBatches'] or time.monotonic() >= deadline:
             break
         if batch_pairs:
             oriented = orient_pair(batch_pairs[0], candidates, ledger['assessments'])
             if oriented is None:
                 continue
             batch_pairs = [oriented]
+            try:
+                if sum(_media_bytes(item) for item in batch) > MAX_MEDIA_BYTES:
+                    raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '비교할 두 후보의 전체 원본 근거가 요청 상한을 초과했습니다.')
+            except (TrackingFailure, ValueError, KeyError, TypeError) as error:
+                record_failure(store, plan, 'evaluation.media', error, context={'pairs': batch_pairs})
+                continue
+        index = attempts
+        attempts += 1
         try:
             ratings, judgments = request(store, {**plan, '_evaluationSourceSha256': source_sha256}, batch, batch_pairs, guard)
-        except TrackingFailure:
-            break
+        except TrackingFailure as error:
+            record_failure(store, plan, 'evaluation.batch', error,
+                           context={'batchIndex': index, 'candidateIds': [item['id'] for item in batch], 'pairs': batch_pairs})
+            if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'CONFIG_CHANGED'}:
+                break
+            continue
+        except (ValueError, TypeError, KeyError) as error:
+            record_failure(store, plan, 'evaluation.internal', error,
+                           context={'batchIndex': index, 'candidateIds': [item['id'] for item in batch], 'pairs': batch_pairs})
+            raise
         guard()
         existing = {row['candidateId']: row for row in ledger['assessments']}
         # Pair responses cannot change ratings that were already checkpointed.
         for row in ([] if batch_pairs else ratings):
             existing.setdefault(row['candidateId'], row)
+        complete = (len(judgments) == len(batch_pairs) if batch_pairs else
+                    {row['candidateId'] for row in ratings} == {item['id'] for item in batch})
+        if not ratings and not judgments:
+            record_failure(store, plan, 'evaluation.omission', TrackingFailure('EVALUATION_OMITTED',
+                           '요청한 평가 결과가 비어 있습니다.'), context={'candidateIds': [item['id'] for item in batch]})
+            continue
         ledger = {**ledger, 'assessments': list(existing.values()),
-                  'judgments': ledger['judgments'] + judgments, 'completedBatches': ledger['completedBatches'] + [index]}
+                  'judgments': ledger['judgments'] + judgments,
+                  'completedBatches': sorted(set(ledger['completedBatches'] + ([index] if complete else [])))}
         version = store.write_json(_path(plan, identity), {'sha256': digest(ledger), 'evaluation': ledger}, expected=version or '0')
 
 

@@ -1,10 +1,30 @@
 """Opt-in operator profile. An absent price/budget never means unlimited usage."""
+import json
 import math
 import os
 
 from tracking_worker import TrackingFailure
 
 TRACK_EVIDENCE_LIMIT = 24
+
+
+def compatible_configuration(saved, current):
+    if not isinstance(saved, dict) or not isinstance(current, dict):
+        return False
+    expected = current
+    if saved != current:
+        if (saved.get('schemaVersion') != 1 or saved.get('promptVersion') != 'purpose-evidence-v2'
+                or any(name in saved for name in ('coverage', 'thinkingLevel', 'evaluation'))):
+            return False
+        expected = {name: value for name, value in current.items()
+                    if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit'}}
+        expected['promptVersion'] = 'purpose-evidence-v2'
+        if 'evidenceVersion' in saved or 'trackEvidenceLimit' in saved:
+            expected.update(evidenceVersion='bounded-tracks-v1', trackEvidenceLimit=TRACK_EVIDENCE_LIMIT)
+    try:
+        return json.dumps(saved, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
 
 
 def _number(name, low, high, integer=False):

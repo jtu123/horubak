@@ -9,7 +9,7 @@ import uuid
 from full_tracking_job import JobCancelled, JobInterrupted, Lease, LeaseLost, digest, validate_source
 from full_tracking_store import Conflict
 from recommendation_budget import usage
-from recommendation_config import configuration
+from recommendation_config import compatible_configuration, configuration
 from recommendation_contract import RecommendationInput
 from recommendation_media import collect_media, dependency_evidence
 from recommendation_model import generate
@@ -20,7 +20,7 @@ from tracking_worker import TrackingFailure
 
 CHUNK_SECONDS = 300
 ACTIVE = {'queued', 'running', 'cancelling'}
-RETRYABLE = {'PROVIDER_RETRYABLE', 'RESOURCE_BUSY', 'EXECUTION_INTERRUPTED'}
+RETRYABLE = {'PROVIDER_RETRYABLE', 'RESOURCE_BUSY', 'EXECUTION_INTERRUPTED', 'MODEL_RESPONSE_INVALID', 'EVALUATION_INCOMPLETE'}
 PUBLIC = ('id', 'state', 'source', 'input', 'inputHash', 'transcript', 'tracking', 'processedSeconds', 'duration',
           'chunkSeconds', 'completedChunks', 'totalChunks', 'sourceSha256', 'error', 'createdAt', 'updatedAt',
           'candidateCount', 'resultVersion', 'phase', 'scanRanges', 'analyzedRanges', 'failedRanges')
@@ -95,6 +95,13 @@ def checkpoint_for(store, plan):
     return checkpoint, version
 
 
+def _configuration_supported(plan):
+    try:
+        return compatible_configuration(plan['configuration'], configuration())
+    except TrackingFailure:
+        return False
+
+
 def update_state(store, job_id, changes, run_id=None, allowed=None):
     for _ in range(30):
         state, version = store.read_json(key(job_id, 'state.json'))
@@ -125,7 +132,19 @@ def job_status(store, job_id):
                                or state['state'] in {'partial', 'failed'} and (
                                    (state['error'] or {}).get('code') in RETRYABLE
                                    or any(item['code'] in RETRYABLE for item in state['failedRanges'])))
+    if (state['state'] in {'completed', 'partial', 'failed'} and state['resultVersion']
+            and plan['configuration'].get('evaluation')):
+        published = read_result(store, job_id, state['resultVersion'])
+        if published.get('evaluation', {}).get('state') in {'partial', 'unevaluated'}:
+            budget, _ = store.read_json(key(job_id, 'budget.json'))
+            remaining = (budget or {}).get('evaluationCalls', 0) < plan['configuration']['evaluation']['maxCalls']
+            if remaining:
+                result['resumeAllowed'] = True
+            elif (state['error'] or {}).get('code') == 'EVALUATION_INCOMPLETE' or state['state'] == 'completed':
+                result['resumeAllowed'] = False
     if result['usage']['calls'] >= plan['configuration']['maxCalls'] or result['usage']['reservedUsd'] >= plan['configuration']['maxCostUsd']:
+        result['resumeAllowed'] = False
+    if not _configuration_supported(plan):
         result['resumeAllowed'] = False
     if checkpoint['sourceSha256'] is not None and result['sourceSha256'] not in (None, checkpoint['sourceSha256']):
         raise ValueError('Recommendation original fingerprint changed')
@@ -144,7 +163,7 @@ def cancel_job(store, job_id):
 
 def resume_job(store, job_id):
     current = job_status(store, job_id)
-    if not current['resumeAllowed'] or plan_for(store, job_id)['configuration'] != configuration():
+    if not current['resumeAllowed']:
         raise ValueError('Recommendation input, budget, or configuration is not resumable')
     store.write_json(key(job_id, 'command.json'), {'cancelRequested': False})
     update_state(store, job_id, {'state': 'queued', 'phase': 'queued', 'error': None,
@@ -248,10 +267,16 @@ def publish(store, plan, checkpoint, run_id, guard):
 
 def run_job(store, job_id, external_guard=None, collect=None, recommend=None, evaluate=None):
     plan = plan_for(store, job_id)
-    if job_status(store, job_id)['state'] not in {'queued', 'running'}:
+    current = job_status(store, job_id)
+    if current['state'] == 'cancelling':
+        update_state(store, job_id, {'state': 'cancelled', 'error': None}, allowed={'cancelling'})
         return job_status(store, job_id)
-    if plan['configuration'] != configuration():
-        raise ValueError('Recommendation profile changed')
+    if current['state'] not in {'queued', 'running'}:
+        return current
+    if not _configuration_supported(plan):
+        update_state(store, job_id, {'state': 'failed', 'error': {'code': 'CONFIG_CHANGED',
+                     'message': '추천 설정이 변경되어 기존 작업을 실행할 수 없습니다.'}}, allowed=ACTIVE)
+        return job_status(store, job_id)
     collect = collect or collect_media
     recommend = recommend or generate
     run_id = str(uuid.uuid4())
@@ -337,6 +362,7 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 candidates = chunk_result['candidates']
                 error_code = chunk_result['errorCode']
                 observations = chunk_result['observations']
+                generation_exhausted = error_code == 'GENERATION_BUDGET_EXHAUSTED'
             else:
                 acquire()
                 pack = collect(store, plan['source'], start, end, {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
@@ -376,14 +402,21 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
             version = store.write_json(key(job_id, 'checkpoint.json'), next_checkpoint, expected=version)
             checkpoint = next_checkpoint
             update_state(store, job_id, {'phase': 'evidence', **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
+            if generation_exhausted:
+                break
         guard()
+        evaluation_incomplete = False
         if plan['configuration'].get('evaluation'):
-            run_evaluation(store, plan, checkpoint['sourceSha256'], candidate_pool(store, plan, checkpoint), guard, request=evaluate)
+            pool = candidate_pool(store, plan, checkpoint)
+            run_evaluation(store, plan, checkpoint['sourceSha256'], pool, guard, request=evaluate)
+            _, assessment = evaluated_result(store, plan, checkpoint['sourceSha256'], pool)
+            evaluation_incomplete = assessment['state'] != 'completed'
         publish(store, plan, checkpoint, run_id, guard)
         current = job_status(store, job_id)
-        update_state(store, job_id, {'state': 'partial' if current['failedRanges'] or generation_exhausted else 'completed',
+        update_state(store, job_id, {'state': 'partial' if current['failedRanges'] or generation_exhausted or evaluation_incomplete else 'completed',
                      'phase': 'completed', 'error': {'code': 'GENERATION_BUDGET_EXHAUSTED', 'message': '후보 생성 예산에 도달했습니다. 확인한 구간의 후보를 평가했습니다.'}
-                     if generation_exhausted else None}, run_id=run_id)
+                     if generation_exhausted else {'code': 'EVALUATION_INCOMPLETE', 'message': '일부 후보의 평가·중복 판정이 남아 있습니다. 저장된 결과에서 재개할 수 있습니다.'}
+                     if evaluation_incomplete else None}, run_id=run_id)
     except JobCancelled:
         update_state(store, job_id, {'state': 'cancelled', 'error': None}, run_id=run_id, allowed=ACTIVE)
     except (JobInterrupted, KeyboardInterrupt):
