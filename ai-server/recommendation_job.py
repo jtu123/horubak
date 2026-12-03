@@ -13,6 +13,9 @@ from recommendation_config import configuration
 from recommendation_contract import RecommendationInput
 from recommendation_media import collect_media, dependency_evidence
 from recommendation_model import generate
+from recommendation_evaluation import evaluated_result, run_evaluation
+from recommendation_evaluation_media import preserve_media
+from recommendation_scan import generate_chunk
 from tracking_worker import TrackingFailure
 
 CHUNK_SECONDS = 300
@@ -187,13 +190,25 @@ def checkpoint_progress(manifest):
     }
 
 
-def publish(store, plan, checkpoint, run_id, guard):
+def candidate_pool(store, plan, checkpoint):
     candidates = {}
     for entry in checkpoint['manifest']:
         value = _read_chunk(store, plan, checkpoint, entry)
         for candidate in value['candidates']:
+            candidate = dict(candidate)
+            if plan['configuration'].get('evaluation'):
+                evidence_ids = {ref['id'] for ref in candidate['evidence']}
+                candidate['_evaluationMedia'] = [part for part in value.get('evaluationMedia', []) if part['id'] in evidence_ids]
             candidates.setdefault(candidate['id'], candidate)
-    ordered = sorted(candidates.values(), key=lambda item: (item['startSeconds'], item['id']))
+    return sorted(candidates.values(), key=lambda item: (item['startSeconds'], item['id']))
+
+
+def publish(store, plan, checkpoint, run_id, guard):
+    ordered = candidate_pool(store, plan, checkpoint)
+    evaluation = None
+    if plan['configuration'].get('evaluation'):
+        ordered, evaluation = evaluated_result(store, plan, checkpoint['sourceSha256'], ordered)
+        ordered = [{name: value for name, value in item.items() if name != '_evaluationMedia'} for item in ordered]
     target = plan['input']['targetCount']
     if len(ordered) > target:
         # Temporal coverage is deterministic, not a quality/virality ranking.
@@ -206,6 +221,8 @@ def publish(store, plan, checkpoint, run_id, guard):
         result = {'jobId': plan['id'], 'inputHash': plan['inputHash'], 'sourceSha256': checkpoint['sourceSha256'],
                   'resultVersion': version, 'candidates': ordered,
                   'emptyReason': None if ordered else '관측한 근거에서 목적·길이 조건을 충족하는 후보를 찾지 못했습니다.'}
+        if evaluation is not None:
+            result.update(schemaVersion=2, evaluation=evaluation)
         guard()
         target = key(plan['id'], f'results/{version}.json')
         record = {'sha256': digest(result), 'result': result}
@@ -229,7 +246,7 @@ def publish(store, plan, checkpoint, run_id, guard):
                  '_publishedVersions': sorted(set(state.get('_publishedVersions', []) + [version]))}, run_id=run_id, allowed={'running'})
 
 
-def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
+def run_job(store, job_id, external_guard=None, collect=None, recommend=None, evaluate=None):
     plan = plan_for(store, job_id)
     if job_status(store, job_id)['state'] not in {'queued', 'running'}:
         return job_status(store, job_id)
@@ -244,6 +261,7 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
     last_beat = 0
     checkpoint, version = checkpoint_for(store, plan)
     old_handler = None
+    generation_exhausted = False
     def interrupt(*_):
         raise JobInterrupted()
     if threading.current_thread() is threading.main_thread():
@@ -254,6 +272,11 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
             external_guard()
         command, _ = store.read_json(key(job_id, 'command.json'))
         if command and command.get('cancelRequested'):
+            raise JobCancelled()
+        state, _ = store.read_json(key(job_id, 'state.json'))
+        if state.get('_runId') != run_id:
+            raise LeaseLost('Recommendation runner replaced')
+        if state['state'] != 'running':
             raise JobCancelled()
         if check_deadline and time.monotonic() >= deadline:
             raise TrackingFailure('EXECUTION_INTERRUPTED', '추천 실행 기한에 도달했습니다. 저장된 지점부터 재개해 주세요.')
@@ -271,6 +294,11 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
                 raise TrackingFailure('RESOURCE_BUSY', '다른 연산을 기다리는 상한에 도달했습니다. 이후 재개해 주세요.')
             time.sleep(.2)
         owns = True
+    def release():
+        nonlocal owns
+        if owns:
+            lease.release()
+            owns = False
     try:
         update_state(store, job_id, {'state': 'running', 'phase': 'evidence', 'error': None, '_runId': run_id})
         guard()
@@ -297,24 +325,43 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
                 continue
             start, end = index * CHUNK_SECONDS, min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
             guard()
-            acquire()
-            pack = collect(store, plan['source'], start, end, {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
-            if 'speech' in plan['input']['signals']:
-                pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end))
-            pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end))
-            guard(); lease.release(); owns = False
-            update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
-            error_code = None
-            try:
-                candidates = recommend(store, plan, pack, start, end, guard)
-            except TrackingFailure as error:
-                if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'}:
+            if plan['configuration'].get('coverage'):
+                update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
+                try:
+                    chunk_result = generate_chunk(store, plan, checkpoint['sourceSha256'], index, start, end, guard, acquire, release)
+                except TrackingFailure as error:
+                    if error.code == 'GENERATION_BUDGET_EXHAUSTED':
+                        generation_exhausted = True
+                        break
                     raise
-                error_code = error.code
-                candidates = []
+                candidates = chunk_result['candidates']
+                error_code = chunk_result['errorCode']
+                observations = chunk_result['observations']
+            else:
+                acquire()
+                pack = collect(store, plan['source'], start, end, {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
+                if 'speech' in plan['input']['signals']:
+                    pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end))
+                pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end))
+                guard(); release()
+                update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
+                error_code = None
+                try:
+                    candidates = recommend(store, plan, pack, start, end, guard)
+                except TrackingFailure as error:
+                    if error.code == 'GENERATION_BUDGET_EXHAUSTED':
+                        generation_exhausted = True
+                        break
+                    if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'}:
+                        raise
+                    error_code = error.code
+                    candidates = []
+                observations = pack['observations']
             guard()
             result = {'index': index, 'inputHash': plan['inputHash'], 'sourceSha256': checkpoint['sourceSha256'],
-                      'start': start, 'end': end, 'observations': pack['observations'], 'candidates': candidates, 'errorCode': error_code}
+                      'start': start, 'end': end, 'observations': observations, 'candidates': candidates, 'errorCode': error_code}
+            if plan['configuration'].get('evaluation'):
+                result['evaluationMedia'] = chunk_result['evaluationMedia'] if plan['configuration'].get('coverage') else preserve_media(store, plan, checkpoint['sourceSha256'], pack, candidates, guard)
             checksum = digest(result)
             result_key = key(job_id, f'chunks/{index}-{checksum}.json')
             try:
@@ -330,9 +377,13 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
             checkpoint = next_checkpoint
             update_state(store, job_id, {'phase': 'evidence', **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
         guard()
+        if plan['configuration'].get('evaluation'):
+            run_evaluation(store, plan, checkpoint['sourceSha256'], candidate_pool(store, plan, checkpoint), guard, request=evaluate)
         publish(store, plan, checkpoint, run_id, guard)
         current = job_status(store, job_id)
-        update_state(store, job_id, {'state': 'partial' if current['failedRanges'] else 'completed', 'phase': 'completed'}, run_id=run_id)
+        update_state(store, job_id, {'state': 'partial' if current['failedRanges'] or generation_exhausted else 'completed',
+                     'phase': 'completed', 'error': {'code': 'GENERATION_BUDGET_EXHAUSTED', 'message': '후보 생성 예산에 도달했습니다. 확인한 구간의 후보를 평가했습니다.'}
+                     if generation_exhausted else None}, run_id=run_id)
     except JobCancelled:
         update_state(store, job_id, {'state': 'cancelled', 'error': None}, run_id=run_id, allowed=ACTIVE)
     except (JobInterrupted, KeyboardInterrupt):

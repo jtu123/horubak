@@ -4,6 +4,8 @@ import os
 
 from tracking_worker import TrackingFailure
 
+TRACK_EVIDENCE_LIMIT = 24
+
 
 def _number(name, low, high, integer=False):
     try:
@@ -23,8 +25,9 @@ def configuration():
     capabilities = sorted(set(os.getenv('RECOMMENDATION_CAPABILITIES', '').split(',')))
     if not model or not profile or len(profile) > 100 or 'images' not in capabilities or not set(capabilities) <= {'images', 'audio', 'video'}:
         raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 모델의 입력 지원과 프로필 버전이 준비되지 않았습니다.')
-    return {
+    config = {
         'schemaVersion': 1, 'promptVersion': 'purpose-evidence-v2', 'profileVersion': profile,
+        'evidenceVersion': 'bounded-tracks-v1', 'trackEvidenceLimit': TRACK_EVIDENCE_LIMIT,
         'model': model, 'capabilities': capabilities, 'chunkSeconds': 300,
         'maxCalls': _number('RECOMMENDATION_MAX_CALLS', 1, 500, True),
         'ownerDailyCalls': _number('RECOMMENDATION_OWNER_DAILY_CALLS', 1, 2000, True),
@@ -38,6 +41,26 @@ def configuration():
         'outputUsdPerMillion': _number('RECOMMENDATION_OUTPUT_USD_PER_MILLION', .000001, 1000),
         'framesPerWindow': 12, 'audioSeconds': 20, 'deadlineSeconds': 86400,
     }
+    if 'video' in capabilities:
+        config['promptVersion'] = 'neutral-source-events-v4'
+        thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
+        if thinking_level:
+            if thinking_level not in {'low', 'medium', 'high'}:
+                raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 사고 수준 설정을 확인해 주세요.')
+            config['thinkingLevel'] = thinking_level
+        config['coverage'] = {'version': 'continuous-facts-v2', 'windowSeconds': 20, 'strideSeconds': 15,
+                              'discoveryFps': 4, 'verificationFps': 3, 'verificationTileSeconds': 15, 'candidateSeconds': 30,
+                              'matchBatchEvents': 8, 'maxVerificationEvents': 8,
+                              'maxCandidates': 5, 'maxVerifiedMediaBytesPerChunk': 40 * 1024 * 1024}
+    if os.getenv('RECOMMENDATION_EVALUATION_ENABLED', '').lower() == 'true':
+        calls = _number('RECOMMENDATION_EVALUATION_MAX_CALLS', 2, 200, True)
+        request_cost = (config['maxInputTokens'] * config['inputUsdPerMillion'] + config['maxOutputTokens'] * config['outputUsdPerMillion']) / 1000000
+        if calls > config['maxCalls'] - 2 or (calls + 2) * request_cost > config['maxCostUsd'] + 1e-12:
+            raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '생성과 평가의 호출 예산을 함께 설정해 주세요.')
+        config['evaluation'] = {'policyVersion': 'purpose-evidence-v1', 'maxCalls': calls,
+                                'maxBatches': calls // 2, 'maxCandidates': 50, 'maxPairs': 120,
+                                'maxRequestBytes': 64 * 1024, 'maxSeconds': 300}
+    return config
 
 
 def readiness():

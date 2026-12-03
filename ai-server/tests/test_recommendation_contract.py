@@ -15,7 +15,7 @@ def config():
             'inputUsdPerMillion': 1, 'outputUsdPerMillion': 2}
 
 
-def test_configuration_snapshots_the_updated_duration_prompt(monkeypatch):
+def test_configuration_snapshots_prompt_and_evidence_policy(monkeypatch):
     environment = {
         'RECOMMENDATIONS_ENABLED': 'true', 'GEMINI_MODEL': 'test-only-model',
         'RECOMMENDATION_PROFILE_VERSION': 'test-profile', 'RECOMMENDATION_CAPABILITIES': 'images',
@@ -27,7 +27,10 @@ def test_configuration_snapshots_the_updated_duration_prompt(monkeypatch):
     }
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
-    assert configuration()['promptVersion'] == 'purpose-evidence-v2'
+    snapshot = configuration()
+    assert snapshot['promptVersion'] == 'purpose-evidence-v2'
+    assert snapshot['evidenceVersion'] == 'bounded-tracks-v1'
+    assert snapshot['trackEvidenceLimit'] == 24
 
 
 def test_purpose_and_visual_are_required():

@@ -17,6 +17,26 @@ _PUBLIC_WHITESPACE = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 _FORBIDDEN_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 
 
+def _thinking_options(config):
+    if config.get('thinkingLevel') is None:
+        return {}
+    return {'thinking_config': types.ThinkingConfig(thinking_level=config['thinkingLevel'])}
+
+
+def _settle_usage(store, job_id, reservation, metadata):
+    if metadata is None:
+        return
+    prompt = getattr(metadata, 'prompt_token_count', None)
+    candidates = getattr(metadata, 'candidates_token_count', None)
+    thoughts = getattr(metadata, 'thoughts_token_count', None)
+    thoughts = 0 if thoughts is None else thoughts
+    # Invalid or incomplete usage must not turn an unknown reservation into a
+    # settled undercount. Thought tokens are generated output billed separately
+    # from the visible candidate tokens.
+    if all(type(value) is int and value >= 0 for value in (prompt, candidates, thoughts)):
+        settle(store, job_id, reservation, prompt, candidates + thoughts)
+
+
 class ProposedCandidate(BaseModel):
     startSeconds: float = Field(ge=0, allow_inf_nan=False)
     durationSeconds: float = Field(ge=30, le=60, allow_inf_nan=False)
@@ -125,11 +145,9 @@ def generate(store, plan, pack, start, end, heartbeat):
             reservation = reserve(store, plan['id'], owner, config)
             response = client.models.generate_content(model=model, contents=contents, config=types.GenerateContentConfig(
                 system_instruction=instruction, response_mime_type='application/json', response_json_schema=ModelResult.model_json_schema(),
-                max_output_tokens=config['maxOutputTokens'], automatic_continuation=False))
+                max_output_tokens=config['maxOutputTokens'], automatic_continuation=False, **_thinking_options(config)))
             heartbeat()
-            metadata = response.usage_metadata
-            if metadata and isinstance(metadata.prompt_token_count, int) and isinstance(metadata.candidates_token_count, int):
-                settle(store, plan['id'], reservation, metadata.prompt_token_count, metadata.candidates_token_count)
+            _settle_usage(store, plan['id'], reservation, response.usage_metadata)
             if not response.text:
                 raise TrackingFailure('MODEL_REFUSAL', '모델이 추천 응답을 제공하지 않았습니다.')
             return validated_candidates(json.loads(response.text), pack['evidence'], plan['source'], plan['id'], start, end)

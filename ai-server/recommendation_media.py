@@ -13,6 +13,7 @@ from full_stt_media import extract_audio, probe_audio, wait_process
 from full_tracking_engine_process import process_options
 from full_tracking_engine_media import scaled_dimensions
 from full_tracking_job import digest
+from recommendation_config import TRACK_EVIDENCE_LIMIT
 from tracking_worker import TrackingFailure, trusted_loopback_source
 
 
@@ -265,7 +266,49 @@ def collect_media(store, source, start, end, config, heartbeat):
     return {'parts': parts, 'evidence': evidence, 'observations': observations}
 
 
-def dependency_evidence(store, source, reference, kind, start, end):
+def collect_event_media(store, source, ranges, config, heartbeat):
+    """Observe every supplied interval directly, without a central-window sample."""
+    if not 1 <= len(ranges) <= 2 or any(not 0 <= left < right <= source['duration'] or right - left > 20.001
+                                      for left, right in ranges):
+        raise ValueError('Unbounded continuous recommendation media')
+    parts, evidence, observations = [], [], []
+    with store.source_url(source) as (url, _):
+        audio_metadata = None
+        audio_enabled = 'audio' in config['capabilities'] and bool({'speech', 'music'}.intersection(config.get('selectedSignals', [])))
+        if audio_enabled:
+            try:
+                audio_metadata = probe_audio(url, source['duration'], heartbeat)
+            except TrackingFailure as error:
+                if error.code != 'NO_AUDIO':
+                    raise
+        for left, right in ranges:
+            heartbeat()
+            payload = extract_video(url, source, left, right, heartbeat)
+            identity = 'video-' + digest({'source': source, 'start': left, 'end': right,
+                                          'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+            evidence.append({'id': identity, 'kind': 'scene', 'start': left, 'end': right,
+                             'description': '원본 시각에 고정된 실제 무음 연속 영상 발췌입니다.'})
+            observations.append({'id': identity, 'kind': 'scene', 'start': left, 'end': right})
+            parts.append({'id': identity, 'mimeType': 'video/mp4', 'data': payload})
+            if audio_metadata is not None:
+                with tempfile.TemporaryDirectory(prefix='horubak-event-audio-') as temporary:
+                    path = Path(temporary) / 'evidence.wav'
+                    extract_audio(url, audio_metadata, left, right, path, heartbeat)
+                    payload = path.read_bytes()
+                if len(payload) > 1024 * 1024:
+                    raise TrackingFailure('RESULT_LIMIT', '추천 오디오가 처리 한도를 초과했습니다.')
+                identity = 'audio-' + digest({'source': source, 'start': left, 'end': right,
+                                              'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+                evidence.append({'id': identity, 'kind': 'sound', 'start': left, 'end': right,
+                                 'description': '원본 시각에 고정된 실제 오디오 발췌입니다.'})
+                observations.append({'id': identity, 'kind': 'sound', 'start': left, 'end': right})
+                parts.append({'id': identity, 'mimeType': 'audio/wav', 'data': payload})
+    if sum(len(part['data']) for part in parts) > 8 * 1024 * 1024:
+        raise TrackingFailure('RESULT_LIMIT', '연속 장면 근거가 요청 크기 상한을 초과했습니다.')
+    return {'parts': parts, 'evidence': evidence, 'observations': observations}
+
+
+def dependency_evidence(store, source, reference, kind, start, end, *, context_seconds=60):
     if reference is None:
         return []
     import full_stt_job
@@ -277,9 +320,10 @@ def dependency_evidence(store, source, reference, kind, start, end):
             or plan['source'] != source):
         raise TrackingFailure('DEPENDENCY_CHANGED', '같은 원본의 완료된 전사·추적 결과가 필요합니다.')
     chunk = module.CHUNK_SECONDS
-    left, right = max(0., start - 60), min(source['duration'], end + 60)
-    output = []
-    for index in range(int(left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
+    left, right = max(0., start - context_seconds), min(source['duration'], end + context_seconds)
+    read_left = max(0., left - .5) if kind != 'speech' and context_seconds == 0 else left
+    output, track_groups = [], []
+    for index in range(int(read_left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
         window = module.read_window(store, reference['jobId'], index * chunk)
         if not window:
             raise TrackingFailure('DEPENDENCY_CHANGED', '의존 분석의 불변 구간을 읽지 못했습니다.')
@@ -290,12 +334,30 @@ def dependency_evidence(store, source, reference, kind, start, end):
                     output.append({'id': f'speech-{reference["jobId"]}-{item["segmentIndex"]}', 'kind': kind,
                                    'start': item['startSeconds'], 'end': item['endSeconds'], 'description': description})
         else:
+            group = []
             for item in window['tracks']:
-                stamps = [point['time'] for point in item.get('observations', []) if left <= point.get('time', -1) < right]
+                stamps = [point['time'] for point in item.get('observations', [])
+                          if ((point.get('time', -1) < right and point.get('time', -1) + .5 > left)
+                              if context_seconds == 0 else left <= point.get('time', -1) < right)]
                 if stamps:
-                    output.append({'id': f'track-{reference["jobId"]}-{item["id"]}-{index}', 'kind': kind,
-                                   'start': min(stamps), 'end': min(right, max(stamps) + .5),
-                                   'description': str(item.get('label', '피사체'))[:100] + ' — 표본 추적이며 신원/사건 인식이 아닙니다.'})
+                    first, last = min(stamps), max(stamps)
+                    entry = {'id': f'track-{reference["jobId"]}-{item["id"]}-{index}', 'kind': kind,
+                             'start': max(left, first), 'end': min(right, last + .5),
+                             'description': str(item.get('label', '피사체'))[:100] + ' — 표본 추적이며 신원/사건 인식이 아닙니다.'}
+                    output.append(entry)
+                    group.append((len(stamps), last - first, entry))
+            track_groups.append(group)
     if len(output) > 2000 or sum(len(item['description']) for item in output) > 60000:
         raise TrackingFailure('RESULT_LIMIT', '추천 구간의 전사·피사체 근거가 입력 한도를 초과했습니다.')
-    return output
+    if kind == 'speech':
+        return output
+    for group in track_groups:
+        group.sort(key=lambda item: (-item[0], -item[1], item[2]['id']))
+    selected = []
+    for rank in range(max((len(group) for group in track_groups), default=0)):
+        for group in track_groups:
+            if rank < len(group):
+                selected.append(group[rank][2])
+                if len(selected) == TRACK_EVIDENCE_LIMIT:
+                    return selected
+    return selected

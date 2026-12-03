@@ -24,15 +24,27 @@ def usage(store, job_id):
     return {name: (value or {}).get(name, 0) for name in ('calls', 'inputTokens', 'outputTokens', 'reservedUsd')}
 
 
-def reserve(store, job_id, owner, config, day=None):
+def reserve(store, job_id, owner, config, day=None, stage='generation'):
     identity = str(uuid.uuid4())
     cost = (config['maxInputTokens'] * config['inputUsdPerMillion'] + config['maxOutputTokens'] * config['outputUsdPerMillion']) / 1000000
     day = day or datetime.now(timezone.utc).strftime('%Y-%m-%d')
 
     def job(value):
+        evaluation_calls = config.get('evaluation', {}).get('maxCalls', 0)
+        used = value.get('evaluationCalls', 0)
+        if stage == 'evaluation' and used >= evaluation_calls:
+            raise TrackingFailure('BUDGET_EXHAUSTED', '후보 평가의 호출 상한에 도달했습니다.')
+        generation_cost_limit = config['maxCostUsd'] - evaluation_calls * cost
+        generation_cost = value['reservedUsd'] - value.get('evaluationReservedUsd', 0)
+        if stage == 'generation' and (value['calls'] - used >= config['maxCalls'] - evaluation_calls
+                                      or generation_cost + cost > generation_cost_limit + 1e-12):
+            raise TrackingFailure('GENERATION_BUDGET_EXHAUSTED' if evaluation_calls else 'BUDGET_EXHAUSTED', '후보 생성의 호출 상한에 도달했습니다.')
         if value['calls'] >= config['maxCalls'] or value['reservedUsd'] + cost > config['maxCostUsd'] + 1e-12:
             raise TrackingFailure('BUDGET_EXHAUSTED', '추천 작업의 호출·비용 상한에 도달했습니다.')
         value['calls'] += 1
+        if stage == 'evaluation':
+            value['evaluationCalls'] = used + 1
+            value['evaluationReservedUsd'] = value.get('evaluationReservedUsd', 0) + cost
         value['reservedUsd'] += cost
         value['reservations'][identity] = {'cost': cost, 'status': 'unknown'}
     _edit(store, f'recommendation-jobs/{job_id}/budget.json', lambda: {'calls': 0, 'reservedUsd': 0, 'inputTokens': 0, 'outputTokens': 0, 'reservations': {}}, job)

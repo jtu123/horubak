@@ -1,6 +1,7 @@
 """One persistent queue runner, rather than one billed instance per waiting job."""
 import copy
 import os
+import re
 import threading
 import time
 import uuid
@@ -16,13 +17,23 @@ class QueueFull(Conflict):
     pass
 
 
+def queue_key():
+    namespace = os.getenv("RECOMMENDATION_QUEUE_NAMESPACE", "")
+    if not namespace:
+        return QUEUE_KEY
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,49}", namespace):
+        raise ValueError("Invalid recommendation queue namespace")
+    return f"queues/recommendations-{namespace}.json"
+
+
 def edit_queue(store, transform):
+    target = queue_key()
     for _ in range(20):
-        queue, version = store.read_json(QUEUE_KEY)
+        queue, version = store.read_json(target)
         queue = copy.deepcopy(queue or {"pending": [], "current": None, "runner": None})
         outcome = transform(queue)
         try:
-            store.write_json(QUEUE_KEY, queue, expected=version or "0")
+            store.write_json(target, queue, expected=version or "0")
             return outcome
         except Conflict:
             continue
@@ -59,7 +70,7 @@ def set_execution(store, identity, execution):
 
 
 def execution_for(store, job_id):
-    queue, _ = store.read_json(QUEUE_KEY)
+    queue, _ = store.read_json(queue_key())
     if queue and (queue["current"] == job_id or job_id in queue["pending"]):
         return (queue.get("runner") or {}).get("execution")
     return None

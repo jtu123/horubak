@@ -1,19 +1,20 @@
 """Exercise the installed SDK request conversion; the transport never leaves this process."""
 import json
+from types import SimpleNamespace
 
 from google import genai
 import httpx
 import pytest
 
 import recommendation_model as model
-from recommendation_budget import usage
+from recommendation_budget import reserve, usage
 from test_full_tracking_job import MemoryStore
 from test_recommendation_contract import config
 from test_recommendation_model import evidence, proposal
 from tracking_worker import TrackingFailure
 
 
-def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False):
+def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False, thoughts_tokens=None):
     requests = []
     response_candidate = proposal(**(patch or {}))
     response_text = json.dumps({'candidates': [response_candidate]})
@@ -32,9 +33,12 @@ def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False
             candidate['content']['parts'][0]['text'] = response_text[:split] if generation == 1 else response_text[split:]
             if generation == 1:
                 candidate.update(finishReason='CONTINUATION', continuationToken='dGVzdC1vbmx5')
+        metadata = {'promptTokenCount': 100, 'candidatesTokenCount': 30, 'totalTokenCount': 130}
+        if thoughts_tokens is not None:
+            metadata.update(thoughtsTokenCount=thoughts_tokens, totalTokenCount=130 + thoughts_tokens)
         return httpx.Response(200, json={
             'candidates': [candidate],
-            'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 30, 'totalTokenCount': 130},
+            'usageMetadata': metadata,
         })
 
     real_client = genai.Client
@@ -79,6 +83,7 @@ def test_installed_developer_sdk_can_count_then_generate_with_the_same_media(mon
         'Evidence ID: frame-one', 'Evidence ID: audio-one', 'Evidence ID: video-one',
     ]
     generation = generated_body['generationConfig']
+    assert 'thinkingConfig' not in generation
     assert generation['responseMimeType'] == 'application/json'
     schema = generation.get('responseSchema') or generation.get('responseJsonSchema')
     assert 'candidates' in schema['properties']
@@ -88,6 +93,31 @@ def test_installed_developer_sdk_can_count_then_generate_with_the_same_media(mon
     assert properties['durationSeconds']['maximum'] == 60
     assert generation['maxOutputTokens'] == plan['configuration']['maxOutputTokens']
     assert usage(store, 'job') == {'calls': 2, 'inputTokens': 100, 'outputTokens': 30, 'reservedUsd': .0024}
+
+
+def test_pinned_thinking_level_reaches_sdk_and_thoughts_are_counted_as_output(monkeypatch):
+    store, plan, pack, requests = sdk_fixture(monkeypatch, thoughts_tokens=17)
+    plan['configuration']['thinkingLevel'] = 'low'
+    assert len(model.generate(store, plan, pack, 0, 100, lambda: None)) == 1
+    thinking = requests[1][1]['generationConfig']['thinkingConfig']
+    assert thinking.get('thinkingLevel', thinking.get('thinking_level')) == 'LOW'
+    assert usage(store, 'job') == {'calls': 2, 'inputTokens': 100, 'outputTokens': 47, 'reservedUsd': .0024}
+
+
+@pytest.mark.parametrize('field,value', [
+    ('prompt_token_count', True), ('prompt_token_count', -1),
+    ('candidates_token_count', None), ('thoughts_token_count', True),
+    ('thoughts_token_count', -1), ('thoughts_token_count', '17'),
+])
+def test_invalid_usage_keeps_the_response_reservation_unknown(field, value):
+    store = MemoryStore()
+    reservation = reserve(store, 'job', 'owner', config())
+    metadata = {'prompt_token_count': 100, 'candidates_token_count': 30, 'thoughts_token_count': 17}
+    metadata[field] = value
+    model._settle_usage(store, 'job', reservation, SimpleNamespace(**metadata))
+    ledger, _ = store.read_json('recommendation-jobs/job/budget.json')
+    assert ledger['reservations'][reservation]['status'] == 'unknown'
+    assert usage(store, 'job')['inputTokens'] == usage(store, 'job')['outputTokens'] == 0
 
 
 def test_sdk_continuation_cannot_make_an_unreserved_generation_request(monkeypatch):

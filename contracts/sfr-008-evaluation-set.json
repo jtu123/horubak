@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "status": "awaiting_source_media_and_blind_labels",
+  "createdAtKST": "2026-12-04",
+  "splitUnit": "independent_source_group",
+  "requiredGoalsPerSource": 2,
+  "requiredRaters": 2,
+  "minimumHeldOutDuplicatePairs": 30,
+  "minimumHeldOutProtectedPairs": 30,
+  "sourceSlots": [
+    {
+      "id": "tuning-lecture-01",
+      "split": "tuning",
+      "videoType": "lecture",
+      "source": null
+    },
+    {
+      "id": "tuning-speech-01",
+      "split": "tuning",
+      "videoType": "speech",
+      "source": null
+    },
+    {
+      "id": "tuning-podcast-01",
+      "split": "tuning",
+      "videoType": "podcast",
+      "source": null
+    },
+    {
+      "id": "tuning-interview-01",
+      "split": "tuning",
+      "videoType": "interview",
+      "source": null
+    },
+    {
+      "id": "tuning-meeting-01",
+      "split": "tuning",
+      "videoType": "meeting",
+      "source": null
+    },
+    {
+      "id": "tuning-sports-01",
+      "split": "tuning",
+      "videoType": "sports",
+      "source": null
+    },
+    {
+      "id": "tuning-game-01",
+      "split": "tuning",
+      "videoType": "game",
+      "source": null
+    },
+    {
+      "id": "tuning-demonstration-01",
+      "split": "tuning",
+      "videoType": "demonstration",
+      "source": null
+    },
+    {
+      "id": "tuning-vlog-01",
+      "split": "tuning",
+      "videoType": "vlog",
+      "source": null
+    },
+    {
+      "id": "tuning-screen_tutorial-01",
+      "split": "tuning",
+      "videoType": "screen_tutorial",
+      "source": null
+    },
+    {
+      "id": "tuning-music_performance-01",
+      "split": "tuning",
+      "videoType": "music_performance",
+      "source": null
+    },
+    {
+      "id": "tuning-silent_scene-01",
+      "split": "tuning",
+      "videoType": "silent_scene",
+      "source": null
+    },
+    {
+      "id": "heldout-lecture-01",
+      "split": "heldout",
+      "videoType": "lecture",
+      "source": null
+    },
+    {
+      "id": "heldout-speech-01",
+      "split": "heldout",
+      "videoType": "speech",
+      "source": null
+    },
+    {
+      "id": "heldout-podcast-01",
+      "split": "heldout",
+      "videoType": "podcast",
+      "source": null
+    },
+    {
+      "id": "heldout-interview-01",
+      "split": "heldout",
+      "videoType": "interview",
+      "source": null
+    },
+    {
+      "id": "heldout-meeting-01",
+      "split": "heldout",
+      "videoType": "meeting",
+      "source": null
+    },
+    {
+      "id": "heldout-sports-01",
+      "split": "heldout",
+      "videoType": "sports",
+      "source": null
+    },
+    {
+      "id": "heldout-game-01",
+      "split": "heldout",
+      "videoType": "game",
+      "source": null
+    },
+    {
+      "id": "heldout-demonstration-01",
+      "split": "heldout",
+      "videoType": "demonstration",
+      "source": null
+    },
+    {
+      "id": "heldout-vlog-01",
+      "split": "heldout",
+      "videoType": "vlog",
+      "source": null
+    },
+    {
+      "id": "heldout-screen_tutorial-01",
+      "split": "heldout",
+      "videoType": "screen_tutorial",
+      "source": null
+    },
+    {
+      "id": "heldout-music_performance-01",
+      "split": "heldout",
+      "videoType": "music_performance",
+      "source": null
+    },
+    {
+      "id": "heldout-silent_scene-01",
+      "split": "heldout",
+      "videoType": "silent_scene",
+      "source": null
+    }
+  ],
+  "requiredStressCases": [
+    "distant_korean_paraphrase",
+    "time_overlap_distinct_explanation",
+    "different_negation",
+    "different_condition",
+    "different_number",
+    "different_entity",
+    "new_example_or_information",
+    "question_and_answer",
+    "nontransitive_duplicate_chain",
+    "straddling_transcript_without_word_timing",
+    "display_truncated_transcript",
+    "instruction_in_transcript",
+    "nonverbal_scene",
+    "nonverbal_audio",
+    "source_replacement",
+    "same_event_replay",
+    "different_event_same_subject",
+    "game_screen_event",
+    "silent_visual_event",
+    "audio_only_event_with_visual_background",
+    "screen_annotation_changes"
+  ],
+  "groupingRule": "all_video_types_supported; stratify_by_available_evidence_not_genre"
+}
