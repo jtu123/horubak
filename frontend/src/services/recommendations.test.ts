@@ -21,6 +21,18 @@ const evaluationValue = () => ({ policyVersion: 'purpose-evidence-v1', inputHash
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('recommendation result contract', () => {
+  it('rejects array and object evaluation states before completion coverage checks', () => {
+    const job = parseRecommendationJob(jobValue());
+    for (const state of [['completed'], ['partial'], ['unevaluated'], {}, null, 1]) {
+      expect(() => parseRecommendationResult({ ...resultValue(), schemaVersion: 2,
+        evaluation: { ...evaluationValue(), state } }, job)).toThrow();
+    }
+    for (const status of [['evaluated'], ['unevaluated'], {}, null, 1]) {
+      const evaluation = evaluationValue();
+      expect(() => parseRecommendationResult({ ...resultValue(), schemaVersion: 2,
+        evaluation: { ...evaluation, assessments: [{ ...evaluation.assessments[0], status }] } }, job)).toThrow();
+    }
+  });
   it('reads the same v1 and v2 fixtures as the authenticated backend contract', () => {
     const job = parseRecommendationJob(contractFixture.job);
     expect(parseRecommendationResult(contractFixture.v1, job)).toEqual(contractFixture.v1);

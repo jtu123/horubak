@@ -13,6 +13,19 @@ function canonical(value: any): any {
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 
+test('v2 상태는 배열이나 객체를 문자열로 강제 변환하지 않고 거부한다', () => {
+  for (const state of [['completed'], ['partial'], ['unevaluated'], {}, null, 1]) {
+    const value = structuredClone(fixture.v2);
+    Object.assign(value.evaluation, { state });
+    assert.throws(() => recommendationResult(value, job, 1), { code: 'RECOMMENDATION_RESPONSE_INVALID' });
+  }
+  for (const status of [['evaluated'], ['unevaluated'], {}, null, 1]) {
+    const value = structuredClone(fixture.v2);
+    Object.assign(value.evaluation.assessments[0], { status });
+    assert.throws(() => recommendationResult(value, job, 1), { code: 'RECOMMENDATION_RESPONSE_INVALID' });
+  }
+});
+
 test('v1 결과 정규화와 채택 스냅샷의 고정 해시를 재현한다', () => {
   const parsed = recommendationResult(fixture.v1, job, 1);
   assert.deepEqual(parsed, fixture.v1);

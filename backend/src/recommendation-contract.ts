@@ -127,7 +127,7 @@ function recommendationEvaluation(value: unknown, candidates: RecommendedCandida
   const row = object(value);
   exactKeys(row, ['policyVersion', 'inputHash', 'purpose', 'state', 'coverage', 'assessments']);
   if (row.policyVersion !== 'purpose-evidence-v1' || row.purpose !== purpose
-    || !['completed', 'partial', 'unevaluated'].includes(String(row.state)) || !Array.isArray(row.assessments)
+    || typeof row.state !== 'string' || !['completed', 'partial', 'unevaluated'].includes(row.state) || !Array.isArray(row.assessments)
     || row.assessments.length !== candidates.length) invalid();
   const raw = object(row.coverage);
   exactKeys(raw, ['total', 'evaluated', 'unevaluated', 'duplicates', 'targetLimited', 'pairsConsidered', 'pairsEvaluated', 'truncatedPairs']);
@@ -150,7 +150,7 @@ function recommendationEvaluation(value: unknown, candidates: RecommendedCandida
     const item = object(value);
     exactKeys(item, ['candidateId', 'status', 'score', 'rank', 'ratings', 'reason', 'evidenceIds']);
     const candidateId = string(item.candidateId, 200), candidate = byId.get(candidateId);
-    if (!candidate || seen.has(candidateId) || !['evaluated', 'unevaluated'].includes(String(item.status))
+    if (!candidate || seen.has(candidateId) || typeof item.status !== 'string' || !['evaluated', 'unevaluated'].includes(item.status)
       || !Array.isArray(item.evidenceIds) || item.evidenceIds.length > 20 || new Set(item.evidenceIds).size !== item.evidenceIds.length
       || item.evidenceIds.some(id => !candidate.evidence.some(evidence => evidence.id === id))) invalid();
     seen.add(candidateId);

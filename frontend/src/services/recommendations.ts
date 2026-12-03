@@ -134,7 +134,7 @@ function parseEvaluation(value: unknown, candidates: RecommendationResult['candi
   const row = object(value);
   exactKeys(row, ['policyVersion', 'inputHash', 'purpose', 'state', 'coverage', 'assessments']);
   if (row.policyVersion !== 'purpose-evidence-v1' || !sha(row.inputHash) || row.purpose !== purpose
-    || !['completed', 'partial', 'unevaluated'].includes(String(row.state)) || !Array.isArray(row.assessments)
+    || typeof row.state !== 'string' || !['completed', 'partial', 'unevaluated'].includes(row.state) || !Array.isArray(row.assessments)
     || row.assessments.length !== candidates.length) invalid();
   const coverage = object(row.coverage);
   exactKeys(coverage, ['total', 'evaluated', 'unevaluated', 'duplicates', 'targetLimited', 'pairsConsidered', 'pairsEvaluated', 'truncatedPairs']);
