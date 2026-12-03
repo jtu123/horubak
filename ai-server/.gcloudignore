@@ -7,6 +7,7 @@
 !settings.py
 !subtitles.py
 !stt_worker.py
+!media_time.py
 !preload_model.py
 !preload_tracking_model.py
 !tracking.py
