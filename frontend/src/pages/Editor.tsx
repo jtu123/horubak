@@ -149,6 +149,7 @@ export function Editor() {
     if (!commit({ start: suggestion.startSeconds, end: suggestion.endSeconds, contextApplied: true })) return;
     seek(suggestion.startSeconds); setContextReview(null); notify('이 클립에 맥락 보정안을 적용했어요');
   };
+ 
   return <div className="editor-page v3-editor">
     <div className="v3-editor-heading"><div><Link to={'/projects/' + project.id + '?tab=clips'} className="back-link"><ArrowLeft size={15} />{project.title}</Link><div className="v3-editor-title"><h1>{clip.title}</h1><span className="v3-count">{formatTime(Math.max(0, edit.end - edit.start))}</span></div><div className="v3-editor-meta"><span>{getProjectLabel(project)}</span><span>·</span><span className={storageError ? 'v3-save-status is-error' : 'v3-save-status'}>{storageError ? '저장 실패' : (serverAuth && !user?.guest ? (syncStatus === 'saving' ? '서버 저장 중…' : ['error', 'conflict'].includes(syncStatus) ? '서버 저장 확인 필요' : '서버에 저장됨') : '브라우저에 저장됨')}</span></div></div><div className="v3-editor-actions"><label className="v3-clip-switch"><Layers3 size={15} /><span className="sr-only">편집할 클립</span><select aria-label="편집할 클립" value={clip.id} onChange={event => switchClip(event.target.value)}>{clips.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><div className="v3-history-actions" role="group" aria-label="편집 이력"><button className="icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘ Z)" disabled={!history.past.length} onClick={() => stepHistory('undo')}><Undo2 size={16} /></button><button className="icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘ Shift Z)" disabled={!history.future.length} onClick={() => stepHistory('redo')}><Redo2 size={16} /></button></div><button className="icon-button v3-shortcut-help" aria-label="편집 단축키" title="편집 단축키" onClick={() => setShortcuts(true)}><Keyboard size={16} /></button><button className="btn primary" disabled={!!error} onClick={() => setExporting(true)}>결과 확인<ArrowRight size={15} /></button></div></div>
     <div className="v3-demo-strip"><Info size={14} /><span>{match ? '경기 샘플 영상 · 미리 정한 후보 · MP4 출력 연결 전' : sample ? '샘플 분석·이미지입니다. 실제 AI 분석과 MP4 출력은 연결 전입니다.' : '한국어 전사·맥락 검토 · MP4 출력 연결 전'}</span></div>
@@ -214,7 +215,26 @@ export function Editor() {
       })
     }
   />
+   <label className="field-label" htmlFor="subtitle-language">
+  자막 언어
+</label>
 
+<select
+  id="subtitle-language"
+  className="text-input"
+  value={edit.subtitleLanguage}
+  onChange={event =>
+    commit({
+      subtitleLanguage:
+        event.target.value as EditState['subtitleLanguage'],
+    })
+  }
+>
+  <option value="ko">한국어</option>
+  <option value="en">영어</option>
+  <option value="ja">일본어</option>
+  <option value="zh">중국어</option>
+</select>
   <span className="field-label v3-control-label">
     자막 위치
   </span>
@@ -258,6 +278,78 @@ export function Editor() {
     >
       하단
     </button>
+ <button
+  type="button"
+  className="btn secondary"
+  onClick={() => {
+    const formatSrtTime = (seconds: number) => {
+      const safeSeconds = Math.max(0, seconds);
+      const hours = Math.floor(safeSeconds / 3600);
+      const minutes = Math.floor((safeSeconds % 3600) / 60);
+      const secs = Math.floor(safeSeconds % 60);
+      const milliseconds = Math.floor(
+        (safeSeconds - Math.floor(safeSeconds)) * 1000,
+      );
+
+      return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(
+        2,
+        '0',
+      )}:${String(secs).padStart(2, '0')},${String(
+        milliseconds,
+      ).padStart(3, '0')}`;
+    };
+
+    const subtitleClips = clips
+      .filter(item => item.edit.subtitle.trim())
+      .sort((a, b) => a.edit.start - b.edit.start);
+
+    if (subtitleClips.length === 0) {
+      notify(
+        '자막 파일을 만들 수 없어요',
+        '출력할 자막 내용이 없습니다.',
+        'error',
+      );
+      return;
+    }
+
+    const srtContent = subtitleClips
+      .map((item, index) => {
+        const start = formatSrtTime(item.edit.start);
+        const end = formatSrtTime(item.edit.end);
+
+        return [
+          String(index + 1),
+          `${start} --> ${end}`,
+          item.edit.subtitle.trim(),
+          '',
+        ].join('\n');
+      })
+      .join('\n');
+
+    const blob = new Blob([srtContent], {
+      type: 'text/plain;charset=utf-8',
+    });
+
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+
+    anchor.href = url;
+    anchor.download = `subtitle-${edit.subtitleLanguage}.srt`;
+
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+
+    URL.revokeObjectURL(url);
+
+    notify(
+      '자막 파일을 출력했어요',
+      `자막 ${subtitleClips.length}개 구간을 SRT 파일로 저장했습니다.`,
+    );
+  }}
+>
+  자막 파일 출력
+</button>
   </div>
 
   <div className="control-title">
@@ -371,6 +463,51 @@ export function Editor() {
       </button>
     ))}
   </div>
+  <div style={{ marginTop: 12 }}>
+  <button
+    type="button"
+    className="btn secondary"
+    onClick={() => {
+      const formatSrtTime = (seconds: number) => {
+        const hours = Math.floor(seconds / 3600);
+        const minutes = Math.floor((seconds % 3600) / 60);
+        const secs = Math.floor(seconds % 60);
+        const milliseconds = Math.floor(
+          (seconds - Math.floor(seconds)) * 1000,
+        );
+
+        return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(
+          2,
+          '0',
+        )}:${String(secs).padStart(2, '0')},${String(
+          milliseconds,
+        ).padStart(3, '0')}`;
+      };
+
+      const content = [
+        '1',
+        `${formatSrtTime(edit.start)} --> ${formatSrtTime(edit.end)}`,
+        edit.subtitle.trim(),
+        '',
+      ].join('\n');
+
+      const blob = new Blob([content], {
+        type: 'text/plain;charset=utf-8',
+      });
+
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+
+      anchor.href = url;
+      anchor.download = `subtitle-${edit.subtitleLanguage}.srt`;
+      anchor.click();
+
+      URL.revokeObjectURL(url);
+    }}
+  >
+    자막 파일 출력
+  </button>
+</div>
 
   <div className="settings-note">
     <Info size={14} />
