@@ -341,6 +341,35 @@ test('실제 프런트 addProjectClip 출력의 근거 스냅샷을 서버 저�
   assert.deepEqual(restored.projects[0].clips[0].recommendationRef, generated.clips![0]!.recommendationRef);
 });
 
+test('v2 평가 조회의 해시를 고정하고 기존 채택 스냅샷으로 저장·복원한다', { timeout: 15_000 }, async t => {
+  const f = await fixture(t), { job } = await (await f.request('/jobs', 'POST', defaults)).json(); f.complete(job.id);
+  let evaluationReason = '목적과 관련된 원본 근거를 확인했습니다.';
+  f.mutateResult(value => ({ ...value, schemaVersion: 2, evaluation: {
+    policyVersion: 'purpose-evidence-v1', inputHash: 'e'.repeat(64), purpose: defaults.purpose, state: 'completed',
+    coverage: { total: 1, evaluated: 1, unevaluated: 0, duplicates: 0, targetLimited: 0, pairsConsidered: 0, pairsEvaluated: 0, truncatedPairs: false },
+    assessments: [{ candidateId: value.candidates[0].id, status: 'evaluated', score: 90, rank: 1,
+      ratings: { purpose: 4, evidence: 3, clarity: 3 }, reason: evaluationReason, evidenceIds: ['frame-42'] }],
+  } }));
+  const response = await f.request(`/jobs/${job.id}/result?version=1`); assert.equal(response.status, 200);
+  const result = await response.json(), candidate = result.candidates[0];
+  assert.equal(result.schemaVersion, 2);
+  assert.equal(result.evaluation.assessments[0].score, 90);
+  assert.equal((await f.request(`/jobs/${job.id}/result?version=1`, 'GET', undefined, f.otherSession)).status, 404);
+  const mapped = { id: candidate.id, title: candidate.title, summary: candidate.summary, reason: candidate.reason,
+    start: candidate.startSeconds, end: candidate.endSeconds, score: 90, evidenceKind: 'scene',
+    evidenceIds: candidate.evidence.map((item: any) => item.id), evidence: candidate.evidence, warnings: candidate.warnings,
+    recommendationRef: { jobId: job.id, resultVersion: result.resultVersion, candidateId: candidate.id, inputHash: result.inputHash,
+      sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256 } };
+  const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
+  assert.equal(generated.clips![0]!.recommendationCandidate!.score, null);
+  const saved = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] });
+  assert.equal(saved.status, 200);
+  const restored = await (await f.api('/api/workspace')).json();
+  assert.deepEqual(restored.projects[0].clips[0].recommendationCandidate, generated.clips![0]!.recommendationCandidate);
+  evaluationReason = '같은 버전의 평가를 수정했습니다.';
+  assert.equal((await f.request(`/jobs/${job.id}/result?version=1`)).status, 502);
+});
+
 test('Python 공개 작업·재개·불변 결과를 TS 계약으로 검증한다', {
   timeout: 30_000, skip: !process.env.RECOMMENDATION_CONTRACT_PYTHON && 'RECOMMENDATION_CONTRACT_PYTHON 실행기 미지정',
 }, () => {
@@ -383,4 +412,96 @@ print(json.dumps(outputs,ensure_ascii=False))
     assert.deepEqual(value.first, value.old);
     for (const candidate of value.first.candidates) assert.ok(value.second.candidates.some((item: any) => item.id === candidate.id));
   }
+});
+
+test('목적별 비교는 C 게시 후에도 A·B 버전을 복원하며 조회가 생성을 실행하지 않는다', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+  const published = async (purpose: string) => {
+    const created = await f.request('/jobs', 'POST', { ...defaults, purpose });
+    assert.equal(created.status, 202);
+    const { job } = await created.json(); f.complete(job.id);
+    const response = await f.request(`/jobs/${job.id}/result?version=1`); assert.equal(response.status, 200);
+    return { jobId: job.id, resultVersion: 1 };
+  };
+  const empty = await (await f.request('/comparison')).json();
+  assert.deepEqual(empty, { sourceUploadId: f.source().uploadId, version: 0, groups: [] });
+  const a = await published('데 브라위너 동점골'), b = await published('쿠르투아 선방');
+  const body = { sourceUploadId: f.source().uploadId, version: 0, groups: [a, b] };
+  const saved = await f.request('/comparison', 'PUT', body); assert.equal(saved.status, 200);
+  const comparison = await saved.json(); assert.deepEqual(comparison.groups, [a, b]); assert.equal(comparison.version, 1);
+  const retry = await f.request('/comparison', 'PUT', body); assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).version, 1);
+  const c = await published('동점골 직전 빌드업');
+  const before = f.calls.length;
+  const restored = await (await f.request('/comparison')).json();
+  assert.deepEqual(restored, comparison);
+  const history = await (await f.request('/jobs/history')).json();
+  assert.deepEqual(history.jobs.map((job: any) => job.id), [c.jobId, b.jobId, a.jobId]);
+  assert.deepEqual(history.jobs.map((job: any) => job.input.purpose), ['동점골 직전 빌드업', '쿠르투아 선방', '데 브라위너 동점골']);
+  assert.equal(f.calls.length, before, '저장 조합과 이력의 복원은 공급자를 호출하지 않는다.');
+  for (const ref of restored.groups) assert.equal((await f.request(`/jobs/${ref.jobId}/result?version=${ref.resultVersion}`)).status, 200);
+  assert.ok(f.calls.slice(before).every(call => ['status', 'result'].includes(call.action)), '그룹 결과 조회는 생성·실행·재개 요청을 하지 않는다.');
+});
+
+test('실패·취소한 새 목적은 저장한 그룹과 채택한 클립을 변경하지 않는다', { timeout: 15_000 }, async t => {
+  const f = await fixture(t);
+  const { job: a } = await (await f.request('/jobs', 'POST', { ...defaults, purpose: '동점골' })).json(); f.complete(a.id);
+  const result = await (await f.request(`/jobs/${a.id}/result?version=1`)).json();
+  const ref = { jobId: a.id, resultVersion: 1 };
+  assert.equal((await f.request('/comparison', 'PUT', { sourceUploadId: f.source().uploadId, version: 0, groups: [ref] })).status, 200);
+  const candidate = result.candidates[0];
+  const mapped = { id: candidate.id, title: candidate.title, summary: candidate.summary, reason: candidate.reason,
+    start: candidate.startSeconds, end: candidate.endSeconds, score: null, evidenceKind: 'scene',
+    evidenceIds: candidate.evidence.map((item: any) => item.id), evidence: candidate.evidence, warnings: candidate.warnings,
+    recommendationRef: { jobId: a.id, resultVersion: 1, candidateId: candidate.id, inputHash: result.inputHash,
+      sourceUploadId: f.source().uploadId, sourceSha256: result.sourceSha256 } };
+  const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
+  assert.equal((await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] })).status, 200);
+  const snapshot = generated.clips![0]!;
+  const { job: failed } = await (await f.request('/jobs', 'POST', { ...defaults, purpose: '실패할 선방' })).json();
+  Object.assign(f.jobs.get(failed.id), { state: 'failed', error: { code: 'PROVIDER_RETRYABLE', message: '시험 공급자 실패' } });
+  assert.equal((await (await f.request('/jobs/latest')).json()).job.state, 'failed');
+  assert.deepEqual((await (await f.request('/comparison')).json()).groups, [ref]);
+  const { job: cancelled } = await (await f.request('/jobs', 'POST', { ...defaults, purpose: '취소할 선방' })).json();
+  assert.equal((await f.request(`/jobs/${cancelled.id}/cancel`, 'POST', {})).status, 200);
+  assert.equal((await (await f.request('/jobs/latest')).json()).job.state, 'cancelled');
+  assert.deepEqual((await (await f.request('/comparison')).json()).groups, [ref]);
+  const workspace = await (await f.api('/api/workspace')).json();
+  assert.deepEqual(workspace.projects[0].clips[0].recommendationRef, snapshot.recommendationRef);
+  assert.deepEqual(workspace.projects[0].clips[0].recommendationCandidate, snapshot.recommendationCandidate);
+});
+
+test('그룹 저장은 권한·CSRF·게시 버전·중복 참조와 동시 저장 충돌을 검증한다', { timeout: 15_000 }, async t => {
+  const f = await fixture(t), { job } = await (await f.request('/jobs', 'POST', defaults)).json(); f.complete(job.id);
+  await f.request(`/jobs/${job.id}/result?version=1`);
+  const ref = { jobId: job.id, resultVersion: 1 }, body = { sourceUploadId: f.source().uploadId, version: 0, groups: [ref] };
+  assert.equal((await f.request('/comparison', 'GET', undefined, '')).status, 401);
+  assert.equal((await f.request('/comparison', 'GET', undefined, f.otherSession)).status, 404);
+  assert.equal((await f.request('/jobs/history', 'GET', undefined, f.otherSession)).status, 404);
+  assert.equal((await f.request('/comparison', 'PUT', body, f.session, false)).status, 403);
+  assert.equal((await f.request('/comparison', 'PUT', { ...body, groups: [{ ...ref, resultVersion: 2 }] })).status, 409);
+  assert.equal((await f.request('/comparison', 'PUT', { ...body, groups: [ref, ref] })).status, 422);
+  assert.equal((await f.request('/comparison', 'PUT', { ...body, groups: [{ jobId: randomUUID(), resultVersion: 1 }] })).status, 404);
+  assert.equal((await f.request('/comparison', 'PUT', { ...body, sourceUploadId: randomUUID() })).status, 409);
+  assert.equal((await f.request('/comparison', 'PUT', body)).status, 200);
+  assert.equal((await f.request('/comparison', 'PUT', { ...body, version: 1, groups: [] })).status, 200);
+  assert.equal((await f.request('/comparison', 'PUT', body)).status, 409);
+  assert.deepEqual((await (await f.request('/comparison')).json()).groups, []);
+});
+
+test('그룹 저장 대기 중 원본 교체와 다른 프로젝트 참조를 차단한다', { timeout: 15_000 }, async t => {
+  const f = await fixture(t), { job } = await (await f.request('/jobs', 'POST', defaults)).json(); f.complete(job.id);
+  await f.request(`/jobs/${job.id}/result?version=1`);
+  const ref = { jobId: job.id, resultVersion: 1 }, body = { sourceUploadId: f.source().uploadId, version: 0, groups: [ref] };
+  const otherProjectId = randomUUID(), uploadId = randomUUID();
+  const project = { ...f.project, id: otherProjectId };
+  f.db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?)').run(f.owner, otherProjectId, JSON.stringify(project));
+  const otherSource = { ...f.source(), uploadId, objectKey: `originals/${f.owner}/${otherProjectId}/${uploadId}` };
+  f.db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    .run(f.owner, otherProjectId, uploadId, revision(project), project.sourceName, project.fileSize, 'video/mp4', '{}', JSON.stringify(otherSource), now(), now());
+  assert.equal((await f.api(`/api/recommendations/projects/${otherProjectId}/comparison`, 'PUT', { ...body, sourceUploadId: uploadId })).status, 404);
+  f.after(action => { if (action === 'result') f.replaceSource(); });
+  assert.equal((await f.request('/comparison', 'PUT', body)).status, 409);
+  assert.equal(f.db.prepare('SELECT 1 FROM recommendation_comparisons WHERE owner_id=? AND project_id=?').get(f.owner, f.projectId), undefined);
+  assert.deepEqual((await (await f.request('/jobs/history')).json()).jobs, []);
 });

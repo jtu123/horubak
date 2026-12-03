@@ -19,6 +19,10 @@ interface Control {
   pendingRun?: string | null; pendingSince?: number; cancelRequested?: boolean;
   pendingCancel?: string | null; pendingCancelSince?: number;
 }
+interface GroupReference { jobId: string; resultVersion: number }
+interface ComparisonRow {
+  source_revision: string; source_json: string; groups_json: string; version: number;
+}
 const changed = () => new HttpError(409, 'SOURCE_CHANGED', '원본이 변경됐습니다. 현재 원본으로 추천해 주세요.');
 const missing = () => new HttpError(404, 'NOT_FOUND', '프로젝트 또는 추천 작업을 찾지 못했습니다.');
 const busy = () => new HttpError(409, 'RECOMMENDATION_IN_PROGRESS', '실행 중인 추천을 중단한 뒤 원본을 변경해 주세요.');
@@ -61,6 +65,53 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
   };
   const control = (row: JobRow): Control => JSON.parse(row.job_json)._control ?? {};
   const cachedJob = (row: JobRow) => recommendationJob(JSON.parse(row.job_json), row.id, JSON.parse(row.source_json));
+  const savedComparison = (ctx: Context) => db.prepare('SELECT source_revision,source_json,groups_json,version FROM recommendation_comparisons WHERE owner_id=? AND project_id=?')
+    .get(ctx.ownerId, ctx.projectId) as unknown as ComparisonRow | undefined;
+  const groupReferences = (value: unknown): GroupReference[] => {
+    if (!Array.isArray(value) || value.length > 2) throw new HttpError(422, 'INVALID_COMPARISON', '비교할 추천 결과를 최대 두 개 선택해 주세요.');
+    const seen = new Set<string>();
+    return value.map(value => {
+      const row = dictionary(value);
+      if (Object.keys(row).length !== 2 || typeof row.jobId !== 'string' || !row.jobId.length || row.jobId.length > 200
+        || !Number.isSafeInteger(row.resultVersion) || Number(row.resultVersion) < 1 || Number(row.resultVersion) > 10000) {
+        throw new HttpError(422, 'INVALID_COMPARISON', '비교할 작업과 게시 결과 버전을 확인해 주세요.');
+      }
+      const key = JSON.stringify([row.jobId, row.resultVersion]);
+      if (seen.has(key)) throw new HttpError(422, 'INVALID_COMPARISON', '서로 다른 추천 결과를 선택해 주세요.');
+      seen.add(key);
+      return { jobId: row.jobId, resultVersion: Number(row.resultVersion) };
+    });
+  };
+  const checkedGroups = (ctx: Context, groups: GroupReference[]) => groups.map(ref => {
+    const row = bound(ctx, ref.jobId), job = cachedJob(row);
+    if (ref.resultVersion > job.resultVersion) throw new HttpError(409, 'RESULT_NOT_READY', '게시된 추천 결과를 확인해 주세요.');
+    return { row, job, ref };
+  });
+  const comparisonValue = (ctx: Context, source: FullSource | null, row?: ComparisonRow) => {
+    if (row && (!source || row.source_revision !== ctx.sourceRevision || row.source_json !== JSON.stringify(source))) throw changed();
+    const groups = row ? groupReferences(JSON.parse(row.groups_json)) : [];
+    checkedGroups(ctx, groups);
+    return { sourceUploadId: source?.uploadId ?? null, version: row?.version ?? 0, groups };
+  };
+  const readPublishedResult = async (req: Request, ctx: Context, row: JobRow, job: RecommendationJob, version: number) => {
+    const value = await provider('result', { jobId: row.id, resultVersion: version }, 512 * 1024);
+    recheck(req, ctx, row);
+    const result = recommendationResult(value, job, version);
+    db.transaction(() => {
+      recheck(req, ctx, row);
+      const digest = snapshotHash(result);
+      const manifest = db.prepare('SELECT result_sha256 FROM recommendation_manifests WHERE job_id=? AND result_version=?').get(row.id, version);
+      if (manifest && manifest.result_sha256 !== digest) throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '게시된 추천 결과 목록이 변경됐습니다.');
+      db.prepare('INSERT OR IGNORE INTO recommendation_manifests(job_id,result_version,result_sha256) VALUES(?,?,?)').run(row.id, version, digest);
+      for (const candidate of result.candidates) {
+        const digest = snapshotHash(adoptionSnapshot(candidate));
+        const previous = db.prepare('SELECT snapshot_sha256 FROM recommendation_adoptions WHERE job_id=? AND result_version=? AND candidate_id=?').get(row.id, version, candidate.id);
+        if (previous && previous.snapshot_sha256 !== digest) throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '게시된 추천 결과가 변경됐습니다.');
+        db.prepare('INSERT OR IGNORE INTO recommendation_adoptions(job_id,result_version,candidate_id,snapshot_sha256) VALUES(?,?,?,?)').run(row.id, version, candidate.id, digest);
+      }
+    });
+    return result;
+  };
   const rememberRequest = (row: JobRow, requestKey: string) => {
     const existing = db.prepare('SELECT job_id FROM recommendation_requests WHERE owner_id=? AND project_id=? AND request_key=?').get(row.owner_id, row.project_id, requestKey);
     if (existing && existing.job_id !== row.id) throw new HttpError(409, 'IDEMPOTENCY_CONFLICT', '이 요청은 이미 다른 추천 작업에 연결됐습니다.');
@@ -170,6 +221,48 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
       .get(ctx.ownerId, ctx.projectId, ctx.sourceRevision, source.uploadId, JSON.stringify(source), row.id) as unknown as JobRow | undefined;
     res.json({ job, previousJob: previous ? cachedJob(previous) : null });
   });
+  router.get('/jobs/history', (req, res) => {
+    const ctx = context(req), source = sourceFor(ctx);
+    if (!source) return res.json({ jobs: [] });
+    const rows = db.prepare("SELECT * FROM recommendation_jobs WHERE owner_id=? AND project_id=? AND source_revision=? AND upload_id=? AND source_json=? AND json_extract(job_json,'$.resultVersion')>0 ORDER BY created_at DESC,rowid DESC LIMIT 100")
+      .all(ctx.ownerId, ctx.projectId, ctx.sourceRevision, source.uploadId, JSON.stringify(source)) as unknown as JobRow[];
+    res.json({ jobs: rows.map(cachedJob) });
+  });
+  router.get('/comparison', (req, res) => {
+    const ctx = context(req);
+    res.json(comparisonValue(ctx, sourceFor(ctx), savedComparison(ctx)));
+  });
+  router.put('/comparison', ...mutation, async (req, res) => {
+    const body = dictionary(req.body);
+    if (Object.keys(body).length !== 3 || Object.keys(body).some(key => !['sourceUploadId', 'version', 'groups'].includes(key))
+      || typeof body.sourceUploadId !== 'string' || !Number.isSafeInteger(body.version) || Number(body.version) < 0) {
+      throw new HttpError(422, 'INVALID_COMPARISON', '비교 원본과 저장 버전을 확인해 주세요.');
+    }
+    const groups = groupReferences(body.groups), ctx = context(req), source = sourceFor(ctx);
+    if (!source || source.uploadId !== body.sourceUploadId) throw changed();
+    for (const { row, job, ref } of checkedGroups(ctx, groups)) {
+      await readPublishedResult(req, ctx, row, job, ref.resultVersion);
+    }
+    const result = db.transaction(() => {
+      const currentContext = context(req);
+      if (currentContext.sourceRevision !== ctx.sourceRevision || JSON.stringify(sourceFor(currentContext)) !== JSON.stringify(source)) throw changed();
+      checkedGroups(currentContext, groups);
+      const previous = savedComparison(currentContext);
+      const sameSource = previous?.source_revision === ctx.sourceRevision && previous.source_json === JSON.stringify(source);
+      const version = sameSource ? previous!.version : 0;
+      const sameGroups = sameSource && previous!.groups_json === JSON.stringify(groups);
+      if (version !== body.version) {
+        if (sameGroups && version === Number(body.version) + 1) return comparisonValue(currentContext, source, previous);
+        throw new HttpError(409, 'COMPARISON_CHANGED', '다른 화면에서 비교 결과를 바꿨어요. 다시 불러와 주세요.');
+      }
+      if (sameGroups) return comparisonValue(currentContext, source, previous);
+      const next = version + 1;
+      db.prepare('INSERT INTO recommendation_comparisons(owner_id,project_id,source_revision,source_json,groups_json,version,updated_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(owner_id,project_id) DO UPDATE SET source_revision=excluded.source_revision,source_json=excluded.source_json,groups_json=excluded.groups_json,version=excluded.version,updated_at=excluded.updated_at')
+        .run(ctx.ownerId, ctx.projectId, ctx.sourceRevision, JSON.stringify(source), JSON.stringify(groups), next, new Date().toISOString());
+      return { sourceUploadId: source.uploadId, version: next, groups };
+    });
+    res.json(result);
+  });
   router.post('/jobs', ...mutation, async (req, res) => {
     const body = dictionary(req.body);
     if (Object.keys(body).some(key => !['purpose', 'focus', 'signals', 'targetCount', 'idempotencyKey'].includes(key))) throw new HttpError(400, 'INVALID_INPUT', '목적과 추천 조건만 전달해 주세요.');
@@ -258,23 +351,7 @@ export function mountRecommendations(app: Express, db: Database, security: Retur
     const ctx = context(req), row = bound(ctx, String(req.params.jobId)), job = await refresh(req, ctx, row);
     const version = req.query.version === undefined ? job.resultVersion : typeof req.query.version === 'string' ? Number(req.query.version) : NaN;
     if (!Number.isSafeInteger(version) || version < 1 || version > job.resultVersion) throw new HttpError(409, 'RESULT_NOT_READY', '게시된 추천 결과를 확인해 주세요.');
-    const value = await provider('result', { jobId: row.id, resultVersion: version }, 512 * 1024);
-    recheck(req, ctx, row);
-    const result = recommendationResult(value, job, version);
-    db.transaction(() => {
-      recheck(req, ctx, row);
-      const digest = snapshotHash(result);
-      const manifest = db.prepare('SELECT result_sha256 FROM recommendation_manifests WHERE job_id=? AND result_version=?').get(row.id, version);
-      if (manifest && manifest.result_sha256 !== digest) throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '게시된 추천 결과 목록이 변경됐습니다.');
-      db.prepare('INSERT OR IGNORE INTO recommendation_manifests(job_id,result_version,result_sha256) VALUES(?,?,?)').run(row.id, version, digest);
-      for (const candidate of result.candidates) {
-        const digest = snapshotHash(adoptionSnapshot(candidate));
-        const previous = db.prepare('SELECT snapshot_sha256 FROM recommendation_adoptions WHERE job_id=? AND result_version=? AND candidate_id=?').get(row.id, version, candidate.id);
-        if (previous && previous.snapshot_sha256 !== digest) throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '게시된 추천 결과가 변경됐습니다.');
-        db.prepare('INSERT OR IGNORE INTO recommendation_adoptions(job_id,result_version,candidate_id,snapshot_sha256) VALUES(?,?,?,?)').run(row.id, version, candidate.id, digest);
-      }
-    });
-    res.json(result);
+    res.json(await readPublishedResult(req, ctx, row, job, version));
   });
   app.use('/api/recommendations/projects/:id', router);
   return {

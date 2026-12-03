@@ -129,6 +129,13 @@ export const DATABASE_SCHEMA = `
     result_version INTEGER NOT NULL, result_sha256 TEXT NOT NULL,
     PRIMARY KEY(job_id,result_version)
   );
+  CREATE TABLE IF NOT EXISTS recommendation_comparisons (
+    owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL, source_json TEXT NOT NULL CHECK(json_valid(source_json)),
+    groups_json TEXT NOT NULL CHECK(json_valid(groups_json)), version INTEGER NOT NULL,
+    updated_at TEXT NOT NULL, PRIMARY KEY(owner_id,project_id),
+    FOREIGN KEY(owner_id,project_id) REFERENCES projects(owner_id,id) ON DELETE CASCADE
+  );
   CREATE TABLE IF NOT EXISTS tracking_full_selections (
     job_id TEXT NOT NULL REFERENCES tracking_full_jobs(id) ON DELETE CASCADE,
     scene_id TEXT NOT NULL, track_id TEXT NOT NULL, updated_at TEXT NOT NULL,

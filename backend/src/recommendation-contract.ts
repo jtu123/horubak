@@ -16,7 +16,20 @@ export interface RecommendationJob {
   usage: { calls: number; inputTokens: number; outputTokens: number; reservedUsd: number }; resumeAllowed: boolean;
   error: { code: string; message: string } | null; createdAt: string; updatedAt: string;
 }
-export interface RecommendationResult { jobId: string; inputHash: string; sourceSha256: string; resultVersion: number; candidates: RecommendedCandidate[]; emptyReason: string | null }
+export interface CandidateAssessment {
+  candidateId: string; status: 'evaluated' | 'unevaluated'; score: number | null; rank: number | null;
+  ratings: { purpose: number; evidence: number; clarity: number } | null; reason: string; evidenceIds: string[];
+}
+export interface RecommendationEvaluation {
+  policyVersion: 'purpose-evidence-v1'; inputHash: string; purpose: string; state: 'completed' | 'partial' | 'unevaluated';
+  coverage: { total: number; evaluated: number; unevaluated: number; duplicates: number; targetLimited: number;
+    pairsConsidered: number; pairsEvaluated: number; truncatedPairs: boolean };
+  assessments: CandidateAssessment[];
+}
+export interface RecommendationResult {
+  jobId: string; inputHash: string; sourceSha256: string; resultVersion: number;
+  candidates: RecommendedCandidate[]; emptyReason: string | null; schemaVersion?: 2; evaluation?: RecommendationEvaluation;
+}
 interface Range { start: number; end: number }
 function invalid(): never { throw new HttpError(502, 'RECOMMENDATION_RESPONSE_INVALID', '추천 결과의 원본·구간·근거를 확인하지 못했습니다.'); }
 const object = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : invalid();
@@ -97,7 +110,70 @@ export function recommendationResult(value: unknown, job: RecommendationJob, ver
   });
   const emptyReason = row.emptyReason === null ? null : string(row.emptyReason, 2000);
   if (!candidates.length && !emptyReason) invalid();
-  return { jobId: job.id, inputHash: sha(job.inputHash), sourceSha256: sha(job.sourceSha256), resultVersion: version, candidates, emptyReason };
+  const result: RecommendationResult = { jobId: job.id, inputHash: sha(job.inputHash), sourceSha256: sha(job.sourceSha256), resultVersion: version, candidates, emptyReason };
+  if (row.schemaVersion === undefined) {
+    if (row.evaluation !== undefined) invalid();
+    return result;
+  }
+  if (row.schemaVersion !== 2) invalid();
+  return { ...result, schemaVersion: 2, evaluation: recommendationEvaluation(row.evaluation, candidates, job.input.purpose) };
+}
+
+function exactKeys(row: Record<string, unknown>, keys: string[]) {
+  if (Object.keys(row).length !== keys.length || Object.keys(row).some(key => !keys.includes(key))) invalid();
+}
+
+function recommendationEvaluation(value: unknown, candidates: RecommendedCandidate[], purpose: string): RecommendationEvaluation {
+  const row = object(value);
+  exactKeys(row, ['policyVersion', 'inputHash', 'purpose', 'state', 'coverage', 'assessments']);
+  if (row.policyVersion !== 'purpose-evidence-v1' || row.purpose !== purpose
+    || !['completed', 'partial', 'unevaluated'].includes(String(row.state)) || !Array.isArray(row.assessments)
+    || row.assessments.length !== candidates.length) invalid();
+  const raw = object(row.coverage);
+  exactKeys(raw, ['total', 'evaluated', 'unevaluated', 'duplicates', 'targetLimited', 'pairsConsidered', 'pairsEvaluated', 'truncatedPairs']);
+  const coverage = {
+    total: integer(raw.total, 600), evaluated: integer(raw.evaluated, 600), unevaluated: integer(raw.unevaluated, 600),
+    duplicates: integer(raw.duplicates, 600), targetLimited: integer(raw.targetLimited, 600),
+    pairsConsidered: integer(raw.pairsConsidered, 179700), pairsEvaluated: integer(raw.pairsEvaluated, 179700),
+    truncatedPairs: raw.truncatedPairs as boolean,
+  };
+  if (typeof raw.truncatedPairs !== 'boolean' || coverage.evaluated + coverage.unevaluated !== coverage.total
+    || coverage.duplicates + coverage.targetLimited + candidates.length !== coverage.total
+    || coverage.pairsEvaluated > coverage.pairsConsidered
+    || coverage.pairsConsidered > coverage.total * (coverage.total - 1) / 2
+    || row.state === 'completed' && (coverage.evaluated !== coverage.total || coverage.pairsEvaluated !== coverage.pairsConsidered || coverage.truncatedPairs)
+    || row.state === 'unevaluated' && coverage.evaluated !== 0
+    || row.state === 'partial' && coverage.total === 0) invalid();
+  const byId = new Map(candidates.map(candidate => [candidate.id, candidate]));
+  const seen = new Set<string>(), ranks = new Set<number>();
+  const assessments: CandidateAssessment[] = row.assessments.map(value => {
+    const item = object(value);
+    exactKeys(item, ['candidateId', 'status', 'score', 'rank', 'ratings', 'reason', 'evidenceIds']);
+    const candidateId = string(item.candidateId, 200), candidate = byId.get(candidateId);
+    if (!candidate || seen.has(candidateId) || !['evaluated', 'unevaluated'].includes(String(item.status))
+      || !Array.isArray(item.evidenceIds) || item.evidenceIds.length > 20 || new Set(item.evidenceIds).size !== item.evidenceIds.length
+      || item.evidenceIds.some(id => !candidate.evidence.some(evidence => evidence.id === id))) invalid();
+    seen.add(candidateId);
+    const reason = string(item.reason, 2000);
+    if (reason.includes('\u007f')) invalid();
+    const base = { candidateId, reason, evidenceIds: item.evidenceIds.map(id => string(id, 200)) };
+    if (item.status === 'unevaluated') {
+      if (item.score !== null || item.rank !== null || item.ratings !== null || base.evidenceIds.length) invalid();
+      return { ...base, status: 'unevaluated', score: null, rank: null, ratings: null };
+    }
+    const rawRatings = object(item.ratings);
+    exactKeys(rawRatings, ['purpose', 'evidence', 'clarity']);
+    const ratings = { purpose: integer(rawRatings.purpose, 4), evidence: integer(rawRatings.evidence, 4), clarity: integer(rawRatings.clarity, 4) };
+    const score = number(item.score, 0, 100), rank = integer(item.rank, coverage.evaluated, 1);
+    const expectedScore = Math.round(25 * (.6 * ratings.purpose + .25 * ratings.evidence + .15 * ratings.clarity) * 100) / 100;
+    if (!base.evidenceIds.length || Math.abs(score - expectedScore) > .000001 || ranks.has(rank)) invalid();
+    ranks.add(rank);
+    return { ...base, status: 'evaluated', score, rank, ratings };
+  });
+  const publicEvaluated = assessments.filter(item => item.status === 'evaluated').length;
+  if (publicEvaluated > coverage.evaluated || assessments.length - publicEvaluated > coverage.unevaluated) invalid();
+  return { policyVersion: 'purpose-evidence-v1', inputHash: sha(row.inputHash), purpose: string(row.purpose, 1000),
+    state: row.state as RecommendationEvaluation['state'], coverage, assessments };
 }
 
 export function adoptionSnapshot(candidate: RecommendedCandidate) {
