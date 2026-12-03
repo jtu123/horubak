@@ -29,23 +29,45 @@ Agent Skills `code-review-and-quality` 0.6.19의 테스트 우선·정확성·�
 
 ## 간소화와 후속 검증
 
+이 절은 `89e4106`의 병합 전 감사 이력이다. 최종 `f384558`의 통합 감사·검사는 아래 최신 통합 절에 별도로 기록한다.
+
 필수 결함 종결 후 같은 버전 Agent Skills `code-simplification`을 적용했다. 최근 Python 제품 파일 11개와 TypeScript 파일 11개를 감사했으며 미사용 import 후보는 없었다. 저장 충돌 정책이 다른 캐시 함수, 취소·실행권 guard 순서, 해시 경계와 화면 배열 identity는 동작에 필요해 유지했다. 단순 추출이 개념을 줄이지 않거나 부수 효과 순서를 바꾸는 변경은 하지 않았다.
 
 간소화 결과는 **소스·테스트 변경 없는 NOOP**다. 기준과 종료 소스 ref는 모두 `89e410656ad797302f45eee0cd19137d6cc8b797`이며 제품 코드·테스트·계약에 대한 diff가 비어 있음을 확인했다. 이후 `python -m pytest -q tests -k recommendation`에서 **281 passed, 160 deselected / 73.60초**, compileall과 변경 검사가 통과했다. 원본 감사 보고서는 로컬 `sfr008-t10-fix-validation-20261204/code-simplification-review.md`다. 간소화 명목의 동작 변경이나 새로운 검사 기대값 수정은 없다.
 
-## 로컬 회귀
+## 최신 kjh 통합과 로컬 회귀
+
+최초 정상 푸시 시점에 원격 kjh가 `d24b8d8`의 SFR-007 분석 범위 기능으로 전진해 `66e0751`에 통합했다. 최종 소스는 후속 원점·샘플 경계·패키징 수정이 포함된 `f38455843bc200af36977c762ffc4b00ed11c5c7`이다. 강제 푸시와 main 변경은 하지 않았다. 위 독립 승인과 간소화는 병합 전 이력이며, 통합 후 새 리뷰를 별도로 수행했다.
+
+선택 범위를 중립 연속 탐색·목적 대조·영상 재확인까지 전달하고, 문맥 확장과 모든 근거를 해당 원본 범위로 제한했다. 150~200초, 299.001~329.001초, 소수점 원본 끝과 9자리 초과 소수 경계를 검사했다. 범위가 없는 전체 원본 캐시 지문 `98f17835651160d2e3f206a16650d55c13e89fe1a9355b7bf8e222680efd759e`는 그대로다.
+
+A·B는 각 저장 작업의 범위를 사용하며 생성 폼의 범위와 독립이다. 서로 떨어진 두 범위의 목적·버전·평가·후보·근거를 복원하고, B에 A의 근거를 주입하면 거부한다. C 진행 중에도 기존 그룹과 A 채택이 유지되며 읽기 전용 복원은 생성·dispatch·resume을 호출하지 않는다.
 
 | 검사 | 결과 |
 |---|---|
-| 최종 런타임 전체 `python -m pytest -q tests` | **440 passed, 1 skipped / 91.06초** |
-| backend·로컬 workerd·Python 계약 | **99 passed, 0 skipped** |
-| frontend | **188 passed** |
+| 최종 런타임 전체 `python -m pytest -q tests` | **582 passed, 1 skipped / 163.77초** |
+| 전체 수집 뒤 추가한 현재 소스 패키징 검사 | **1 passed** |
+| backend·로컬 workerd·Python 계약 | **112 passed, 0 skipped** |
+| frontend | **222 passed · 27개 파일** |
 | backend TypeScript / frontend TypeScript·Vite | 통과 |
-| 로컬 인증 브라우저 | **7개 시나리오 통과, pageerror 0** |
+| 통합 로컬 인증 브라우저 | **9개 시나리오 통과 · JS 예외 0** |
+| 최종 간소화 후 범위·미디어·호환성 검사 | **159 passed / 72.38초** |
 
-POSIX 전용 기존 검사 한 건은 Windows에서 제외됐다. 설치된 가상환경·FFmpeg·Node 의존성을 사용했고 새 모델·패키지 다운로드 없이 검사했다. 전체 Python 실행 로그는 로컬 `sfr008-t10-fix-validation-20261204/local-final-runtime-python-tests.log`다.
+POSIX 전용 기존 검사 한 건은 Windows에서 제외됐다. 설치된 가상환경·FFmpeg·Node 의존성을 사용했고 새 모델·패키지 다운로드 없이 검사했다. 최신 전체 로그는 로컬 `sfr008-range-integration-validation-20261204/sample-safe-full-tests.log`다. 전체 검사 수집 이후 패키징 검사 한 건을 추가했고 구현자와 독립 리뷰가 각각 통과를 확인했다. Docker COPY·Cloud Build 포함 목록과 내부 import를 파일 수준에서 검사했으며 실제 이미지 빌드·소스 업로드·배포는 실행하지 않았다. Vite의 기존 500kB chunk 경고는 빌드를 차단하지 않았다.
 
-브라우저 검사는 실제 로그인·CSRF·SQLite·버전 고정·원본 재생 경로와 로컬 분석 고정 응답을 사용했다. 같은 로컬 MP4의 SHA256을 확인하고 실제 178.5초·57.75초를 디코딩했다. A 채택·새로고침, B 실패·빈 부분 결과·취소 후 A 보존, 그룹별 점수/순위/중복, C 이후 새 로그인 A/B·채택 복원, 미평가 표시를 확인했다. 복원 시 추가 모의 생성 0건이며 외부·공급자·GCS 요청 및 비로컬 요청 시도도 0건이었다. 브라우저와 서버는 종료했다. 자세한 증거는 로컬 `sfr008-t10-local-validation-20261204/browser-report.md`와 `run3/`에 보관했다.
+병합 전 브라우저 검사는 실제 로그인·CSRF·SQLite·버전 고정·원본 재생 경로와 로컬 분석 고정 응답을 사용했다. 같은 로컬 MP4의 SHA256을 확인하고 실제 178.5초·57.75초를 디코딩했다. A 채택·새로고침, B 실패·빈 부분 결과·취소 후 A 보존, 그룹별 점수/순위/중복, C 이후 새 로그인 A/B·채택 복원, 미평가 표시의 7개 시나리오가 통과했다. 복원 시 추가 모의 생성 0건이며 외부·공급자·GCS 요청 및 비로컬 요청 시도도 0건이었다. 브라우저와 서버는 종료했다. 이전 증거는 로컬 `sfr008-t10-local-validation-20261204/browser-report.md`와 `run3/`에 보존한다.
+
+통합 ref `66e0751`의 독립 소비자 리뷰도 Critical 0 · Required 0이다. backend 112개·frontend 222개·타입·빌드를 독립 실행했고, 선택 범위 하한을 제거한 통제 변이가 회귀 검사를 실패시켰다. 원본 바이트·SHA256 복구와 검토 tree clean을 확인했다.
+
+같은 ref의 통합 브라우저는 전체 A·43~93초 B·150~200초 C를 사용했다. 9개 시나리오에서 그룹의 목적·작업 UUID·버전·범위·순서와 A 채택을 보존하고 새 로그인 복원 중 추가 모의 생성/create/dispatch/resume이 0건이었다. 비로컬 요청 시도도 0건이다. 실제 로컬 원본의 178.5초·57.75초를 디코딩했다. JS 예외와 콘솔 경고는 없었고, 로그인 전 확인에 따른 401 두 건 및 의도적으로 재현한 B 실패 503 한 건은 기록했다. 두 시점의 디코딩은 readyState 4였으며 seek·페이지 교체 중 로컬 미디어 요청 취소 6건도 보존했다. 서버·Chrome을 종료했다. 증거는 로컬 `sfr008-range-integration-validation-20261204/browser-report.md`와 `run3/browser-results.json`이다. 합성 응답을 실제 AI 탐지 성공으로 해석하지 않는다.
+
+독립 런타임 리뷰에서 `66e0751`의 선택 오디오 원점 불일치 Required를 확인했다. 컨테이너/오디오 시작 0초·영상 시작 0.2초인 허용 원본에서 선택 [0,30]의 오디오에 30.06~30.18초 음이 포함됐다. 후속 `d408b17`은 실제 오디오를 컨테이너 시간축으로 자르고 저장 STT 근거만 같은 축으로 투영한다. 선택 캐시·검증 캐시와 실행 설정의 미디어 버전을 분리해 이전 선택 체크포인트 재개를 차단한다. 기존 전사·게시본·전체 분석 지문은 보존했다. native 오디오 14개·전체 Python 544개(Windows POSIX 1 제외)가 통과했고 독립 재현 WAV도 peak 26,300에서 0으로 바뀌었다.
+
+후속 독립 리뷰에서 API가 허용하는 50µs 선택 시작 시각이 FFmpeg에 과학 표기법으로 전달돼 실패하는 별도 Required를 확인했다. `e5dc9dc`는 미디어 도구에 고정 소수 표기를 전달하고 선택 오디오의 실제 입력 sample rate에 맞춘 정수 PTS로 하한·배타적 상한을 자른다. 저장 원본 좌표는 반올림하지 않는다. 16kHz·44.1kHz·48kHz impulse의 제외·포함 대조를 비롯한 새 native 37개가 통과했다. 선택 실행·캐시 marker는 v3이며 이전 기준의 체크포인트 재개를 차단한다.
+
+새 `media_time.py`의 Docker COPY 누락과 Cloud Build 포함 목록 누락도 수정했다. 최종 `f384558`의 독립 런타임 리뷰는 **Critical 0 · Required 0**이다. 미디어 집중 224개와 패키징 1개를 독립 확인했고, 샘플 하한 ceil을 floor로 바꾼 변이는 native 검사에 실패했다. 원본 바이트 복구 후 다시 통과했고 clean checkout을 확인했다. 소비자 `66e0751` 이후 backend/frontend 소스는 바뀌지 않아 소비자 독립 승인과 브라우저 증거는 그대로 적용된다. 원본 보고서는 로컬 `sfr008-range-integration-validation-20261204/independent-runtime-review.md`, `independent-consumer-review.md`다.
+
+최종 통합 delta에도 같은 버전 Agent Skills `code-simplification`을 적용했다. Python 제품 11개·TS 8개를 읽고 import·호출자를 감사했으며 NOOP로 종결했다. AST상 미사용처럼 보이는 `SELECTED_MEDIA_VERSION`은 다른 모듈의 실제 참조가 있어 유지했다. 고정 소수 표기와 샘플 PTS, 선택/legacy 분기는 서로 다른 수치·해시 계약이므로 합치지 않았다. 제품·테스트·계약은 바뀌지 않았고 시작·종료 source ref가 모두 `f38455843bc200af36977c762ffc4b00ed11c5c7`였다. 후속 검사 159개·변경 검사와 최종 backend/로컬 Worker/Python 계약 112개가 통과했다. 최종 후속 로그는 로컬 `sfr008-range-integration-validation-20261204/code-simplification-validation.log`, `final-backend.log`이며 감사는 같은 폴더 `code-simplification-review.md`에 기록했다.
 
 ## 실제 T10 수락과 구분
 
