@@ -1,4 +1,5 @@
 import json
+import os
 from typing import Literal
 
 import httpx
@@ -6,9 +7,6 @@ from fastapi import APIRouter, HTTPException
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, Field, ValidationError
-from settings import GEMINI_TIMEOUT_MS, MAX_SEGMENTS, gemini_settings
-
-MAX_CONTEXT_SECONDS = 36000
 
 router = APIRouter()
 
@@ -21,25 +19,25 @@ GENRE_CRITERIA = {
 
 class Subtitle(BaseModel):
     segmentIndex: int = Field(ge=0)
-    startSeconds: float = Field(ge=0, le=MAX_CONTEXT_SECONDS, allow_inf_nan=False)
-    endSeconds: float = Field(gt=0, le=MAX_CONTEXT_SECONDS, allow_inf_nan=False)
-    text: str = Field(min_length=1, max_length=2000)
+    startSeconds: float = Field(ge=0, allow_inf_nan=False)
+    endSeconds: float = Field(gt=0, allow_inf_nan=False)
+    text: str = Field(min_length=1)
 
 
 class HighlightRequest(BaseModel):
     genre: Literal["lecture", "speech", "podcast"]
-    segments: list[Subtitle] = Field(min_length=1, max_length=MAX_SEGMENTS)
+    segments: list[Subtitle] = Field(min_length=1)
 
 
 class Candidate(BaseModel):
     startSegmentIndex: int
     endSegmentIndex: int
-    title: str = Field(min_length=1, max_length=150)
-    reason: str = Field(min_length=1, max_length=2000)
+    title: str
+    reason: str
 
 
 class ModelResult(BaseModel):
-    candidates: list[Candidate] = Field(max_length=5)
+    candidates: list[Candidate]
 
 
 @router.post("/api/highlights/recommend")
@@ -55,7 +53,12 @@ def recommend_highlights(request: HighlightRequest):
             detail="자막 번호가 중복되거나 시간 범위가 잘못됐습니다.",
         )
 
-    api_key, model = gemini_settings()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="FastAPI에 GEMINI_API_KEY가 설정되지 않았습니다.",
+        )
 
     instructions = f"""
     영상 자막을 읽고 그 구간만 봐도 이해할 수 있는 숏폼 후보를 추천한다.
@@ -73,10 +76,10 @@ def recommend_highlights(request: HighlightRequest):
     try:
         with genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version="v1", retry_options=types.HttpRetryOptions(attempts=1)),
+            http_options=types.HttpOptions(timeout=60_000),
         ) as client:
             response = client.models.generate_content(
-                model=model,
+                model="gemini-3.5-flash-lite",
                 contents=json.dumps(
                     [segment.model_dump() for segment in segments],
                     ensure_ascii=False,
@@ -163,14 +166,14 @@ def recommend_highlights(request: HighlightRequest):
     return {"genre": request.genre, "highlights": highlights}
 
 class ContextCheckRequest(BaseModel):
-    startSeconds: float = Field(ge=0, le=MAX_CONTEXT_SECONDS, allow_inf_nan=False)
-    endSeconds: float = Field(gt=0, le=MAX_CONTEXT_SECONDS, allow_inf_nan=False)
-    segments: list[Subtitle] = Field(min_length=1, max_length=MAX_SEGMENTS)
+    startSeconds: float = Field(ge=0, allow_inf_nan=False)
+    endSeconds: float = Field(gt=0, allow_inf_nan=False)
+    segments: list[Subtitle] = Field(min_length=1)
 
 
 class ContextDecision(BaseModel):
     status: Literal["keep", "expand", "review"]
-    reason: str = Field(min_length=1, max_length=2000)
+    reason: str
     startSegmentIndex: int | None
     endSegmentIndex: int | None
 
@@ -258,7 +261,9 @@ def check_context(request: ContextCheckRequest):
                 "suggestion": None,
             }
 
-    api_key, model = gemini_settings()
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(503, "FastAPI에 GEMINI_API_KEY가 설정되지 않았습니다.")
 
     instructions = """
     한국어 영상에서 선택한 구간만 봐도 발언의 뜻을 이해할 수 있는지 검사한다.
@@ -292,10 +297,10 @@ def check_context(request: ContextCheckRequest):
     try:
         with genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version="v1", retry_options=types.HttpRetryOptions(attempts=1)),
+            http_options=types.HttpOptions(timeout=60_000),
         ) as client:
             response = client.models.generate_content(
-                model=model,
+                model="gemini-3.5-flash-lite",
                 contents=json.dumps(payload, ensure_ascii=False),
                 config=types.GenerateContentConfig(
                     system_instruction=instructions,
