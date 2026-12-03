@@ -13,3 +13,8 @@
 .candidate-selection-bar>span{font-size:12px;line-height:20px}.candidate-selection-bar>span>small{font-size:11px;color:var(--muted);margin-left:10px}.candidate-selection-bar>.btn{margin-left:auto;min-height:34px;font-size:12px;padding:0 12px}.candidate-selection-bar>.text-link{font-size:11px}
 .candidate-card-selection{display:flex;align-items:center;gap:7px;width:max-content;max-width:100%;font-size:11px;line-height:20px;color:var(--muted);margin-bottom:10px;cursor:pointer}.candidate-card-selection input{width:15px;height:15px;accent-color:var(--accent);margin:0}.candidate-card-selection:has(input:checked){color:var(--accent-strong)}
 .v3-hub-candidate.is-selected{border-color:var(--accent-strong);box-shadow:0 0 0 1px var(--accent-strong)}
+.candidate-evidence{margin-top:12px}.candidate-evidence .candidate-assessment{display:block;margin-bottom:8px}
+.candidate-assessment p{margin-top:5px;overflow-wrap:anywhere}
+.candidate-evidence button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.candidate-evidence button:disabled{cursor:default;opacity:.6}
+.recommendation-evaluation{padding-top:8px;overflow-wrap:anywhere}.recommendation-evaluation p+p{margin-top:5px}

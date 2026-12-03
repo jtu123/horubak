@@ -2,7 +2,7 @@ import { ApiError, request } from './api';
 import { parseFullSource } from './full-tracking';
 import { sameStoredSource } from '../full-tracking-model';
 import type { FullSource } from '../full-tracking-model';
-import type { Candidate, ContentSignal, RecommendationEvidence } from '../types';
+import type { Candidate, CandidateAssessment, ContentSignal, RecommendationEvidence } from '../types';
 
 export interface RecommendationInput { purpose: string; focus?: string; signals: ContentSignal[]; targetCount: number }
 export interface RecommendationDependency { jobId: string; sourceSha256: string }
@@ -20,6 +20,14 @@ export interface RecommendationJob {
 export interface RecommendationResult {
   jobId: string; inputHash: string; sourceSha256: string; resultVersion: number; emptyReason: string | null;
   candidates: Array<{ id: string; startSeconds: number; endSeconds: number; title: string; summary: string; reason: string; evidence: RecommendationEvidence[]; warnings: string[] }>;
+  schemaVersion?: 2;
+  evaluation?: RecommendationEvaluation;
+}
+export interface RecommendationEvaluation {
+  policyVersion: 'purpose-evidence-v1'; inputHash: string; purpose: string; state: 'completed' | 'partial' | 'unevaluated';
+  coverage: { total: number; evaluated: number; unevaluated: number; duplicates: number; targetLimited: number;
+    pairsConsidered: number; pairsEvaluated: number; truncatedPairs: boolean };
+  assessments: CandidateAssessment[];
 }
 
 function invalid(): never { throw new ApiError(502, 'INVALID_RECOMMENDATION_RESPONSE', '추천 결과 정보를 확인하지 못했어요. 다시 불러와 주세요.'); }
@@ -114,18 +122,73 @@ export function parseRecommendationResult(value: unknown, job: RecommendationJob
       summary: candidate.summary, reason: candidate.reason, evidence, warnings: candidate.warnings as string[] };
   });
   if (!candidates.length && !row.emptyReason) invalid();
+  if (row.schemaVersion !== undefined && row.schemaVersion !== 2 || row.schemaVersion === undefined && row.evaluation !== undefined) invalid();
+  const evaluation = row.schemaVersion === 2 ? parseEvaluation(row.evaluation, candidates, job.input.purpose) : undefined;
   return { jobId: row.jobId, inputHash: row.inputHash, sourceSha256: row.sourceSha256, resultVersion: row.resultVersion as number,
-    candidates, emptyReason: row.emptyReason as string | null };
+    candidates, emptyReason: row.emptyReason as string | null, ...(evaluation ? { schemaVersion: 2 as const, evaluation } : {}) };
+}
+function exactKeys(row: Record<string, unknown>, keys: string[]) {
+  if (Object.keys(row).length !== keys.length || Object.keys(row).some(key => !keys.includes(key))) invalid();
+}
+function parseEvaluation(value: unknown, candidates: RecommendationResult['candidates'], purpose: string): RecommendationEvaluation {
+  const row = object(value);
+  exactKeys(row, ['policyVersion', 'inputHash', 'purpose', 'state', 'coverage', 'assessments']);
+  if (row.policyVersion !== 'purpose-evidence-v1' || !sha(row.inputHash) || row.purpose !== purpose
+    || !['completed', 'partial', 'unevaluated'].includes(String(row.state)) || !Array.isArray(row.assessments)
+    || row.assessments.length !== candidates.length) invalid();
+  const coverage = object(row.coverage);
+  exactKeys(coverage, ['total', 'evaluated', 'unevaluated', 'duplicates', 'targetLimited', 'pairsConsidered', 'pairsEvaluated', 'truncatedPairs']);
+  for (const key of ['total', 'evaluated', 'unevaluated', 'duplicates', 'targetLimited']) if (!integer(coverage[key], 0, 600)) invalid();
+  if (!integer(coverage.pairsConsidered, 0, 179700) || !integer(coverage.pairsEvaluated, 0, coverage.pairsConsidered as number)
+    || typeof coverage.truncatedPairs !== 'boolean'
+    || (coverage.evaluated as number) + (coverage.unevaluated as number) !== coverage.total
+    || (coverage.duplicates as number) + (coverage.targetLimited as number) + candidates.length !== coverage.total
+    || (coverage.pairsConsidered as number) > (coverage.total as number) * ((coverage.total as number) - 1) / 2
+    || row.state === 'completed' && (coverage.unevaluated !== 0 || coverage.pairsEvaluated !== coverage.pairsConsidered || coverage.truncatedPairs)
+    || row.state === 'unevaluated' && coverage.evaluated !== 0 || row.state === 'partial' && coverage.total === 0) invalid();
+  const seen = new Set<string>(), ranks = new Set<number>();
+  const assessments = row.assessments.map(raw => {
+    const item = object(raw);
+    exactKeys(item, ['candidateId', 'status', 'score', 'rank', 'ratings', 'reason', 'evidenceIds']);
+    const candidate = candidates.find(candidate => candidate.id === item.candidateId);
+    if (!candidate || seen.has(candidate.id) || !text(item.reason, 2000) || !Array.isArray(item.evidenceIds)
+      || item.evidenceIds.length > 20 || new Set(item.evidenceIds).size !== item.evidenceIds.length
+      || item.evidenceIds.some(id => !candidate.evidence.some(evidence => evidence.id === id))) invalid();
+    seen.add(candidate.id);
+    if (item.status === 'unevaluated') {
+      if (item.score !== null || item.rank !== null || item.ratings !== null || item.evidenceIds.length) invalid();
+      return { candidateId: candidate.id, status: 'unevaluated' as const, score: null, rank: null, ratings: null, reason: item.reason, evidenceIds: [] };
+    }
+    const ratings = object(item.ratings);
+    exactKeys(ratings, ['purpose', 'evidence', 'clarity']);
+    if (item.status !== 'evaluated' || !finite(item.score, 0, 100) || !integer(item.rank, 1, coverage.evaluated as number)
+      || ranks.has(item.rank as number) || !item.evidenceIds.length
+      || !integer(ratings.purpose, 0, 4) || !integer(ratings.evidence, 0, 4) || !integer(ratings.clarity, 0, 4)) invalid();
+    const score = Math.round(25 * (.6 * (ratings.purpose as number) + .25 * (ratings.evidence as number) + .15 * (ratings.clarity as number)) * 100) / 100;
+    if (Math.abs(item.score - score) > .000001) invalid();
+    ranks.add(item.rank as number);
+    return { candidateId: candidate.id, status: 'evaluated' as const, score: item.score, rank: item.rank as number,
+      ratings: ratings as CandidateAssessment['ratings'], reason: item.reason, evidenceIds: item.evidenceIds as string[] };
+  });
+  if (assessments.filter(item => item.status === 'evaluated').length > (coverage.evaluated as number)
+    || assessments.filter(item => item.status === 'unevaluated').length > (coverage.unevaluated as number)) invalid();
+  return { policyVersion: 'purpose-evidence-v1', inputHash: row.inputHash as string, purpose,
+    state: row.state as RecommendationEvaluation['state'], coverage: coverage as unknown as RecommendationEvaluation['coverage'], assessments };
 }
 export function recommendationCandidates(result: RecommendationResult, job: RecommendationJob): Candidate[] {
-  return result.candidates.map(candidate => ({ id: candidate.id, title: candidate.title, summary: candidate.summary,
-    reason: candidate.reason, start: candidate.startSeconds, end: candidate.endSeconds, score: null,
-    evidenceIds: candidate.evidence.map(item => item.id), evidence: candidate.evidence, warnings: candidate.warnings,
-    evidenceKind: candidate.evidence.some(item => item.kind === 'speech') ? 'speech'
-      : candidate.evidence.some(item => item.kind === 'scene' || item.kind === 'track') ? 'scene' : 'sound',
-    recommendationRef: { jobId: job.id, resultVersion: result.resultVersion, candidateId: candidate.id, inputHash: result.inputHash,
-      sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256, ...(job.transcript ? { transcript: job.transcript } : {}) },
-  }));
+  return result.candidates.map(candidate => {
+    const assessment = result.evaluation?.assessments.find(item => item.candidateId === candidate.id);
+    return {
+      id: candidate.id, title: candidate.title, summary: candidate.summary,
+      reason: candidate.reason, start: candidate.startSeconds, end: candidate.endSeconds, score: assessment?.score ?? null,
+      ...(assessment ? { assessment } : {}),
+      evidenceIds: candidate.evidence.map(item => item.id), evidence: candidate.evidence, warnings: candidate.warnings,
+      evidenceKind: candidate.evidence.some(item => item.kind === 'speech') ? 'speech'
+        : candidate.evidence.some(item => item.kind === 'scene' || item.kind === 'track') ? 'scene' : 'sound',
+      recommendationRef: { jobId: job.id, resultVersion: result.resultVersion, candidateId: candidate.id, inputHash: result.inputHash,
+        sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256, ...(job.transcript ? { transcript: job.transcript } : {}) },
+    };
+  });
 }
 
 const prefix = (project: string) => `/api/recommendations/projects/${encodeURIComponent(project)}`;

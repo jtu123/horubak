@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseRecommendationJob, parseRecommendationResult, recommendationCandidates, recommendationsApi, watchRecommendationJob } from './recommendations';
+import contractFixture from '../../../contracts/recommendations-v2.example.json';
 
 const source = () => ({ uploadId: 'upload', filename: 'source.mp4', size: 4 * 1024 ** 3, duration: 36000,
   width: 1920, height: 1080, objectKey: 'originals/owner/project/upload', generation: '123', checksum: 'test-crc' });
@@ -14,9 +15,47 @@ const resultValue = () => ({ jobId: 'job', inputHash: 'a'.repeat(64), sourceSha2
     evidence: [{ id: 'frame', kind: 'scene', start: 35970, end: 35971, description: '화면에서 확인한 동작' },
       { id: 'stt-1', kind: 'speech', start: 35972, end: 35975, description: '설명 발화' }], warnings: [] }] });
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+const evaluationValue = () => ({ policyVersion: 'purpose-evidence-v1', inputHash: 'c'.repeat(64), purpose: '동작 설명', state: 'completed',
+  coverage: { total: 3, evaluated: 3, unevaluated: 0, duplicates: 1, targetLimited: 1, pairsConsidered: 2, pairsEvaluated: 2, truncatedPairs: false },
+  assessments: [{ candidateId: 'candidate', status: 'evaluated', score: 90, rank: 2, ratings: { purpose: 4, evidence: 3, clarity: 3 }, reason: '원본 발화가 목적의 동작을 직접 설명한다.', evidenceIds: ['stt-1'] }] });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('recommendation result contract', () => {
+  it('reads the same v1 and v2 fixtures as the authenticated backend contract', () => {
+    const job = parseRecommendationJob(contractFixture.job);
+    expect(parseRecommendationResult(contractFixture.v1, job)).toEqual(contractFixture.v1);
+    expect(parseRecommendationResult(contractFixture.v2, job)).toEqual(contractFixture.v2);
+  });
+  it('retains v2 original ranking and purpose scores with their source evidence', () => {
+    const job = parseRecommendationJob(jobValue());
+    const result = parseRecommendationResult({ ...resultValue(), schemaVersion: 2, evaluation: evaluationValue() }, job);
+    expect(result.evaluation?.purpose).toBe('동작 설명');
+    expect(recommendationCandidates(result, job)[0]).toMatchObject({ score: 90, assessment: { rank: 2, evidenceIds: ['stt-1'] } });
+    expect(parseRecommendationResult(resultValue(), job)).not.toHaveProperty('schemaVersion');
+  });
+  it('rejects mismatched scores, unbound or duplicate assessments, and hidden count changes', () => {
+    const job = parseRecommendationJob(jobValue());
+    const evaluation = evaluationValue();
+    for (const patch of [{ purpose: '다른 목적' }, { coverage: { ...evaluation.coverage, total: 2 } },
+      { coverage: { ...evaluation.coverage, pairsEvaluated: 3 } }, { assessments: [] },
+      { assessments: [{ ...evaluation.assessments[0], score: 99 }] },
+      { assessments: [{ ...evaluation.assessments[0], evidenceIds: ['invented'] }] },
+      { assessments: [{ ...evaluation.assessments[0], candidateId: 'other' }] },
+      { assessments: [{ ...evaluation.assessments[0], rank: 4 }] }]) {
+      expect(() => parseRecommendationResult({ ...resultValue(), schemaVersion: 2, evaluation: { ...evaluation, ...patch } }, job)).toThrow();
+    }
+    expect(() => parseRecommendationResult({ ...resultValue(), schemaVersion: 3 }, job)).toThrow();
+    expect(() => parseRecommendationResult({ ...resultValue(), evaluation }, job)).toThrow();
+    expect(() => parseRecommendationResult({ ...resultValue(), schemaVersion: 2 }, job)).toThrow();
+  });
+  it('shows incomplete assessment honestly without inventing a score or ranking', () => {
+    const job = parseRecommendationJob(jobValue());
+    const evaluation = evaluationValue();
+    const result = parseRecommendationResult({ ...resultValue(), schemaVersion: 2, evaluation: { ...evaluation, state: 'unevaluated',
+      coverage: { ...evaluation.coverage, total: 1, evaluated: 0, unevaluated: 1, duplicates: 0, targetLimited: 0, pairsConsidered: 0, pairsEvaluated: 0 },
+      assessments: [{ candidateId: 'candidate', status: 'unevaluated', score: null, rank: null, ratings: null, reason: '확인할 수 있는 후보 내부 발화가 부족합니다.', evidenceIds: [] }] } }, job);
+    expect(recommendationCandidates(result, job)[0]).toMatchObject({ score: null, assessment: { status: 'unevaluated', rank: null } });
+  });
   it('accepts ten-hour source and maps an unrated candidate with its original, result and transcript identity', () => {
     const job = parseRecommendationJob(jobValue());
     const result = parseRecommendationResult(resultValue(), job);

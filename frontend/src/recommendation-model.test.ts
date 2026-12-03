@@ -22,6 +22,16 @@ describe('saved recommendation identity', () => {
     expect(clip.recommendationRef).toEqual(candidate().recommendationRef);
     expect(savedClipCandidate(clip, [])).toMatchObject({ title: '장면', evidence: [{ description: '관찰한 장면' }] });
   });
+  it('keeps the legacy adoption snapshot unchanged when the displayed candidate has evaluation metadata', () => {
+    const original = candidate();
+    const evaluated: Candidate = { ...original, score: 90, assessment: { candidateId: original.id, status: 'evaluated', score: 90,
+      rank: 1, ratings: { purpose: 4, evidence: 3, clarity: 3 }, reason: '확인된 발화', evidenceIds: original.evidenceIds } };
+    const legacy = addProjectClip(project, 'clip', original).clips![0];
+    const adopted = addProjectClip(project, 'clip', evaluated).clips![0];
+    expect(adopted.recommendationCandidate).toEqual(legacy.recommendationCandidate);
+    expect(adopted.recommendationCandidate?.score).toBeNull();
+    expect(adopted.recommendationCandidate).not.toHaveProperty('assessment');
+  });
   it('blocks an unverified or replaced source instead of falling back to the current original', () => {
     const clip = addProjectClip(project, 'clip', candidate()).clips![0];
     expect(recommendationSourceIssue(clip, null)).toBeTruthy();

@@ -40,4 +40,17 @@ describe('purpose-based recommendation controls', () => {
     const running = render(state({ job: { state: 'running', duration: 36000, scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']> }));
     expect(running).toContain('추천 중단'); expect(running).not.toContain('저장된 지점부터 재개');
   });
+  it('binds the displayed evaluation purpose and coverage to the published result while a new job runs', () => {
+    const result = { evaluation: { purpose: '이전 목적의 핵심 답변', state: 'partial',
+      coverage: { total: 20, evaluated: 15, unevaluated: 5, duplicates: 3, targetLimited: 12, pairsConsidered: 10, pairsEvaluated: 8, truncatedPairs: true } } } as State['result'];
+    const html = render(state({ result, showingPrevious: true, job: { state: 'running', input: { purpose: '새로운 목적' }, duration: 36000,
+      scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']> }));
+    expect(html).toContain('일부 후보 평가됨');
+    expect(html).toContain('이전 목적의 핵심 답변');
+    expect(html).toContain('미평가 5개');
+    expect(html).toContain('중복 정리 3개');
+    expect(html).toContain('목표 개수 제한 12개');
+    expect(html).toContain('일부 후보 쌍은 중복 여부를 확인하지 못했어요');
+    expect(html).not.toContain('새로운 목적');
+  });
 });

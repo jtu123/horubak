@@ -53,6 +53,14 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       {state.job.resumeAllowed && <button type="button" className="btn secondary" disabled={busy || state.configured !== true} onClick={() => void state.resume()}>저장된 지점부터 재개</button>}
       {state.job.error && <p className="field-error">{state.job.error.message}</p>}</div>}
     {state.showingPrevious && <p className="muted">새 추천을 분석하는 동안 이전 후보를 표시합니다.</p>}
+    {state.result?.evaluation && <div className="recommendation-evaluation" aria-label="표시한 후보 평가" role="status">
+      <p><strong>{state.result.evaluation.state === 'completed' ? '목적 평가 완료' : state.result.evaluation.state === 'partial' ? '일부 후보 평가됨' : '목적 적합도 미평가'}</strong> · {state.result.evaluation.purpose}</p>
+      <p className="muted">평가 {state.result.evaluation.coverage.evaluated} / 전체 {state.result.evaluation.coverage.total}개
+        {' · '}미평가 {state.result.evaluation.coverage.unevaluated}개
+        {' · '}중복 정리 {state.result.evaluation.coverage.duplicates}개
+        {' · '}목표 개수 제한 {state.result.evaluation.coverage.targetLimited}개</p>
+      {state.result.evaluation.coverage.truncatedPairs && <p className="muted">비교 한도에 도달해 일부 후보 쌍은 중복 여부를 확인하지 못했어요.</p>}
+    </div>}
     {state.resultLoading && <p role="status" className="muted">추천 후보 불러오는 중…</p>}
     {state.result?.emptyReason && <p className="muted" role="status">{state.result.emptyReason}</p>}
     {state.notice && <p className="muted" role="status">{state.notice}</p>}{state.error && <p className="field-error" role="alert">{state.error}</p>}

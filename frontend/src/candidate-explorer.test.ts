@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CANDIDATES } from './data';
 import { DEFAULT_CANDIDATE_FILTERS, exploreCandidates, planCandidateAdoption } from './candidate-explorer';
+import type { Candidate } from './types';
 
 describe('candidate discovery and batch adoption', () => {
   const speech = CANDIDATES.lecture;
@@ -26,6 +27,15 @@ describe('candidate discovery and batch adoption', () => {
     expect(exploreCandidates(source, { ...DEFAULT_CANDIDATE_FILTERS, sort: 'start' }).map(c => c.id)).toEqual(['lecture-1', 'lecture-2', 'lecture-3']);
     expect(exploreCandidates(source, { ...DEFAULT_CANDIDATE_FILTERS, sort: 'duration' }).map(c => c.id)).toEqual(['lecture-2', 'lecture-1', 'lecture-3']);
     expect(source[0].id).toBe('lecture-3');
+  });
+  it('preserves the evaluated rank when filters or original-time sorting change visible indices', () => {
+    const ranked: Candidate[] = [{ ...speech[2], assessment: { candidateId: speech[2].id, status: 'evaluated', score: 100,
+      rank: 1, ratings: { purpose: 4, evidence: 4, clarity: 4 }, reason: '직접 관련 발화', evidenceIds: speech[2].evidenceIds } },
+      { ...speech[0], assessment: { candidateId: speech[0].id, status: 'evaluated', score: 75,
+        rank: 2, ratings: { purpose: 3, evidence: 3, clarity: 3 }, reason: '관련 발화', evidenceIds: speech[0].evidenceIds } }];
+    expect(exploreCandidates(ranked, DEFAULT_CANDIDATE_FILTERS).map(item => item.assessment?.rank)).toEqual([1, 2]);
+    expect(exploreCandidates(ranked, { ...DEFAULT_CANDIDATE_FILTERS, sort: 'start' }).map(item => item.assessment?.rank)).toEqual([2, 1]);
+    expect(exploreCandidates(ranked, { ...DEFAULT_CANDIDATE_FILTERS, query: speech[0].title })[0].assessment?.rank).toBe(2);
   });
   it('counts selected and new clips separately and ignores hidden or unknown IDs', () => {
     const plan = planCandidateAdoption(speech.slice(0, 2), ['lecture-1', 'lecture-2', 'lecture-3', 'missing'], ['lecture-1']);

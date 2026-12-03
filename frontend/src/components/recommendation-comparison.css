@@ -1,0 +1,12 @@
+.recommendation-comparison { margin: 24px 0; }
+.recommendation-comparison-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.recommendation-comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.recommendation-comparison-group { min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.recommendation-comparison-group > label { display: grid; gap: 8px; font-weight: 600; }
+.recommendation-comparison-group select { width: 100%; min-height: 42px; padding: 8px 10px; color: inherit; background: var(--card); border: 1px solid var(--border); border-radius: 8px; }
+.recommendation-comparison-group h3 { margin: 20px 0 8px; overflow-wrap: anywhere; }
+.recommendation-comparison-group details p { overflow-wrap: anywhere; }
+.recommendation-comparison-candidate { padding: 18px 0; border-top: 1px solid var(--border); margin-top: 18px; }
+.recommendation-comparison-candidate h4 { margin: 6px 0; font-size: 16px; }
+.recommendation-comparison-candidate p { margin: 8px 0; }
+@media (max-width: 760px) { .recommendation-comparison-grid { grid-template-columns: 1fr; } }

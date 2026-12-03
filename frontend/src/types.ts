@@ -10,6 +10,10 @@ export interface RecommendationRef {
   jobId: string; resultVersion: number; candidateId: string; inputHash: string; sourceUploadId: string; sourceSha256: string;
   transcript?: { jobId: string; sourceSha256: string } | null;
 }
+export interface CandidateAssessment {
+  candidateId: string; status: 'evaluated' | 'unevaluated'; score: number | null; rank: number | null;
+  ratings: { purpose: number; evidence: number; clarity: number } | null; reason: string; evidenceIds: string[];
+}
 export interface Candidate {
   id: string;
   title: string;
@@ -23,6 +27,7 @@ export interface Candidate {
   evidence?: RecommendationEvidence[];
   warnings?: string[];
   recommendationRef?: RecommendationRef;
+  assessment?: CandidateAssessment;
   warning?: { title: string; description: string; evidence: string; correctedStart: number; correctedEnd: number };
 }
 export interface VisualEvidence { id: string; start: number; end: number; title: string; description: string; kind: 'scene' | 'sound' }
