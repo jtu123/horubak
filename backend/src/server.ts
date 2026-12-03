@@ -17,6 +17,7 @@ import { mountAnalysisConnectivity } from './analysis-connectivity.js';
 import { mountTracking } from './tracking.js';
 import { fullTrackingConfigured, mountFullTracking } from './full-tracking.js';
 import { mountFullTranscription } from './full-transcription.js';
+import { mountRecommendations, validateRecommendationClips } from './recommendations.js';
 
 export interface ServerOptions extends SecurityOptions {
   staticDirectory?: string;
@@ -41,7 +42,11 @@ export async function createApp(db: Database, options: ServerOptions) {
   mountSocialAuth(app, db, security, options);
   mountAnalysisConnectivity(app, security, options.analysis);
   const transcription = mountFullTranscription(app, db, security, { analysis: options.analysis, origin: options.origin });
-  mountFullTracking(app, db, security, { analysis: options.analysis, origin: options.origin, ...transcription });
+  const recommendations = mountRecommendations(app, db, security, { analysis: options.analysis, origin: options.origin });
+  mountFullTracking(app, db, security, { analysis: options.analysis, origin: options.origin,
+    beforeSourceChange: async req => { await transcription.beforeSourceChange(req); await recommendations.beforeSourceChange(req); },
+    assertNoReservedSourceChange: (...args) => { transcription.assertNoReservedSourceChange(...args); recommendations.assertNoReservedSourceChange(...args); },
+  });
   options.mountSources?.(app, security);
   mountAnalysis(app, db, security, options.analysis);
   mountTracking(app, db, security, options.analysis);
@@ -133,7 +138,12 @@ export async function createApp(db: Database, options: ServerOptions) {
     const documents = body.projects.map(value => {
       const input = validate.object(value);
       const existing = typeof input.id === 'string' ? db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=? AND archived_at IS NULL').get(owner.id, input.id) as { document: string } | undefined : undefined;
-      return validate.project(value, existing ? JSON.parse(existing.document) : undefined);
+      const document = validate.project(value, existing ? JSON.parse(existing.document) : undefined);
+      validateRecommendationClips(db, owner.id, document.id as string, document);
+      if (existing && revision(JSON.parse(existing.document)) !== revision(document as unknown as import('./analysis.js').ProjectSource)) {
+        recommendations.assertNoReservedSourceChange(owner.id, document.id as string, revision(JSON.parse(existing.document)));
+      }
+      return document;
     }); const ids = documents.map(doc => doc.id as string);
     if (new Set(ids).size !== ids.length) throw new HttpError(400, 'DUPLICATE_PROJECT', '중복된 프로젝트가 있습니다.');
     const version = db.transaction(() => {

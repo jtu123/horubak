@@ -72,11 +72,38 @@ export function project(value: unknown, existingSource?: Record<string, unknown>
   if (doc.edit) edit(doc.edit);
   if (doc.clips !== undefined) {
     if (!Array.isArray(doc.clips) || doc.clips.length > 200) throw new HttpError(400, 'INVALID_PROJECT', '클립 개수를 확인해 주세요.');
-    for (const clip of doc.clips) { const item = object(clip); text(item.id, 100, '클립 ID'); text(item.title, 200, '클립 제목'); edit(item.edit); }
+    for (const clip of doc.clips) {
+      const item = object(clip); text(item.id, 100, '클립 ID'); text(item.title, 200, '클립 제목'); edit(item.edit);
+      if (item.recommendationRef !== undefined || item.recommendationCandidate !== undefined) recommendationClip(item);
+    }
   }
   // Owner, role and archive state are server columns, never client-writable properties.
   const allowed = ['id', 'title', 'genre', 'status', 'duration', 'createdAt', 'updatedAt', 'favorite', 'source', 'sourceName', 'sportsSampleId', 'sourceUrl', 'fileSize', 'startedAt', 'progress', 'edit', 'schemaVersion', 'legacyGenre', 'contentProfile', 'clips', 'activeClipId', 'dismissedCandidateIds'];
   return Object.fromEntries(allowed.filter(key => doc[key] !== undefined).map(key => [key, doc[key]]));
+}
+
+function recommendationClip(clip: Record<string, unknown>) {
+  const ref = object(clip.recommendationRef), candidate = object(clip.recommendationCandidate);
+  const invalid = () => { throw new HttpError(400, 'INVALID_RECOMMENDATION_REFERENCE', '추천 후보의 원본·구간·근거를 확인해 주세요.'); };
+  const hash = (value: unknown) => { if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) invalid(); };
+  const identity = (value: unknown) => { if (typeof value !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)) invalid(); };
+  identity(ref.jobId); identity(ref.sourceUploadId); hash(ref.inputHash); hash(ref.sourceSha256);
+  if (!Number.isSafeInteger(ref.resultVersion) || Number(ref.resultVersion) < 1 || Number(ref.resultVersion) > 10000) invalid();
+  text(ref.candidateId, 200, '후보 ID');
+  if (ref.transcript !== undefined) { const transcript = object(ref.transcript); identity(transcript.jobId); hash(transcript.sourceSha256); }
+  if (Object.keys(ref).some(key => !['jobId', 'resultVersion', 'candidateId', 'inputHash', 'sourceUploadId', 'sourceSha256', 'transcript'].includes(key))) invalid();
+  const allowed = ['id', 'title', 'summary', 'start', 'end', 'reason', 'evidenceIds', 'evidenceKind', 'score', 'evidence', 'warnings'];
+  if (Object.keys(candidate).some(key => !allowed.includes(key)) || candidate.score !== null || !choice(candidate.evidenceKind, ['speech', 'scene', 'sound'])
+    || !number(candidate.start, MAX_VIDEO_SECONDS) || !number(candidate.end, MAX_VIDEO_SECONDS) || Number(candidate.end) - Number(candidate.start) < 30 - .001 || Number(candidate.end) - Number(candidate.start) > 60 + .001) invalid();
+  for (const [key, max] of [['id', 200], ['title', 150], ['summary', 2000], ['reason', 2000]] as const) text(candidate[key], max, '후보 정보');
+  for (const key of ['evidenceIds', 'evidence', 'warnings']) if (!Array.isArray(candidate[key]) || (candidate[key] as unknown[]).length > (key === 'warnings' ? 10 : 20)) invalid();
+  for (const id of candidate.evidenceIds as unknown[]) text(id, 200, '근거 ID');
+  for (const warning of candidate.warnings as unknown[]) text(warning, 1000, '근거 안내');
+  for (const value of candidate.evidence as unknown[]) {
+    const evidence = object(value); text(evidence.id, 200, '근거 ID'); text(evidence.description, 1000, '근거 설명');
+    if (!choice(evidence.kind, ['speech', 'scene', 'sound', 'track']) || !number(evidence.start, MAX_VIDEO_SECONDS) || !number(evidence.end, MAX_VIDEO_SECONDS)
+      || Number(evidence.end) < Number(evidence.start) || Object.keys(evidence).some(key => !['id', 'kind', 'start', 'end', 'description'].includes(key))) invalid();
+  }
 }
 export function pagination(query: Record<string, unknown>) {
   const page = Number(query.page ?? 1); const size = Number(query.size ?? 20);

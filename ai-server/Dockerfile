@@ -22,6 +22,7 @@ ENV HF_HUB_OFFLINE=1
 COPY --chown=analysis:analysis main.py highlight.py settings.py subtitles.py stt_worker.py ./
 COPY --chown=analysis:analysis tracking*.py full_tracking*.py LICENSE-NANODET.txt NOTICE-NANODET.txt ./
 COPY --chown=analysis:analysis full_stt*.py ./
+COPY --chown=analysis:analysis recommendation*.py ./
 EXPOSE 8000
 # Exactly one process owns the single-inference lock. PORT supports managed hosts.
 CMD ["sh", "-c", "exec uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log --limit-concurrency 8 --timeout-keep-alive 5"]

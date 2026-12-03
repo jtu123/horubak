@@ -1,0 +1,359 @@
+"""Durable bounded recommendation windows with immutable result versions."""
+from datetime import datetime, timezone
+import math
+import signal
+import threading
+import time
+import uuid
+
+from full_tracking_job import JobCancelled, JobInterrupted, Lease, LeaseLost, digest, validate_source
+from full_tracking_store import Conflict
+from recommendation_budget import usage
+from recommendation_config import configuration
+from recommendation_contract import RecommendationInput
+from recommendation_media import collect_media, dependency_evidence
+from recommendation_model import generate
+from tracking_worker import TrackingFailure
+
+CHUNK_SECONDS = 300
+ACTIVE = {'queued', 'running', 'cancelling'}
+RETRYABLE = {'PROVIDER_RETRYABLE', 'RESOURCE_BUSY', 'EXECUTION_INTERRUPTED'}
+PUBLIC = ('id', 'state', 'source', 'input', 'inputHash', 'transcript', 'tracking', 'processedSeconds', 'duration',
+          'chunkSeconds', 'completedChunks', 'totalChunks', 'sourceSha256', 'error', 'createdAt', 'updatedAt',
+          'candidateCount', 'resultVersion', 'phase', 'scanRanges', 'analyzedRanges', 'failedRanges')
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def key(job_id, name):
+    if str(uuid.UUID(job_id)) != job_id:
+        raise ValueError('Invalid recommendation identity')
+    return f'recommendation-jobs/{job_id}/{name}'
+
+
+def create_job(store, job_id, source, input_value, transcript=None, tracking=None):
+    validate_source(source)
+    if source['duration'] < 30:
+        raise ValueError('Recommendations require at least 30 seconds')
+    normalized = RecommendationInput.model_validate(input_value).model_dump(exclude_none=True)
+    if 'speech' not in normalized['signals']:
+        transcript = None
+    plan = {'id': job_id, 'source': source, 'input': normalized, 'transcript': transcript, 'tracking': tracking,
+            'configuration': configuration(), 'createdAt': now()}
+    plan['inputHash'] = digest({name: plan[name] for name in ('source', 'input', 'transcript', 'tracking', 'configuration')})
+    try:
+        store.write_json(key(job_id, 'plan.json'), plan, expected='0')
+    except Conflict:
+        original, _ = store.read_json(key(job_id, 'plan.json'))
+        if not original or original.get('inputHash') != plan['inputHash']:
+            raise ValueError('Recommendation identity changed')
+        plan = original
+    initial = {'id': job_id, **{name: plan[name] for name in ('source', 'input', 'inputHash', 'transcript', 'tracking')},
+               'state': 'queued', 'processedSeconds': 0, 'duration': source['duration'], 'chunkSeconds': CHUNK_SECONDS,
+               'completedChunks': 0, 'totalChunks': math.ceil(source['duration'] / CHUNK_SECONDS), 'sourceSha256': None,
+               'error': None, 'createdAt': plan['createdAt'], 'updatedAt': plan['createdAt'], 'candidateCount': 0,
+               'resultVersion': 0, 'phase': 'queued', 'scanRanges': [], 'analyzedRanges': [], 'failedRanges': [], '_publishedVersions': []}
+    try:
+        store.write_json(key(job_id, 'state.json'), initial, expected='0')
+    except Conflict:
+        pass
+    return job_status(store, job_id)
+
+
+def plan_for(store, job_id):
+    plan, _ = store.read_json(key(job_id, 'plan.json'))
+    if not plan or plan.get('id') != job_id:
+        raise ValueError('Recommendation not found')
+    validate_source(plan['source'])
+    expected = digest({name: plan[name] for name in ('source', 'input', 'transcript', 'tracking', 'configuration')})
+    if expected != plan['inputHash']:
+        raise ValueError('Recommendation snapshot changed')
+    return plan
+
+
+def checkpoint_for(store, plan):
+    checkpoint, version = store.read_json(key(plan['id'], 'checkpoint.json'))
+    if not checkpoint:
+        return {'inputHash': plan['inputHash'], 'sourceSha256': None, 'manifest': []}, version
+    entries = checkpoint.get('manifest')
+    if (checkpoint.get('inputHash') != plan['inputHash'] or not isinstance(entries, list)
+            or len(entries) > math.ceil(plan['source']['duration'] / CHUNK_SECONDS)):
+        raise ValueError('Recommendation checkpoint changed')
+    previous = -1
+    for entry in entries:
+        index = entry.get('index')
+        if (not isinstance(index, int) or isinstance(index, bool) or not previous < index < math.ceil(plan['source']['duration'] / CHUNK_SECONDS)
+                or entry['start'] != index * CHUNK_SECONDS or entry['end'] != min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
+                or entry['key'] != key(plan['id'], f'chunks/{index}-{entry["sha256"]}.json')):
+            raise ValueError('Invalid recommendation manifest')
+        previous = index
+    return checkpoint, version
+
+
+def update_state(store, job_id, changes, run_id=None, allowed=None):
+    for _ in range(30):
+        state, version = store.read_json(key(job_id, 'state.json'))
+        if not state:
+            raise ValueError('Recommendation state missing')
+        if run_id and state.get('_runId') != run_id:
+            raise LeaseLost('Recommendation runner replaced')
+        if allowed and state['state'] not in allowed:
+            return state
+        if state['state'] == 'cancelling' and changes.get('state') in {'completed', 'partial', 'paused', 'failed', 'interrupted'}:
+            changes = {**changes, 'state': 'cancelled', 'error': None}
+        state.update(changes, updatedAt=now())
+        try:
+            store.write_json(key(job_id, 'state.json'), state, expected=version)
+            return state
+        except Conflict:
+            continue
+    raise LeaseLost('Recommendation state changed concurrently')
+
+
+def job_status(store, job_id):
+    plan = plan_for(store, job_id)
+    state, _ = store.read_json(key(job_id, 'state.json'))
+    checkpoint, _ = checkpoint_for(store, plan)
+    result = {name: state[name] for name in PUBLIC}
+    result['usage'] = usage(store, job_id)
+    result['resumeAllowed'] = (state['state'] in {'paused', 'interrupted', 'cancelled'}
+                               or state['state'] in {'partial', 'failed'} and (
+                                   (state['error'] or {}).get('code') in RETRYABLE
+                                   or any(item['code'] in RETRYABLE for item in state['failedRanges'])))
+    if result['usage']['calls'] >= plan['configuration']['maxCalls'] or result['usage']['reservedUsd'] >= plan['configuration']['maxCostUsd']:
+        result['resumeAllowed'] = False
+    if checkpoint['sourceSha256'] is not None and result['sourceSha256'] not in (None, checkpoint['sourceSha256']):
+        raise ValueError('Recommendation original fingerprint changed')
+    if result['state'] == 'completed' and (result['completedChunks'] != result['totalChunks'] or result['failedRanges']):
+        raise ValueError('Incomplete recommendation marked completed')
+    return result
+
+
+def cancel_job(store, job_id):
+    current = job_status(store, job_id)
+    if current['state'] in ACTIVE:
+        store.write_json(key(job_id, 'command.json'), {'cancelRequested': True})
+        update_state(store, job_id, {'state': 'cancelled' if current['state'] == 'queued' else 'cancelling'}, allowed=ACTIVE)
+    return job_status(store, job_id)
+
+
+def resume_job(store, job_id):
+    current = job_status(store, job_id)
+    if not current['resumeAllowed'] or plan_for(store, job_id)['configuration'] != configuration():
+        raise ValueError('Recommendation input, budget, or configuration is not resumable')
+    store.write_json(key(job_id, 'command.json'), {'cancelRequested': False})
+    update_state(store, job_id, {'state': 'queued', 'phase': 'queued', 'error': None,
+                 '_runId': str(uuid.uuid4()), '_heartbeat': time.time()})
+    return job_status(store, job_id)
+
+
+def read_result(store, job_id, version=None):
+    plan = plan_for(store, job_id)
+    state, _ = store.read_json(key(job_id, 'state.json'))
+    version = state['resultVersion'] if version is None else version
+    if (not isinstance(version, int) or isinstance(version, bool) or not 1 <= version <= state['resultVersion']
+            or version not in state.get('_publishedVersions', [])):
+        raise TrackingFailure('RESULT_NOT_READY', '아직 게시된 추천 결과가 없습니다.')
+    record, _ = store.read_json(key(job_id, f'results/{version}.json'))
+    if not record or record.get('sha256') != digest(record.get('result')):
+        raise ValueError('Recommendation result changed')
+    result = record['result']
+    if result['jobId'] != job_id or result['inputHash'] != plan['inputHash'] or result['sourceSha256'] != state['sourceSha256']:
+        raise ValueError('Recommendation result identity changed')
+    return result
+
+
+def _read_chunk(store, plan, checkpoint, entry):
+    value, _ = store.read_json(entry['key'])
+    if (not value or digest(value) != entry['sha256'] or value['inputHash'] != plan['inputHash']
+            or value['sourceSha256'] != checkpoint['sourceSha256'] or value['index'] != entry['index']
+            or value.get('start') != entry['start'] or value.get('end') != entry['end']
+            or value.get('errorCode') != entry.get('errorCode')):
+        raise ValueError('Recommendation window integrity failed')
+    return value
+
+
+def checkpoint_progress(manifest):
+    good = [entry for entry in manifest if entry['errorCode'] is None]
+    return {
+        'processedSeconds': max((entry['end'] for entry in manifest), default=0),
+        'completedChunks': len(good),
+        'scanRanges': [{'start': entry['start'], 'end': entry['end']} for entry in manifest],
+        'analyzedRanges': [{'start': entry['start'], 'end': entry['end']} for entry in good],
+        'failedRanges': [{'start': entry['start'], 'end': entry['end'], 'code': entry['errorCode']}
+                         for entry in manifest if entry['errorCode']],
+    }
+
+
+def publish(store, plan, checkpoint, run_id, guard):
+    candidates = {}
+    for entry in checkpoint['manifest']:
+        value = _read_chunk(store, plan, checkpoint, entry)
+        for candidate in value['candidates']:
+            candidates.setdefault(candidate['id'], candidate)
+    ordered = sorted(candidates.values(), key=lambda item: (item['startSeconds'], item['id']))
+    target = plan['input']['targetCount']
+    if len(ordered) > target:
+        # Temporal coverage is deterministic, not a quality/virality ranking.
+        ordered = [ordered[round(index * (len(ordered) - 1) / max(1, target - 1))] for index in range(target)]
+    state, _ = store.read_json(key(plan['id'], 'state.json'))
+    version = state['resultVersion'] + 1
+    for _ in range(50):
+        if version > 10000:
+            raise TrackingFailure('RESULT_LIMIT', '추천 결과 버전 한도를 초과했습니다.')
+        result = {'jobId': plan['id'], 'inputHash': plan['inputHash'], 'sourceSha256': checkpoint['sourceSha256'],
+                  'resultVersion': version, 'candidates': ordered,
+                  'emptyReason': None if ordered else '관측한 근거에서 목적·길이 조건을 충족하는 후보를 찾지 못했습니다.'}
+        guard()
+        target = key(plan['id'], f'results/{version}.json')
+        record = {'sha256': digest(result), 'result': result}
+        try:
+            store.write_json(target, record, expected='0')
+            break
+        except Conflict:
+            existing, _ = store.read_json(target)
+            previous = (existing or {}).get('result')
+            if (not isinstance(previous, dict) or existing.get('sha256') != digest(previous)
+                    or previous.get('jobId') != plan['id'] or previous.get('inputHash') != plan['inputHash']
+                    or previous.get('sourceSha256') != checkpoint['sourceSha256'] or previous.get('resultVersion') != version):
+                raise ValueError('Orphan recommendation result failed integrity checks')
+            if existing == record:
+                break  # Crash between immutable write and pointer commit.
+            version += 1  # Preserve a different orphan; never publish it implicitly.
+    else:
+        raise TrackingFailure('RESULT_LIMIT', '추천 결과 게시 복구 한도를 초과했습니다.')
+    guard()
+    update_state(store, plan['id'], {'resultVersion': version, 'candidateCount': len(ordered),
+                 '_publishedVersions': sorted(set(state.get('_publishedVersions', []) + [version]))}, run_id=run_id, allowed={'running'})
+
+
+def run_job(store, job_id, external_guard=None, collect=None, recommend=None):
+    plan = plan_for(store, job_id)
+    if job_status(store, job_id)['state'] not in {'queued', 'running'}:
+        return job_status(store, job_id)
+    if plan['configuration'] != configuration():
+        raise ValueError('Recommendation profile changed')
+    collect = collect or collect_media
+    recommend = recommend or generate
+    run_id = str(uuid.uuid4())
+    lease = Lease(store, 'recommendation:' + job_id)
+    owns = False
+    deadline = time.monotonic() + plan['configuration']['deadlineSeconds']
+    last_beat = 0
+    checkpoint, version = checkpoint_for(store, plan)
+    old_handler = None
+    def interrupt(*_):
+        raise JobInterrupted()
+    if threading.current_thread() is threading.main_thread():
+        old_handler = signal.signal(signal.SIGTERM, interrupt)
+    def guard(check_deadline=True):
+        nonlocal last_beat
+        if external_guard:
+            external_guard()
+        command, _ = store.read_json(key(job_id, 'command.json'))
+        if command and command.get('cancelRequested'):
+            raise JobCancelled()
+        if check_deadline and time.monotonic() >= deadline:
+            raise TrackingFailure('EXECUTION_INTERRUPTED', '추천 실행 기한에 도달했습니다. 저장된 지점부터 재개해 주세요.')
+        if owns:
+            lease.heartbeat()
+        if time.monotonic() - last_beat >= 10:
+            update_state(store, job_id, {'_heartbeat': time.time()}, run_id=run_id)
+            last_beat = time.monotonic()
+    def acquire():
+        nonlocal owns
+        until = time.monotonic() + 60
+        while not lease.acquire():
+            guard()
+            if time.monotonic() >= until:
+                raise TrackingFailure('RESOURCE_BUSY', '다른 연산을 기다리는 상한에 도달했습니다. 이후 재개해 주세요.')
+            time.sleep(.2)
+        owns = True
+    try:
+        update_state(store, job_id, {'state': 'running', 'phase': 'evidence', 'error': None, '_runId': run_id})
+        guard()
+        acquire()
+        if checkpoint['sourceSha256'] is None:
+            checkpoint['sourceSha256'] = store.source_sha256(plan['source'], guard)
+            for reference in (plan['transcript'], plan['tracking']):
+                if reference and reference['sourceSha256'] != checkpoint['sourceSha256']:
+                    raise TrackingFailure('DEPENDENCY_CHANGED', '전사·추적 결과가 현재 원본과 다릅니다.')
+            version = store.write_json(key(job_id, 'checkpoint.json'), checkpoint, expected=version or '0')
+        verified_chunks = {}
+        for entry in checkpoint['manifest']:
+            guard()
+            verified_chunks[entry['index']] = _read_chunk(store, plan, checkpoint, entry)
+        guard()
+        # A durable checkpoint may have committed immediately before its public
+        # progress state. Rebuild that state before skipping completed windows.
+        update_state(store, job_id, {'sourceSha256': checkpoint['sourceSha256'],
+                     **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
+        lease.release(); owns = False
+        for index in range(math.ceil(plan['source']['duration'] / CHUNK_SECONDS)):
+            existing = next((entry for entry in checkpoint['manifest'] if entry['index'] == index), None)
+            if existing:
+                previous = verified_chunks[index]
+                if previous['errorCode'] not in RETRYABLE:
+                    continue
+            start, end = index * CHUNK_SECONDS, min((index + 1) * CHUNK_SECONDS, plan['source']['duration'])
+            guard()
+            acquire()
+            pack = collect(store, plan['source'], start, end, {**plan['configuration'], 'selectedSignals': plan['input']['signals']}, guard)
+            if 'speech' in plan['input']['signals']:
+                pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end))
+            pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end))
+            guard(); lease.release(); owns = False
+            update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
+            error_code = None
+            try:
+                candidates = recommend(store, plan, pack, start, end, guard)
+            except TrackingFailure as error:
+                if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'}:
+                    raise
+                error_code = error.code
+                candidates = []
+            guard()
+            result = {'index': index, 'inputHash': plan['inputHash'], 'sourceSha256': checkpoint['sourceSha256'],
+                      'start': start, 'end': end, 'observations': pack['observations'], 'candidates': candidates, 'errorCode': error_code}
+            checksum = digest(result)
+            result_key = key(job_id, f'chunks/{index}-{checksum}.json')
+            try:
+                store.write_json(result_key, result, expected='0')
+            except Conflict:
+                original, _ = store.read_json(result_key)
+                if digest(original) != checksum:
+                    raise ValueError('Immutable recommendation changed')
+            entry = {'index': index, 'start': start, 'end': end, 'key': result_key, 'sha256': checksum, 'errorCode': error_code}
+            next_checkpoint = {**checkpoint, 'manifest': sorted([row for row in checkpoint['manifest'] if row['index'] != index] + [entry], key=lambda row: row['index'])}
+            guard()
+            version = store.write_json(key(job_id, 'checkpoint.json'), next_checkpoint, expected=version)
+            checkpoint = next_checkpoint
+            update_state(store, job_id, {'phase': 'evidence', **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
+        guard()
+        publish(store, plan, checkpoint, run_id, guard)
+        current = job_status(store, job_id)
+        update_state(store, job_id, {'state': 'partial' if current['failedRanges'] else 'completed', 'phase': 'completed'}, run_id=run_id)
+    except JobCancelled:
+        update_state(store, job_id, {'state': 'cancelled', 'error': None}, run_id=run_id, allowed=ACTIVE)
+    except (JobInterrupted, KeyboardInterrupt):
+        update_state(store, job_id, {'state': 'interrupted', 'error': {'code': 'EXECUTION_INTERRUPTED', 'message': '실행이 중단됐습니다. 저장된 지점부터 재개해 주세요.'}}, run_id=run_id, allowed=ACTIVE)
+    except LeaseLost:
+        pass
+    except TrackingFailure as error:
+        if checkpoint['manifest']:
+            try:
+                publish(store, plan, checkpoint, run_id, lambda: guard(check_deadline=False))
+            except Exception:
+                pass
+        terminal = 'paused' if error.code == 'RESOURCE_BUSY' else 'partial' if checkpoint['manifest'] else 'failed'
+        update_state(store, job_id, {'state': terminal, 'error': {'code': error.code, 'message': error.message}}, run_id=run_id, allowed=ACTIVE)
+    except Exception:
+        update_state(store, job_id, {'state': 'failed', 'error': {'code': 'RECOMMENDATION_FAILED', 'message': '추천 원본·근거·결과를 처리하지 못했습니다.'}}, run_id=run_id, allowed=ACTIVE)
+    finally:
+        if owns:
+            lease.release()
+        if old_handler is not None:
+            signal.signal(signal.SIGTERM, old_handler)
+    return job_status(store, job_id)

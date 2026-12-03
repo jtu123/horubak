@@ -166,7 +166,16 @@ export function addProjectClip(project: Project, id: string, candidate?: Candida
     ...manualEdit(project.duration), candidateId: candidate.id, start: candidate.start, end: candidate.end, subtitle: candidate.title,
     layout: candidate.evidenceKind === 'scene' || candidate.evidenceKind === 'sound' ? 'full' as const : 'speaker' as const,
   } : manualEdit(project.duration, project.title);
-  const clip: Clip = { id, title: candidate?.title ?? '새 클립', edit, createdAt: now, updatedAt: now };
+  const clip: Clip = { id, title: candidate?.title ?? '새 클립', edit, createdAt: now, updatedAt: now,
+    ...(candidate?.recommendationRef ? {
+      recommendationRef: structuredClone(candidate.recommendationRef),
+      recommendationCandidate: {
+        id: candidate.id, title: candidate.title, summary: candidate.summary, start: candidate.start, end: candidate.end,
+        reason: candidate.reason, score: null, evidenceIds: [...candidate.evidenceIds], evidenceKind: candidate.evidenceKind,
+        evidence: structuredClone(candidate.evidence ?? []), warnings: [...(candidate.warnings ?? [])],
+      },
+    } : {}),
+  };
   return normalizeProject({ ...project, clips: [...getProjectClips(project), clip], activeClipId: id, updatedAt: now })!;
 }
 

@@ -105,6 +105,30 @@ export const DATABASE_SCHEMA = `
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
   );
   CREATE INDEX IF NOT EXISTS transcript_jobs_project ON transcript_full_jobs(owner_id,project_id,created_at);
+  CREATE TABLE IF NOT EXISTS recommendation_jobs (
+    id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    source_revision TEXT NOT NULL, upload_id TEXT NOT NULL,
+    source_json TEXT NOT NULL CHECK(json_valid(source_json)), job_json TEXT NOT NULL CHECK(json_valid(job_json)),
+    request_key TEXT NOT NULL, provisioned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE,
+    UNIQUE(owner_id,project_id,request_key)
+  );
+  CREATE INDEX IF NOT EXISTS recommendation_jobs_project ON recommendation_jobs(owner_id,project_id,created_at);
+  CREATE TABLE IF NOT EXISTS recommendation_requests (
+    owner_id TEXT NOT NULL, project_id TEXT NOT NULL, request_key TEXT NOT NULL,
+    job_id TEXT NOT NULL REFERENCES recommendation_jobs(id) ON DELETE CASCADE,
+    PRIMARY KEY(owner_id,project_id,request_key)
+  );
+  CREATE TABLE IF NOT EXISTS recommendation_adoptions (
+    job_id TEXT NOT NULL REFERENCES recommendation_jobs(id) ON DELETE CASCADE,
+    result_version INTEGER NOT NULL, candidate_id TEXT NOT NULL,
+    snapshot_sha256 TEXT NOT NULL, PRIMARY KEY(job_id,result_version,candidate_id)
+  );
+  CREATE TABLE IF NOT EXISTS recommendation_manifests (
+    job_id TEXT NOT NULL REFERENCES recommendation_jobs(id) ON DELETE CASCADE,
+    result_version INTEGER NOT NULL, result_sha256 TEXT NOT NULL,
+    PRIMARY KEY(job_id,result_version)
+  );
   CREATE TABLE IF NOT EXISTS tracking_full_selections (
     job_id TEXT NOT NULL REFERENCES tracking_full_jobs(id) ON DELETE CASCADE,
     scene_id TEXT NOT NULL, track_id TEXT NOT NULL, updated_at TEXT NOT NULL,

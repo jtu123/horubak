@@ -1,0 +1,48 @@
+{
+  "note": "가상의 계약 예시입니다. 실제 사용자·원본·모델 결과가 아닙니다.",
+  "create": {
+    "jobId": "11111111-1111-4111-8111-111111111111",
+    "source": {
+      "uploadId": "22222222-2222-4222-8222-222222222222",
+      "filename": "fixture.mp4", "size": 1024, "duration": 60, "width": 640, "height": 360,
+      "objectKey": "originals/33333333-3333-4333-8333-333333333333/44444444-4444-4444-8444-444444444444/22222222-2222-4222-8222-222222222222",
+      "generation": "1", "checksum": "AAAAAA=="
+    },
+    "input": { "purpose": "설명 장면의 핵심 요약", "signals": ["speech", "visual"], "targetCount": 5 },
+    "transcript": null, "tracking": null
+  },
+  "job": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "source": {
+      "uploadId": "22222222-2222-4222-8222-222222222222",
+      "filename": "fixture.mp4", "size": 1024, "duration": 60, "width": 640, "height": 360,
+      "objectKey": "originals/33333333-3333-4333-8333-333333333333/44444444-4444-4444-8444-444444444444/22222222-2222-4222-8222-222222222222",
+      "generation": "1", "checksum": "AAAAAA=="
+    },
+    "input": { "purpose": "설명 장면의 핵심 요약", "signals": ["speech", "visual"], "targetCount": 5 },
+    "inputHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "transcript": null, "tracking": null,
+    "state": "completed", "phase": "completed", "duration": 60, "processedSeconds": 60,
+    "chunkSeconds": 300, "completedChunks": 1, "totalChunks": 1,
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "candidateCount": 1, "resultVersion": 1,
+    "scanRanges": [{ "start": 0, "end": 60 }],
+    "analyzedRanges": [{ "start": 0, "end": 60 }], "failedRanges": [],
+    "usage": { "calls": 2, "inputTokens": 100, "outputTokens": 50, "reservedUsd": 0.001 },
+    "resumeAllowed": false, "error": null,
+    "createdAt": "2026-12-03T00:00:00Z", "updatedAt": "2026-12-03T00:00:01Z"
+  },
+  "result": {
+    "jobId": "11111111-1111-4111-8111-111111111111",
+    "inputHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "resultVersion": 1,
+    "candidates": [{
+      "id": "candidate-fixture", "startSeconds": 0, "endSeconds": 30,
+      "title": "설명 장면", "summary": "표본 화면을 포함한 구간", "reason": "목적과 관련된 화면을 확인할 구간입니다.",
+      "evidence": [{ "id": "frame-fixture", "kind": "scene", "start": 10, "end": 10.001, "description": "10초 시각의 예시 프레임" }],
+      "warnings": ["계약 설명을 위한 가상 데이터입니다."]
+    }],
+    "emptyReason": null
+  }
+}

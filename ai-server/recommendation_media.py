@@ -1,0 +1,301 @@
+"""Small timed evidence packs; never spool an entire source or transcript."""
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+from full_stt_media import extract_audio, probe_audio, wait_process
+from full_tracking_engine_process import process_options
+from full_tracking_engine_media import scaled_dimensions
+from full_tracking_job import digest
+from tracking_worker import TrackingFailure, trusted_loopback_source
+
+
+def _wait_frame_process(process, deadline, heartbeat, outputs):
+    def guard():
+        heartbeat()
+        # Inspect length without touching the native writer's shared cursor.
+        if any(os.fstat(stream.fileno()).st_size > maximum for stream, maximum in outputs):
+            raise TrackingFailure('RESULT_LIMIT', '추천 화면 추출이 크기 한도를 초과했습니다.')
+    try:
+        wait_process(process, max(.001, deadline - time.monotonic()), guard)
+    except TrackingFailure as error:
+        if error.code == 'STT_TIMEOUT':
+            raise TrackingFailure('TIMEOUT', '추천 화면 추출 시간이 초과됐습니다.') from error
+        if error.code == 'INVALID_AUDIO':
+            raise TrackingFailure('INVALID_VIDEO', '추천할 원본 화면을 읽지 못했습니다.') from error
+        raise
+
+
+def _read_recommendation_frame(url, target, origin, width, height, source_options, deadline, heartbeat):
+    import numpy as np
+    frame_bytes = width * height * 3
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as details:
+        command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'info', '-nostats',
+                   '-max_alloc', '67108864', '-threads', '1', *source_options, '-copyts', '-ss', str(target),
+                   '-i', url, '-map', '0:v:0', '-an', '-sn', '-dn',
+                   '-vf', f'scale={width}:{height},setsar=1,showinfo', '-frames:v', '1',
+                   '-fps_mode', 'passthrough', '-pix_fmt', 'bgr24', '-threads', '1', '-f', 'rawvideo', 'pipe:1']
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=details, **process_options())
+        except FileNotFoundError as error:
+            raise TrackingFailure('TOOLS_UNAVAILABLE', '추천 화면 추출 도구가 준비되지 않았습니다.') from error
+        _wait_frame_process(process, deadline, heartbeat, [(output, frame_bytes), (details, 65536)])
+        output.seek(0)
+        payload = output.read(frame_bytes + 1)
+        details.seek(0)
+        diagnostic = details.read(65537).decode('utf-8', errors='replace')
+    time_base = re.search(r'config in time_base:\s*(\d+)/(\d+)', diagnostic)
+    first_frame = re.search(r'\bn:\s*0\s+pts:\s*(-?\d+)([^\r\n]*)', diagnostic)
+    if not payload and not first_frame:
+        return None
+    if len(payload) != frame_bytes or not time_base or not first_frame or int(time_base[2]) == 0:
+        raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면과 시각을 함께 확인하지 못했습니다.')
+    unit = int(time_base[1]) / int(time_base[2])
+    stamp = round(int(first_frame[1]) * unit - origin, 9)
+    # FFmpeg 5.1 showinfo has no duration; keep a point observation until a
+    # needed EOF lookup can prove this final frame's actual display interval.
+    duration = re.search(r'\bduration:\s*(-?\d+)', first_frame[2])
+    ticks = int(duration[1]) if duration else 0
+    length = ticks * unit if ticks > 0 else .001
+    if ticks < 0 or not math.isfinite(stamp) or not math.isfinite(length) or length <= 0:
+        raise TrackingFailure('UNSUPPORTED_TIMELINE', '추천 화면의 원본 표시 구간을 확인하지 못했습니다.')
+    return stamp, round(stamp + length, 9), np.frombuffer(payload, np.uint8).reshape(height, width, 3)
+
+
+def _covering_video_packet(url, target, origin, source_options, deadline, heartbeat):
+    """Return None only for valid packet metadata without a covering interval."""
+    with tempfile.TemporaryFile() as output:
+        command = [os.getenv('FFPROBE_BINARY', 'ffprobe'), '-v', 'error', '-max_alloc', '67108864', *source_options,
+                   '-select_streams', 'v:0', '-read_intervals', f'{target + origin}%+#4096',
+                   '-show_entries', 'stream=time_base:packet=pts,duration', '-of', 'compact=p=1', url]
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=subprocess.DEVNULL, **process_options())
+        except FileNotFoundError as error:
+            raise TrackingFailure('TOOLS_UNAVAILABLE', '추천 화면의 표시 구간 확인 도구가 준비되지 않았습니다.') from error
+        _wait_frame_process(process, min(deadline, time.monotonic() + 30), heartbeat, [(output, 131072)])
+        output.seek(0)
+        payload = output.read(131073)
+    if len(payload) > 131072:
+        raise TrackingFailure('RESULT_LIMIT', '추천 화면의 표시 정보가 크기 한도를 초과했습니다.')
+    packets, unit = [], None
+    for row in payload.decode('utf-8', errors='replace').splitlines():
+        fields = row.split('|')
+        values = dict(value.split('=', 1) for value in fields[1:] if '=' in value)
+        if fields[0] == 'packet':
+            packets.append(values)
+        elif fields[0] == 'stream':
+            match = re.fullmatch(r'(\d+)/(\d+)', values.get('time_base', ''))
+            if match and int(match[1]) and int(match[2]):
+                unit = int(match[1]) / int(match[2])
+    if len(packets) > 4096:
+        raise TrackingFailure('RESULT_LIMIT', '추천 화면의 표시 정보가 개수 한도를 초과했습니다.')
+    candidates = []
+    valid_period, invalid_period = False, False
+    if unit is not None:
+        for packet in packets:
+            try:
+                stamp = round(int(packet['pts']) * unit - origin, 9)
+                length = int(packet['duration']) * unit
+            except (ValueError, KeyError):
+                invalid_period = True
+                continue
+            if not math.isfinite(stamp) or not math.isfinite(length) or length <= 0:
+                invalid_period = True
+                continue
+            valid_period = True
+            if 0 <= stamp <= target < stamp + length:
+                candidates.append((stamp, round(stamp + length, 9)))
+    if not candidates:
+        if valid_period and not invalid_period:
+            return None
+        raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면의 유효한 표시 구간을 확인하지 못했습니다.')
+    # Demux packet order can differ from presentation order for B-frames.
+    return max(candidates)
+
+
+def iter_recommendation_frames(url, start, end, metadata, samples, heartbeat):
+    """Keep selected input PTS; an fps output grid is not an evidence timestamp."""
+    trusted_loopback_source(url)
+    if not isinstance(samples, int) or isinstance(samples, bool) or not 1 <= samples <= 12:
+        raise ValueError('Unbounded recommendation samples')
+    if not 0 <= start < end <= metadata['duration'] or end - start > 420.001:
+        raise ValueError('Unbounded recommendation frame range')
+    width, height = scaled_dimensions(metadata)
+    timeout = float(os.getenv('TRACKING_CHUNK_TIMEOUT_SECONDS', '180'))
+    if not math.isfinite(timeout) or not 5 <= timeout <= 600:
+        raise TrackingFailure('CONFIG_INVALID', '추천 화면 처리 제한 설정을 확인해 주세요.')
+    deadline = time.monotonic() + timeout
+    source_options = ['-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0']
+    with tempfile.TemporaryFile() as output:
+        command = [os.getenv('FFPROBE_BINARY', 'ffprobe'), '-v', 'error', '-max_alloc', '67108864', *source_options,
+                   '-show_entries', 'format=start_time', '-of', 'json', url]
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=subprocess.DEVNULL, **process_options())
+        except FileNotFoundError as error:
+            raise TrackingFailure('TOOLS_UNAVAILABLE', '추천 화면의 원본 시각 확인 도구가 준비되지 않았습니다.') from error
+        _wait_frame_process(process, min(deadline, time.monotonic() + 30), heartbeat, [(output, 32768)])
+        output.seek(0)
+        try:
+            origin = json.loads(output.read())['format'].get('start_time', '0')
+            origin = 0. if origin in ('', 'N/A', None) else float(origin)
+            if not math.isfinite(origin):
+                raise ValueError('Non-finite media origin')
+        except (ValueError, KeyError, TypeError) as error:
+            raise TrackingFailure('UNSUPPORTED_TIMELINE', '추천 화면의 원본 시작 시각을 확인하지 못했습니다.') from error
+    seen, pending = set(), None
+    for index in range(samples):
+        heartbeat()
+        target = start + (end - start) * index / samples
+        if pending and pending[0] <= target < pending[1]:
+            continue
+        selected = _read_recommendation_frame(url, target, origin, width, height, source_options, deadline, heartbeat)
+        if selected is None or selected[0] >= end:
+            covering = _covering_video_packet(url, target, origin, source_options, deadline, heartbeat)
+            if covering is None:
+                # A healthy future frame ends this window's samples. Keep the
+                # already observed frames without inventing a display period.
+                if selected is not None and selected[0] >= end and pending is not None:
+                    break
+                raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면의 유효한 표시 구간을 확인하지 못했습니다.')
+            stamp, display_end = covering
+            if pending and abs(pending[0] - stamp) < .000001:
+                selected = pending[0], display_end, pending[2]
+            else:
+                selected = _read_recommendation_frame(url, max(0., stamp - .000001), origin, width, height,
+                                                      source_options, deadline, heartbeat)
+                if selected is None or abs(selected[0] - stamp) >= .000001:
+                    raise TrackingFailure('INCOMPLETE_VIDEO', '원본 화면과 표시 구간이 일치하지 않습니다.')
+                selected = selected[0], display_end, selected[2]
+        stamp, display_end, frame = selected
+        display_end = min(metadata['duration'], display_end)
+        if not 0 <= stamp < end or display_end <= start or stamp in seen:
+            continue
+        if pending and pending[0] != stamp:
+            seen.add(pending[0])
+            yield pending
+        pending = stamp, max(display_end, pending[1]) if pending and pending[0] == stamp else display_end, frame
+    if pending:
+        yield pending
+
+
+def extract_video(url, source, start, end, heartbeat):
+    """A 20-second silent motion excerpt, never a whole-source transcode."""
+    if not 0 <= start < end <= source['duration'] or end - start > 20.001:
+        raise ValueError('Unbounded recommendation video excerpt')
+    factor = min(1., 640 / source['width'], 640 / source['height'])
+    width = max(2, int(source['width'] * factor) // 2 * 2)
+    height = max(2, int(source['height'] * factor) // 2 * 2)
+    with tempfile.TemporaryDirectory(prefix='horubak-rec-video-') as temporary:
+        path = Path(temporary) / 'evidence.mp4'
+        command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'error', '-y', '-max_alloc', '67108864',
+                   '-threads', '1', '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0',
+                   '-use_absolute_path', '0', '-ss', str(start), '-i', url, '-t', str(end - start),
+                   '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', f'scale={width}:{height},setsar=1', '-r', '8',
+                   '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-b:v', '600k', '-maxrate', '600k',
+                   '-bufsize', '1200k', '-fs', str(4 * 1024 * 1024), '-movflags', '+faststart', str(path)]
+        try:
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **process_options())
+        except FileNotFoundError as error:
+            raise TrackingFailure('TOOLS_UNAVAILABLE', '추천 영상 발췌 도구가 준비되지 않았습니다.') from error
+        wait_process(process, 120, heartbeat)
+        if not 0 < path.stat().st_size < 4 * 1024 * 1024:
+            raise TrackingFailure('RESULT_LIMIT', '추천 영상 발췌가 크기 한도를 초과했습니다.')
+        return path.read_bytes()
+
+
+def collect_media(store, source, start, end, config, heartbeat):
+    import cv2
+    samples = config['framesPerWindow']
+    left, right = max(0., start - 60), min(source['duration'], end + 60)
+    parts, evidence, observations = [], [], []
+    with store.source_url(source) as (url, _):
+        frames = iter_recommendation_frames(url, left, right, source, samples, heartbeat)
+        try:
+            for stamp, display_end, frame in frames:
+                heartbeat()
+                ok, image = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 65])
+                if not ok or image.nbytes > 256 * 1024:
+                    raise TrackingFailure('RESULT_LIMIT', '추천 프레임이 처리 한도를 초과했습니다.')
+                payload = image.tobytes()
+                identity = 'frame-' + digest({'time': stamp, 'sha': hashlib.sha256(payload).hexdigest()})[:24]
+                evidence.append({'id': identity, 'kind': 'scene', 'start': stamp, 'end': min(right, display_end),
+                                 'description': f'원본 {stamp:.3f}초 프레임의 확인된 표시 구간 {stamp:.3f}~{display_end:.3f}초'})
+                observations.append({'id': identity, 'kind': 'scene', 'start': stamp, 'end': min(right, display_end)})
+                parts.append({'id': identity, 'mimeType': 'image/jpeg', 'data': payload})
+        finally:
+            frames.close()
+        if not parts:
+            raise TrackingFailure('NO_VISUAL_EVIDENCE', '추천할 원본 화면을 읽지 못했습니다.')
+        excerpt_start = max(0., (start + end - 20) / 2)
+        excerpt_end = min(source['duration'], excerpt_start + 20)
+        if 'video' in config['capabilities']:
+            payload = extract_video(url, source, excerpt_start, excerpt_end, heartbeat)
+            identity = 'video-' + digest({'source': source, 'start': excerpt_start, 'end': excerpt_end,
+                                          'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+            evidence.append({'id': identity, 'kind': 'scene', 'start': excerpt_start, 'end': excerpt_end,
+                             'description': '원본의 실제 무음 연속 영상 발췌. 이 구간 밖의 동작은 관측하지 않았습니다.'})
+            observations.append({'id': identity, 'kind': 'scene', 'start': excerpt_start, 'end': excerpt_end})
+            parts.append({'id': identity, 'mimeType': 'video/mp4', 'data': payload})
+        if 'audio' in config['capabilities'] and {'speech', 'music'}.intersection(config.get('selectedSignals', ['speech', 'visual'])):
+            try:
+                metadata = probe_audio(url, source['duration'], heartbeat)
+                audio_start = max(0., (start + end - config['audioSeconds']) / 2)
+                audio_end = min(source['duration'], audio_start + config['audioSeconds'])
+                with tempfile.TemporaryDirectory(prefix='horubak-rec-') as temporary:
+                    path = Path(temporary) / 'evidence.wav'
+                    extract_audio(url, metadata, audio_start, audio_end, path, heartbeat)
+                    payload = path.read_bytes()
+                if len(payload) > 1024 * 1024:
+                    raise TrackingFailure('RESULT_LIMIT', '추천 오디오가 처리 한도를 초과했습니다.')
+                identity = 'audio-' + digest({'source': source, 'start': audio_start, 'end': audio_end,
+                                              'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+                evidence.append({'id': identity, 'kind': 'sound', 'start': audio_start, 'end': audio_end,
+                                 'description': '원본의 실제 오디오 발췌. 이 구간 밖의 소리를 관측한 것은 아닙니다.'})
+                observations.append({'id': identity, 'kind': 'sound', 'start': audio_start, 'end': audio_end})
+                parts.append({'id': identity, 'mimeType': 'audio/wav', 'data': payload})
+            except TrackingFailure as error:
+                if error.code != 'NO_AUDIO':
+                    raise
+    return {'parts': parts, 'evidence': evidence, 'observations': observations}
+
+
+def dependency_evidence(store, source, reference, kind, start, end):
+    if reference is None:
+        return []
+    import full_stt_job
+    import full_tracking_job
+    module = full_stt_job if kind == 'speech' else full_tracking_job
+    status = module.job_status(store, reference['jobId'])
+    plan = module.plan_for(store, reference['jobId'])
+    if (status['state'] != 'completed' or status['sourceSha256'] != reference['sourceSha256']
+            or plan['source'] != source):
+        raise TrackingFailure('DEPENDENCY_CHANGED', '같은 원본의 완료된 전사·추적 결과가 필요합니다.')
+    chunk = module.CHUNK_SECONDS
+    left, right = max(0., start - 60), min(source['duration'], end + 60)
+    output = []
+    for index in range(int(left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
+        window = module.read_window(store, reference['jobId'], index * chunk)
+        if not window:
+            raise TrackingFailure('DEPENDENCY_CHANGED', '의존 분석의 불변 구간을 읽지 못했습니다.')
+        if kind == 'speech':
+            for item in window['segments']:
+                if item['startSeconds'] < right and item['endSeconds'] > left:
+                    description = item['text'] if len(item['text']) <= 1000 else item['text'][:970] + ' … (표시용 발췌)'
+                    output.append({'id': f'speech-{reference["jobId"]}-{item["segmentIndex"]}', 'kind': kind,
+                                   'start': item['startSeconds'], 'end': item['endSeconds'], 'description': description})
+        else:
+            for item in window['tracks']:
+                stamps = [point['time'] for point in item.get('observations', []) if left <= point.get('time', -1) < right]
+                if stamps:
+                    output.append({'id': f'track-{reference["jobId"]}-{item["id"]}-{index}', 'kind': kind,
+                                   'start': min(stamps), 'end': min(right, max(stamps) + .5),
+                                   'description': str(item.get('label', '피사체'))[:100] + ' — 표본 추적이며 신원/사건 인식이 아닙니다.'})
+    if len(output) > 2000 or sum(len(item['description']) for item in output) > 60000:
+        raise TrackingFailure('RESULT_LIMIT', '추천 구간의 전사·피사체 근거가 입력 한도를 초과했습니다.')
+    return output

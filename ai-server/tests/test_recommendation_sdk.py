@@ -1,0 +1,100 @@
+"""Exercise the installed SDK request conversion; the transport never leaves this process."""
+import json
+
+from google import genai
+import httpx
+import pytest
+
+import recommendation_model as model
+from recommendation_budget import usage
+from test_full_tracking_job import MemoryStore
+from test_recommendation_contract import config
+from test_recommendation_model import evidence, proposal
+from tracking_worker import TrackingFailure
+
+
+def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None):
+    requests = []
+    response_candidate = proposal(**(patch or {}))
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if request.url.path.endswith(':countTokens'):
+            return httpx.Response(200, json={'totalTokens': total_tokens})
+        assert request.url.path.endswith(':generateContent')
+        return httpx.Response(200, json={
+            'candidates': [{'content': {'role': 'model', 'parts': [{'text': json.dumps({'candidates': [response_candidate]})}]},
+                            'finishReason': 'STOP'}],
+            'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 30, 'totalTokenCount': 130},
+        })
+
+    real_client = genai.Client
+
+    def client(*, api_key, http_options):
+        return real_client(api_key=api_key, vertexai=False,
+                           http_options=http_options.model_copy(update={
+                               'httpx_client': httpx.Client(transport=httpx.MockTransport(respond)),
+                           }))
+
+    monkeypatch.setattr(model.genai, 'Client', client)
+    monkeypatch.setattr(model, 'gemini_settings', lambda: ('test-only-not-a-real-key', 'test-offline-model'))
+    plan = {'id': 'job', 'configuration': {**config(), 'model': 'test-offline-model'},
+            'source': {'duration': 100, 'objectKey': 'originals/owner/project/upload'},
+            'input': {'purpose': '실제 동작의 핵심', 'focus': '관심 대상'}}
+    pack = {'parts': [
+        {'id': 'frame-one', 'mimeType': 'image/jpeg', 'data': b'test-image'},
+        {'id': 'audio-one', 'mimeType': 'audio/wav', 'data': b'test-audio'},
+        {'id': 'video-one', 'mimeType': 'video/mp4', 'data': b'test-video'},
+    ], 'evidence': evidence()}
+    return MemoryStore(), plan, pack, requests
+
+
+def test_installed_developer_sdk_can_count_then_generate_with_the_same_media(monkeypatch):
+    store, plan, pack, requests = sdk_fixture(monkeypatch)
+    result = model.generate(store, plan, pack, 0, 100, lambda: None)
+    assert len(result) == 1
+    assert [path.rsplit(':', 1)[1] for path, _ in requests] == ['countTokens', 'generateContent']
+    count_body, generated_body = requests[0][1], requests[1][1]
+    # Developer API countTokens cannot receive systemInstruction as a config field.
+    assert 'systemInstruction' not in count_body
+    instruction = ''.join(part['text'] for part in generated_body['systemInstruction']['parts'])
+    count_text = '\n'.join(part['text'] for content in count_body['contents'] for part in content['parts'] if 'text' in part)
+    assert instruction in count_text
+    assert 'candidates' in count_text  # Include the structured-output schema in the conservative estimate.
+    count_media = [part['inlineData'] for content in count_body['contents'] for part in content['parts'] if 'inlineData' in part]
+    generated_media = [part['inlineData'] for content in generated_body['contents'] for part in content['parts'] if 'inlineData' in part]
+    assert count_media == generated_media
+    assert [part.get('mimeType', part.get('mime_type')) for part in generated_media] == ['image/jpeg', 'audio/wav', 'video/mp4']
+    generated_parts = generated_body['contents'][0]['parts']
+    assert [part['text'] for part in generated_parts if part.get('text', '').startswith('Evidence ID: ')] == [
+        'Evidence ID: frame-one', 'Evidence ID: audio-one', 'Evidence ID: video-one',
+    ]
+    generation = generated_body['generationConfig']
+    assert generation['responseMimeType'] == 'application/json'
+    schema = generation.get('responseSchema') or generation.get('responseJsonSchema')
+    assert 'candidates' in schema['properties']
+    assert schema['$defs']['ProposedCandidate']['properties']['endSeconds']['exclusiveMinimum'] == 0
+    assert generation['maxOutputTokens'] == plan['configuration']['maxOutputTokens']
+    assert usage(store, 'job') == {'calls': 2, 'inputTokens': 100, 'outputTokens': 30, 'reservedUsd': .0024}
+
+
+def test_count_limit_prevents_generation_and_keeps_the_reservation(monkeypatch):
+    store, plan, pack, requests = sdk_fixture(monkeypatch, total_tokens=1001)
+    with pytest.raises(TrackingFailure) as error:
+        model.generate(store, plan, pack, 0, 100, lambda: None)
+    assert error.value.code == 'INPUT_TOKEN_LIMIT'
+    assert len(requests) == 1 and requests[0][0].endswith(':countTokens')
+    assert usage(store, 'job')['calls'] == 1
+
+
+@pytest.mark.parametrize('patch', [
+    {'title': ' '}, {'reason': '\t\n'}, {'title': 'a\x00b'},
+    {'title': '😀' * 76}, {'reason': '😀' * 501}, {'endSeconds': 0},
+])
+def test_sdk_response_validation_failure_is_reported_as_model_error(monkeypatch, patch):
+    store, plan, pack, requests = sdk_fixture(monkeypatch, patch=patch)
+    with pytest.raises(TrackingFailure) as error:
+        model.generate(store, plan, pack, 0, 100, lambda: None)
+    assert error.value.code == 'MODEL_RESPONSE_INVALID'
+    assert len(requests) == 2

@@ -5,6 +5,11 @@ export type AspectRatio = '9:16' | '1:1' | '16:9' | '4:5';
 export interface ContentProfile { purpose: string; focus?: string; signals: ContentSignal[] }
 export type ProjectStatus = 'ready' | 'processing' | 'completed' | 'cancelled' | 'failed';
 export interface Utterance { id: string; start: number; end: number; text: string; speaker: string }
+export interface RecommendationEvidence { id: string; kind: 'speech' | 'scene' | 'sound' | 'track'; start: number; end: number; description: string }
+export interface RecommendationRef {
+  jobId: string; resultVersion: number; candidateId: string; inputHash: string; sourceUploadId: string; sourceSha256: string;
+  transcript?: { jobId: string; sourceSha256: string } | null;
+}
 export interface Candidate {
   id: string;
   title: string;
@@ -13,8 +18,11 @@ export interface Candidate {
   end: number;
   reason: string;
   evidenceIds: string[];
-  score: number;
+  score?: number | null;
   evidenceKind?: 'speech' | 'scene' | 'sound';
+  evidence?: RecommendationEvidence[];
+  warnings?: string[];
+  recommendationRef?: RecommendationRef;
   warning?: { title: string; description: string; evidence: string; correctedStart: number; correctedEnd: number };
 }
 export interface VisualEvidence { id: string; start: number; end: number; title: string; description: string; kind: 'scene' | 'sound' }
@@ -73,7 +81,11 @@ export interface Project {
   activeClipId?: string;
   dismissedCandidateIds?: string[];
 }
-export interface Clip { id: string; title: string; edit: EditState; createdAt: string; updatedAt: string }
+export interface Clip {
+  id: string; title: string; edit: EditState; createdAt: string; updatedAt: string;
+  recommendationRef?: RecommendationRef;
+  recommendationCandidate?: Omit<Candidate, 'recommendationRef'>;
+}
 export interface DemoUser { id: string; name: string; email: string; username?: string; guest: boolean; role?: 'user' | 'admin' }
 export interface DemoAccount { id: string; name: string; email: string; username?: string; salt: string; passwordHash: string }
 export interface ToastMessage { id: number; title: string; description?: string; kind: 'success' | 'error' | 'info' }

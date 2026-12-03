@@ -16,6 +16,7 @@
 !tracking*.py
 !full_tracking*.py
 !full_stt*.py
+!recommendation*.py
 !LICENSE-NANODET.txt
 !NOTICE-NANODET.txt
 !.dockerignore
