@@ -1,10 +1,18 @@
 import logging
 import os
+import hashlib
+import hmac
+import subprocess
 import tempfile
+import threading
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
+from fastapi.responses import JSONResponse
 from faster_whisper import WhisperModel
 from highlight import router as highlight_router
+from tracking import create_tracking_router
+from full_tracking_control import create_full_tracking_router
+from full_stt_control import create_full_stt_router
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +23,22 @@ app = FastAPI(
 )
 
 app.include_router(highlight_router)
+_analysis_lock = threading.Lock()
+app.include_router(create_tracking_router(_analysis_lock))
+app.include_router(create_full_tracking_router())
+app.include_router(create_full_stt_router())
+
+
+@app.middleware("http")
+async def require_service_token(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        expected = os.getenv("ANALYSIS_SERVICE_TOKEN", "").strip()
+        provided = request.headers.get("authorization", "")
+        if len(expected) < 32:
+            return JSONResponse({"detail": "분석 서버 서비스 토큰이 설정되지 않았습니다."}, status_code=503)
+        if not provided.lower().startswith("bearer ") or not hmac.compare_digest(provided[7:].strip(), expected):
+            return JSONResponse({"detail": "유효한 서비스 인증이 필요합니다."}, status_code=401)
+    return await call_next(request)
 
 model = WhisperModel(
     "small",
@@ -108,28 +132,55 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/api/health")
+def service_health():
+    """Authenticated connectivity probe used by the Node backend."""
+    return {
+        "status": "ok",
+        "analysisConfigured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "fullTrackingConfigured": bool(os.getenv("FULL_TRACKING_ENABLED", "").strip() == "1"),
+    }
+
+
 @app.post("/api/stt/transcribe")
 def transcribe_audio(file: UploadFile = File(...)):
-    if not file.filename or not file.filename.lower().endswith(".wav"):
+    if not file.filename or not file.filename.lower().endswith((".wav", ".mp4", ".mov")):
         raise HTTPException(
             status_code=400,
-            detail="WAV 파일만 업로드할 수 있습니다.",
+            detail="WAV, MP4, MOV 파일만 업로드할 수 있습니다.",
         )
 
-    temp_path = None
+    source_path = None
+    wav_path = None
 
     try:
         with tempfile.NamedTemporaryFile(
             delete=False,
-            suffix=".wav",
+            suffix=os.path.splitext(file.filename)[1].lower(),
         ) as temp_file:
-            temp_path = temp_file.name
+            source_path = temp_file.name
+            digest = hashlib.sha256()
 
             while chunk := file.file.read(1024 * 1024):
                 temp_file.write(chunk)
+                digest.update(chunk)
+
+        if file.filename.lower().endswith(".wav"):
+            wav_path = source_path
+        else:
+            wav_file = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+            wav_path = wav_file.name
+            wav_file.close()
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", source_path, "-vn", "-ac", "1", "-ar", "16000", wav_path],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=120,
+            )
 
         segments, info = model.transcribe(
-            temp_path,
+            wav_path,
             language=None,
             vad_filter=True,
             condition_on_previous_text=False,
@@ -144,8 +195,14 @@ def transcribe_audio(file: UploadFile = File(...)):
         return {
             "language": info.language,
             "segments": results,
+            "sourceSha256": digest.hexdigest(),
         }
 
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="영상에서 음성을 추출하는 시간이 초과됐습니다.") from exc
+    except subprocess.CalledProcessError as exc:
+        logger.error("FFmpeg 음성 추출 실패: %s", exc.stderr.decode(errors="replace")[-1000:])
+        raise HTTPException(status_code=422, detail="영상에서 음성 트랙을 추출할 수 없습니다.") from exc
     except Exception:
         logger.exception("음성 인식 실패")
         raise HTTPException(
@@ -154,11 +211,12 @@ def transcribe_audio(file: UploadFile = File(...)):
         )
 
     finally:
-        if temp_path and os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-            except OSError:
-                logger.warning(
-                    "임시 음성 파일 삭제 실패",
-                    exc_info=True,
-                )
+        for temp_path in (source_path, wav_path):
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    logger.warning(
+                        "임시 음성 파일 삭제 실패",
+                        exc_info=True,
+                    )
