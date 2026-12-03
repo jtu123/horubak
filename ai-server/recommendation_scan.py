@@ -14,13 +14,14 @@ from full_tracking_store import Conflict
 from recommendation_budget import reserve
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import preserve_media
-from recommendation_media import collect_event_media, dependency_evidence
+from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
 from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
 from recommendation_range import analysis_bounds, validate_range_evidence
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
 BUDGET_STOP_CODES = {'GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'}
+_UNPREPARED_AUDIO = object()
 
 SCAN_INSTRUCTION = (
     '목적을 전달받지 않는 원본 관찰자다. 실제 영상과 소리에서 주요 사건을 최대3개 기록한다. '
@@ -310,30 +311,34 @@ def _save(store, path, fingerprint, value, guard):
             raise ValueError('Immutable continuous checkpoint changed')
 
 
-def _dependency_refs(store, plan, left, right):
+def _dependency_refs(store, plan, left, right, speech_offset=0):
     refs = []
     selected = plan['input'].get('analysisRange')
     extra = {'analysis_range': selected} if selected is not None else {}
     if 'speech' in plan['input']['signals']:
-        speech = dependency_evidence(store, plan['source'], plan['transcript'], 'speech', left, right, **extra)
+        speech = dependency_evidence(store, plan['source'], plan['transcript'], 'speech', left, right,
+                                     **extra, **({'speech_offset': speech_offset} if selected is not None else {}))
         refs.extend(ref for ref in speech if left <= ref['start'] < ref['end'] <= right)
     if plan.get('tracking'):
         refs.extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', left, right, context_seconds=0, **extra))
     return refs
 
 
-def _collect(store, plan, ranges, guard, acquire, release):
+def _collect(store, plan, ranges, guard, acquire, release, audio_metadata=_UNPREPARED_AUDIO):
     selected = plan['input'].get('analysisRange')
     config = {**plan['configuration'], 'selectedSignals': plan['input']['signals']}
     if selected is not None:
         config['analysisRange'] = selected
+        if audio_metadata is not _UNPREPARED_AUDIO:
+            config['_selectedAudioMetadata'] = audio_metadata
         lower, upper = analysis_bounds(plan['source'], plan['input'])
         validate_range_evidence([{'start': left, 'end': right} for left, right in ranges], lower, upper)
     acquire()
     try:
         pack = collect_event_media(store, plan['source'], ranges,
             config, guard)
-        pack['evidence'].extend(_dependency_refs(store, plan, ranges[0][0], ranges[-1][1]))
+        offset = speech_clock_offset(pack.get('_audioTimeline')) if selected is not None else 0
+        pack['evidence'].extend(_dependency_refs(store, plan, ranges[0][0], ranges[-1][1], offset))
         if selected is not None:
             validate_range_evidence([*pack['evidence'], *pack['observations']], lower, upper)
         return pack
@@ -351,7 +356,8 @@ def source_fingerprint(plan, source_sha256):
                                    'maxInputTokens', 'maxOutputTokens', 'evidenceVersion', 'trackEvidenceLimit')},
                    'mediaVersion': 'continuous-640px-8fps-actual-track-intervals-v1',
                    **({'analysisRange': plan['input']['analysisRange'],
-                       'analysisRangeVersion': config.get('analysisRangeVersion')}
+                       'analysisRangeVersion': config.get('analysisRangeVersion'),
+                       'selectedMediaVersion': SELECTED_MEDIA_VERSION}
                       if 'analysisRange' in plan['input'] else {}),
                    'instruction': SCAN_INSTRUCTION, 'schema': ScanResponse.model_json_schema()})
 
@@ -429,19 +435,29 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                           'policy': plan['configuration']['coverage'], 'scanPrompt': SCAN_INSTRUCTION,
                           'verificationPrompt': VERIFY_INSTRUCTION, 'matchPrompt': MATCH_INSTRUCTION,
                           'matchSchema': MatchResponse.model_json_schema(), 'scanSchema': ScanResponse.model_json_schema(),
-                          'verificationSchema': VerificationResponse.model_json_schema()})
+                          'verificationSchema': VerificationResponse.model_json_schema(),
+                          **({'selectedMediaVersion': SELECTED_MEDIA_VERSION} if 'analysisRange' in plan['input'] else {})})
     neutral_fingerprint = source_fingerprint(plan, source_sha256)
     selected = plan['input'].get('analysisRange')
+    audio_metadata, offset = _UNPREPARED_AUDIO, 0
+    if selected is not None and (plan.get('transcript') and 'speech' in plan['input']['signals']
+            or 'audio' in plan['configuration']['capabilities'] and {'speech', 'music'}.intersection(plan['input']['signals'])):
+        acquire()
+        try:
+            audio_metadata = prepare_selected_audio(store, plan['source'], guard)
+            offset = speech_clock_offset(audio_metadata)
+        finally:
+            release()
     all_events, observations, errors_found = [], [], []
     provider_failures = _ProviderFailures()
     for span_index, (left, right) in enumerate(scan_spans(start, end, plan['source']['duration'], selected)):
         guard()
-        _dependency_refs(store, plan, left, right)
+        _dependency_refs(store, plan, left, right, offset)
         span_fingerprint = digest({'input': neutral_fingerprint, 'range': [left, right]})
         path = f'source-events/{neutral_fingerprint}/scan-{span_fingerprint}.json'
         saved = _read(store, path, span_fingerprint)
         if saved is None:
-            pack = _collect(store, plan, [(left, right)], guard, acquire, release)
+            pack = _collect(store, plan, [(left, right)], guard, acquire, release, audio_metadata)
             response = None
             try:
                 response = model_request(store, plan, pack, ScanResponse, SCAN_INSTRUCTION,
@@ -486,7 +502,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
         if saved is None:
             middle = float((Decimal(str(left)) + Decimal(str(right))) / 2) if selected is not None else left + 15
             ranges = [(left, middle), (middle, right)]
-            pack = _collect(store, plan, ranges, guard, acquire, release)
+            pack = _collect(store, plan, ranges, guard, acquire, release, audio_metadata)
             response = None
             try:
                 response = model_request(store, plan, pack, VerificationResponse, VERIFY_INSTRUCTION,

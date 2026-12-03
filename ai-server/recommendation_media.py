@@ -1,5 +1,6 @@
 """Small timed evidence packs; never spool an entire source or transcript."""
 import hashlib
+from decimal import Decimal
 import json
 import math
 import os
@@ -14,8 +15,37 @@ from full_tracking_engine_process import process_options
 from full_tracking_engine_media import scaled_dimensions
 from full_tracking_job import digest
 from recommendation_config import TRACK_EVIDENCE_LIMIT
-from recommendation_range import analysis_bounds, context_bounds, excerpt_bounds
+from recommendation_range import SELECTED_MEDIA_VERSION, analysis_bounds, context_bounds, excerpt_bounds
 from tracking_worker import TrackingFailure, trusted_loopback_source
+
+def prepare_selected_audio(store, source, heartbeat):
+    with store.source_url(source) as (url, _):
+        try:
+            return probe_audio(url, source['duration'], heartbeat, 'container')
+        except TrackingFailure as error:
+            if error.code != 'NO_AUDIO':
+                raise
+            return None
+
+
+def speech_clock_offset(metadata):
+    if metadata is None:
+        return None
+    try:
+        offset = Decimal(str(metadata['videoOrigin'])) - Decimal(str(metadata['origin']))
+        if not offset.is_finite():
+            raise ValueError('Invalid audio clock offset')
+        return float(offset)
+    except (KeyError, ValueError, TypeError) as error:
+        raise TrackingFailure('UNSUPPORTED_TIMELINE', '전사 근거의 원본 시각을 확인하지 못했습니다.') from error
+
+
+def _audio_metadata(url, source, config, heartbeat):
+    if config.get('analysisRange') is not None:
+        if '_selectedAudioMetadata' in config:
+            return config['_selectedAudioMetadata']
+        return probe_audio(url, source['duration'], heartbeat, 'container')
+    return probe_audio(url, source['duration'], heartbeat)
 
 
 def _wait_frame_process(process, deadline, heartbeat, outputs):
@@ -217,6 +247,7 @@ def collect_media(store, source, start, end, config, heartbeat):
     selected = config.get('analysisRange')
     left, right = context_bounds(source, start, end, selected)
     parts, evidence, observations = [], [], []
+    audio_metadata = None
     with store.source_url(source) as (url, _):
         frames = iter_recommendation_frames(url, left, right, source, samples, heartbeat)
         try:
@@ -248,13 +279,17 @@ def collect_media(store, source, start, end, config, heartbeat):
                              'description': '원본의 실제 무음 연속 영상 발췌. 이 구간 밖의 동작은 관측하지 않았습니다.'})
             observations.append({'id': identity, 'kind': 'scene', 'start': excerpt_start, 'end': excerpt_end})
             parts.append({'id': identity, 'mimeType': 'video/mp4', 'data': payload})
-        if 'audio' in config['capabilities'] and {'speech', 'music'}.intersection(config.get('selectedSignals', ['speech', 'visual'])):
+        audio_enabled = 'audio' in config['capabilities'] and bool({'speech', 'music'}.intersection(config.get('selectedSignals', ['speech', 'visual'])))
+        if audio_enabled or selected is not None and config.get('_needsSpeechClock'):
             try:
-                metadata = probe_audio(url, source['duration'], heartbeat)
+                audio_metadata = _audio_metadata(url, source, config, heartbeat)
+                if audio_metadata is None or not audio_enabled:
+                    return {'parts': parts, 'evidence': evidence, 'observations': observations,
+                            '_audioTimeline': audio_metadata}
                 audio_start, audio_end = excerpt_bounds(source, start, end, config['audioSeconds'], selected)
                 with tempfile.TemporaryDirectory(prefix='horubak-rec-') as temporary:
                     path = Path(temporary) / 'evidence.wav'
-                    extract_audio(url, metadata, audio_start, audio_end, path, heartbeat)
+                    extract_audio(url, audio_metadata, audio_start, audio_end, path, heartbeat)
                     payload = path.read_bytes()
                 if len(payload) > 1024 * 1024:
                     raise TrackingFailure('RESULT_LIMIT', '추천 오디오가 처리 한도를 초과했습니다.')
@@ -267,7 +302,10 @@ def collect_media(store, source, start, end, config, heartbeat):
             except TrackingFailure as error:
                 if error.code != 'NO_AUDIO':
                     raise
-    return {'parts': parts, 'evidence': evidence, 'observations': observations}
+    result = {'parts': parts, 'evidence': evidence, 'observations': observations}
+    if selected is not None:
+        result['_audioTimeline'] = audio_metadata
+    return result
 
 
 def collect_event_media(store, source, ranges, config, heartbeat):
@@ -282,7 +320,7 @@ def collect_event_media(store, source, ranges, config, heartbeat):
         audio_enabled = 'audio' in config['capabilities'] and bool({'speech', 'music'}.intersection(config.get('selectedSignals', [])))
         if audio_enabled:
             try:
-                audio_metadata = probe_audio(url, source['duration'], heartbeat)
+                audio_metadata = _audio_metadata(url, source, config, heartbeat)
             except TrackingFailure as error:
                 if error.code != 'NO_AUDIO':
                     raise
@@ -310,10 +348,13 @@ def collect_event_media(store, source, ranges, config, heartbeat):
                 parts.append({'id': identity, 'mimeType': 'audio/wav', 'data': payload})
     if sum(len(part['data']) for part in parts) > 8 * 1024 * 1024:
         raise TrackingFailure('RESULT_LIMIT', '연속 장면 근거가 요청 크기 상한을 초과했습니다.')
-    return {'parts': parts, 'evidence': evidence, 'observations': observations}
+    result = {'parts': parts, 'evidence': evidence, 'observations': observations}
+    if config.get('analysisRange') is not None:
+        result['_audioTimeline'] = config.get('_selectedAudioMetadata', audio_metadata)
+    return result
 
 
-def dependency_evidence(store, source, reference, kind, start, end, analysis_range=None, *, context_seconds=60):
+def dependency_evidence(store, source, reference, kind, start, end, analysis_range=None, *, context_seconds=60, speech_offset=0):
     if reference is None:
         return []
     import full_stt_job
@@ -330,21 +371,35 @@ def dependency_evidence(store, source, reference, kind, start, end, analysis_ran
         raise ValueError('Dependency request exceeds the analysis range')
     left, right = max(lower, start - context_seconds), min(upper, end + context_seconds)
     read_left = max(0., left - .5) if kind != 'speech' and context_seconds == 0 else left
+    read_right = right
+    offset = Decimal(0)
+    if kind == 'speech' and analysis_range is not None:
+        if speech_offset is None:
+            raise TrackingFailure('DEPENDENCY_CHANGED', '선택 구간 전사의 오디오 시각을 확인하지 못했습니다.')
+        offset = Decimal(str(speech_offset))
+        read_left = max(0., float(Decimal(str(left)) - offset))
+        read_right = min(source['duration'], float(Decimal(str(right)) - offset))
+        if read_left >= read_right:
+            return []
     output, track_groups = [], []
-    for index in range(int(read_left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
+    for index in range(int(read_left // chunk), min(math.ceil(read_right / chunk), status['totalChunks'])):
         window = module.read_window(store, reference['jobId'], index * chunk)
         if not window:
             raise TrackingFailure('DEPENDENCY_CHANGED', '의존 분석의 불변 구간을 읽지 못했습니다.')
         if kind == 'speech':
             for item in window['segments']:
+                first, last = item['startSeconds'], item['endSeconds']
+                if analysis_range is not None:
+                    first = float(Decimal(str(first)) + offset)
+                    last = float(Decimal(str(last)) + offset)
                 # Stored STT segments have text but no word timings. A crossing
                 # segment cannot be clipped without transmitting outside words.
-                if analysis_range is not None and not left <= item['startSeconds'] < item['endSeconds'] <= right:
+                if analysis_range is not None and not left <= first < last <= right:
                     continue
-                if item['startSeconds'] < right and item['endSeconds'] > left:
+                if first < right and last > left:
                     description = item['text'] if len(item['text']) <= 1000 else item['text'][:970] + ' … (표시용 발췌)'
                     output.append({'id': f'speech-{reference["jobId"]}-{item["segmentIndex"]}', 'kind': kind,
-                                   'start': item['startSeconds'], 'end': item['endSeconds'], 'description': description})
+                                   'start': first, 'end': last, 'description': description})
         else:
             group = []
             for item in window['tracks']:

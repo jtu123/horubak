@@ -33,7 +33,8 @@ def synthetic_media(monkeypatch):
 
     monkeypatch.setattr(media, 'iter_recommendation_frames', frames)
     monkeypatch.setattr(media, 'extract_video', video)
-    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'duration': 100})
+    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'origin': 0, 'videoOrigin': 0, 'audioStart': 0,
+                                                       'audioEnd': 100, 'timelineClock': 'container'})
     monkeypatch.setattr(media, 'extract_audio', audio)
     return calls
 

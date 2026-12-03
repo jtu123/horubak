@@ -1,5 +1,6 @@
 """Bounded audio windows in original video time, including stream offsets."""
 import json
+from decimal import Decimal, ROUND_CEILING
 import math
 import os
 from pathlib import Path
@@ -46,22 +47,28 @@ def _probe(url, selector, heartbeat):
         return json.loads(output.read())
 
 
-def probe_audio(url, duration, heartbeat=lambda: None):
+def probe_audio(url, duration, heartbeat=lambda: None, clock='video'):
+    if clock not in {'video', 'container'}:
+        raise ValueError('Unsupported audio clock')
     trusted_loopback_source(url)
     audio = _probe(url, 'a:0', heartbeat)
     if not audio.get('streams'):
         raise TrackingFailure('NO_AUDIO', '원본에 오디오 트랙이 없어 한국어 전사를 생성할 수 없습니다.')
     video = _probe(url, 'v:0', heartbeat)
     try:
-        origin = float(video['streams'][0]['start_time'])
+        video_origin = float(video['streams'][0]['start_time'])
+        origin = float(audio['format']['start_time']) if clock == 'container' else video_origin
         stream = audio['streams'][0]
         start = float(stream['start_time'])
         length = float(stream['duration'])
-        if not all(math.isfinite(value) for value in (origin, start, length)) or not 0 < length <= 36001:
+        if not all(math.isfinite(value) for value in (origin, video_origin, start, length)) or not 0 < length <= 36001:
             raise ValueError('Unsupported audio duration')
         if start - origin > duration or start + length <= origin:
             raise ValueError('Audio does not intersect video timeline')
-        return {'origin': origin, 'audioStart': start, 'audioEnd': start + length}
+        metadata = {'origin': origin, 'audioStart': start, 'audioEnd': start + length}
+        if clock == 'container':
+            metadata.update(videoOrigin=video_origin, timelineClock='container')
+        return metadata
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise TrackingFailure('UNSUPPORTED_TIMELINE', '원본과 오디오의 시작 시각·길이를 확인할 수 없습니다.') from error
 
@@ -72,9 +79,16 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
     if not 0 <= start < end <= 36000 or end - start > 304.001:
         raise ValueError('Unbounded audio extraction')
     target = Path(target)
-    samples = math.ceil((end - start) * SAMPLE_RATE)
-    origin = metadata['origin'] + start
-    if metadata['audioStart'] >= metadata['origin'] + end or metadata['audioEnd'] <= origin:
+    if metadata.get('timelineClock') == 'container':
+        first, last, base = (Decimal(str(value)) for value in (start, end, metadata['origin']))
+        samples = int(((last - first) * SAMPLE_RATE).to_integral_value(rounding=ROUND_CEILING))
+        origin, absolute_end = base + first, base + last
+        outside = Decimal(str(metadata['audioStart'])) >= absolute_end or Decimal(str(metadata['audioEnd'])) <= origin
+    else:
+        samples = math.ceil((end - start) * SAMPLE_RATE)
+        origin, absolute_end = metadata['origin'] + start, metadata['origin'] + end
+        outside = metadata['audioStart'] >= absolute_end or metadata['audioEnd'] <= origin
+    if outside:
         with wave.open(str(target), 'wb') as output:
             output.setparams((1, 2, SAMPLE_RATE, 0, 'NONE', 'not compressed'))
             remaining = samples
@@ -86,7 +100,7 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
         return start
     # copyts keeps absolute input PTS. Subtract the displayed video origin,
     # not the audio stream origin, before resampling/padding missing samples.
-    filters = (f'atrim=start={origin}:end={metadata["origin"] + end},'
+    filters = (f'atrim=start={origin}:end={absolute_end},'
                f'asetpts=PTS-({origin})/TB,aresample={SAMPLE_RATE}:async=1:first_pts=0,'
                f'apad,atrim=end_sample={samples}')
     command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-y', '-v', 'error', '-max_alloc', '67108864',

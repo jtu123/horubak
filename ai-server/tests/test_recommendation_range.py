@@ -79,7 +79,7 @@ def test_range_runs_fifty_seconds_with_original_time_and_version_fence(configure
     store = MemoryStore()
     identity = create(store)
     plan = jobs.plan_for(store, identity)
-    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1}
+    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1, 'analysisMediaVersion': 'container-audio-stt-v2'}
     observed = []
 
     def collect(_, original, start, end, config, heartbeat):
@@ -185,6 +185,37 @@ def test_range_disabled_on_execution_job_stops_before_collection(configured, mon
     assert result['usage']['calls'] == 0 and not result['resumeAllowed'] and calls == []
 
 
+def test_prior_selected_media_plan_is_stopped_before_reusing_old_checkpoints(configured, monkeypatch):
+    current = jobs.range_configuration
+    monkeypatch.setattr(jobs, 'range_configuration', lambda config, _: {**config, 'analysisRangeVersion': 1})
+    store, original = MemoryStore(), source(262.757007)
+    identity = create(store, original)
+    frozen_hash = jobs.plan_for(store, identity)['inputHash']
+    monkeypatch.setattr(jobs, 'range_configuration', current)
+    result = jobs.run_job(store, identity, collect=lambda *_: pytest.fail('Old selected media was decoded'),
+                          recommend=lambda *_: pytest.fail('Old selected plan reached the model'))
+    assert result['state'] == 'failed' and result['error']['code'] == 'CONFIG_CHANGED'
+    assert not result['resumeAllowed'] and result['usage']['calls'] == 0
+    assert jobs.plan_for(store, identity)['inputHash'] == frozen_hash
+
+
+def test_prior_selected_publication_remains_readable_with_unchanged_hash(configured, monkeypatch):
+    current = jobs.range_configuration
+    monkeypatch.setattr(jobs, 'range_configuration', lambda config, _: {**config, 'analysisRangeVersion': 1})
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(262.757007), {'purpose': '기존 선택 작업', 'analysisRange': RANGE})
+    item = {'id': 'stable-adoption-reference', 'startSeconds': 160, 'endSeconds': 190,
+            'title': '기존 후보', 'summary': '기존 근거', 'reason': '기존 근거', 'warnings': [],
+            'evidence': [{'id': 'frame-stable', 'kind': 'scene', 'start': 178, 'end': 179, 'description': '관측'}]}
+    assert jobs.run_job(store, identity, collect=lambda *_: {'parts': [], 'evidence': [], 'observations': []},
+                         recommend=lambda *_: [item])['state'] == 'completed'
+    before, _ = store.read_json(jobs.key(identity, 'results/1.json'))
+    monkeypatch.setattr(jobs, 'range_configuration', current)
+    assert jobs.read_result(store, identity, 1) == before['result']
+    assert store.read_json(jobs.key(identity, 'results/1.json'))[0] == before
+    assert not jobs.job_status(store, identity)['resumeAllowed']
+
+
 def test_selected_boundaries_apply_to_frame_video_and_audio_inputs(monkeypatch):
     import numpy as np
 
@@ -206,7 +237,8 @@ def test_selected_boundaries_apply_to_frame_video_and_audio_inputs(monkeypatch):
 
     monkeypatch.setattr(media, 'iter_recommendation_frames', frames)
     monkeypatch.setattr(media, 'extract_video', video)
-    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'duration': original['duration']})
+    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'origin': 0, 'videoOrigin': 0, 'audioStart': 0,
+                                                       'audioEnd': original['duration'], 'timelineClock': 'container'})
     monkeypatch.setattr(media, 'extract_audio', audio)
     pack = media.collect_media(MemoryStore(), original, 150, 200, {
         'framesPerWindow': 12, 'capabilities': ['images', 'video', 'audio'],

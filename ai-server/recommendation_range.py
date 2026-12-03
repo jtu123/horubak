@@ -6,6 +6,7 @@ from recommendation_contract import AnalysisRange
 from tracking_worker import TrackingFailure
 
 ANALYSIS_RANGE_VERSION = 1
+SELECTED_MEDIA_VERSION = 'container-audio-stt-v2'
 CHUNK_SECONDS = 300
 
 
@@ -25,7 +26,8 @@ def analysis_windows(source, input_value):
 
 
 def range_configuration(config, input_value):
-    return {**config, 'analysisRangeVersion': ANALYSIS_RANGE_VERSION} if 'analysisRange' in input_value else config
+    return {**config, 'analysisRangeVersion': ANALYSIS_RANGE_VERSION,
+            'analysisMediaVersion': SELECTED_MEDIA_VERSION} if 'analysisRange' in input_value else config
 
 
 def context_bounds(source, start, end, selected=None):

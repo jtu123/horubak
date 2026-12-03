@@ -44,7 +44,8 @@ def continuous_range(monkeypatch):
         path.write_bytes(b'offline-audio-only')
     monkeypatch.setattr(media, 'extract_video', video)
     monkeypatch.setattr(media, 'extract_audio', audio)
-    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'duration': 1000})
+    monkeypatch.setattr(media, 'probe_audio', lambda *_: {'origin': 0, 'videoOrigin': 0, 'audioStart': 0,
+                                                       'audioEnd': 1000, 'timelineClock': 'container'})
     return extracted
 
 
@@ -169,3 +170,35 @@ def test_selected_source_cache_rejects_rehashed_observations_from_another_span(m
     with pytest.raises(TrackingFailure):
         scan.generate_chunk(store, plan, 'a' * 64, 0, 14.001, 64.001, lambda: None, acquire, release,
                             lambda *args: pytest.fail('Corrupt scoped cache triggered a provider request'))
+
+
+def test_selected_audio_clock_is_probed_once_per_outer_chunk_under_cpu_lease(monkeypatch, continuous_range):
+    store, original, identity = MemoryStore(), source(700), str(uuid.uuid4())
+    calls = []
+    def probe(url, duration, heartbeat, clock):
+        lease, _ = store.read_json('locks/tracking.json')
+        assert lease['jobId'] == 'recommendation:' + identity
+        heartbeat()
+        calls.append(clock)
+        return {'origin': 0, 'videoOrigin': .2, 'audioStart': 0, 'audioEnd': duration, 'timelineClock': 'container'}
+    monkeypatch.setattr(media, 'probe_audio', probe)
+    monkeypatch.setattr(scan, 'request', lambda *args: scan.ScanResponse(events=[]))
+    selected = {'startSeconds': 295, 'endSeconds': 625}
+    jobs.create_job(store, identity, original, {'purpose': '원본 관측', 'signals': ['visual', 'music'], 'analysisRange': selected})
+    assert jobs.run_job(store, identity)['state'] == 'completed'
+    assert calls == ['container'] * len(analysis_windows(original, {'analysisRange': selected}))
+
+
+def test_cancellation_during_selected_clock_probe_releases_lease_before_model(monkeypatch, continuous_range):
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    def probe(url, duration, heartbeat, clock):
+        jobs.cancel_job(store, identity)
+        heartbeat()
+        pytest.fail('Cancellation did not stop the clock probe')
+    monkeypatch.setattr(media, 'probe_audio', probe)
+    monkeypatch.setattr(scan, 'request', lambda *args: pytest.fail('Cancelled clock probe called model'))
+    jobs.create_job(store, identity, source(100), {'purpose': '원본 관측', 'signals': ['visual', 'music'],
+                    'analysisRange': {'startSeconds': 0, 'endSeconds': 30}})
+    assert jobs.run_job(store, identity)['state'] == 'cancelled'
+    lease, _ = store.read_json('locks/tracking.json')
+    assert lease['jobId'] is None and continuous_range == []

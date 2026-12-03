@@ -11,7 +11,7 @@ from full_tracking_store import Conflict
 from recommendation_budget import usage
 from recommendation_config import analysis_range_enabled, compatible_configuration, configuration
 from recommendation_contract import RecommendationInput
-from recommendation_media import collect_media, dependency_evidence
+from recommendation_media import collect_media, dependency_evidence, speech_clock_offset
 from recommendation_model import generate
 from recommendation_evaluation import evaluated_result, run_evaluation, retryable_work
 from recommendation_evaluation_media import preserve_media
@@ -403,10 +403,12 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 config = {**plan['configuration'], 'selectedSignals': plan['input']['signals']}
                 if selected is not None:
                     config['analysisRange'] = selected
+                    config['_needsSpeechClock'] = plan['transcript'] is not None and 'speech' in plan['input']['signals']
                 pack = collect(store, plan['source'], start, end, config, guard)
                 extra = {'analysis_range': selected} if selected is not None else {}
                 if 'speech' in plan['input']['signals']:
-                    pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end, **extra))
+                    speech_clock = {'speech_offset': speech_clock_offset(pack.get('_audioTimeline'))} if selected is not None else {}
+                    pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['transcript'], 'speech', start, end, **extra, **speech_clock))
                 pack['evidence'].extend(dependency_evidence(store, plan['source'], plan['tracking'], 'track', start, end, **extra))
                 if selected is not None:
                     left, right = analysis_bounds(plan['source'], plan['input'])
