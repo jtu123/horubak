@@ -13,6 +13,7 @@ from full_stt_media import extract_audio, probe_audio, wait_process
 from full_tracking_engine_process import process_options
 from full_tracking_engine_media import scaled_dimensions
 from full_tracking_job import digest
+from recommendation_config import TRACK_EVIDENCE_LIMIT
 from tracking_worker import TrackingFailure, trusted_loopback_source
 
 
@@ -278,7 +279,7 @@ def dependency_evidence(store, source, reference, kind, start, end):
         raise TrackingFailure('DEPENDENCY_CHANGED', '같은 원본의 완료된 전사·추적 결과가 필요합니다.')
     chunk = module.CHUNK_SECONDS
     left, right = max(0., start - 60), min(source['duration'], end + 60)
-    output = []
+    output, track_groups = [], []
     for index in range(int(left // chunk), min(math.ceil(right / chunk), status['totalChunks'])):
         window = module.read_window(store, reference['jobId'], index * chunk)
         if not window:
@@ -290,12 +291,28 @@ def dependency_evidence(store, source, reference, kind, start, end):
                     output.append({'id': f'speech-{reference["jobId"]}-{item["segmentIndex"]}', 'kind': kind,
                                    'start': item['startSeconds'], 'end': item['endSeconds'], 'description': description})
         else:
+            group = []
             for item in window['tracks']:
                 stamps = [point['time'] for point in item.get('observations', []) if left <= point.get('time', -1) < right]
                 if stamps:
-                    output.append({'id': f'track-{reference["jobId"]}-{item["id"]}-{index}', 'kind': kind,
-                                   'start': min(stamps), 'end': min(right, max(stamps) + .5),
-                                   'description': str(item.get('label', '피사체'))[:100] + ' — 표본 추적이며 신원/사건 인식이 아닙니다.'})
+                    first, last = min(stamps), max(stamps)
+                    entry = {'id': f'track-{reference["jobId"]}-{item["id"]}-{index}', 'kind': kind,
+                             'start': first, 'end': min(right, last + .5),
+                             'description': str(item.get('label', '피사체'))[:100] + ' — 표본 추적이며 신원/사건 인식이 아닙니다.'}
+                    output.append(entry)
+                    group.append((len(stamps), last - first, entry))
+            track_groups.append(group)
     if len(output) > 2000 or sum(len(item['description']) for item in output) > 60000:
         raise TrackingFailure('RESULT_LIMIT', '추천 구간의 전사·피사체 근거가 입력 한도를 초과했습니다.')
-    return output
+    if kind == 'speech':
+        return output
+    for group in track_groups:
+        group.sort(key=lambda item: (-item[0], -item[1], item[2]['id']))
+    selected = []
+    for rank in range(max((len(group) for group in track_groups), default=0)):
+        for group in track_groups:
+            if rank < len(group):
+                selected.append(group[rank][2])
+                if len(selected) == TRACK_EVIDENCE_LIMIT:
+                    return selected
+    return selected

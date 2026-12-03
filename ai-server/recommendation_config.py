@@ -4,6 +4,8 @@ import os
 
 from tracking_worker import TrackingFailure
 
+TRACK_EVIDENCE_LIMIT = 24
+
 
 def _number(name, low, high, integer=False):
     try:
@@ -25,6 +27,7 @@ def configuration():
         raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 모델의 입력 지원과 프로필 버전이 준비되지 않았습니다.')
     return {
         'schemaVersion': 1, 'promptVersion': 'purpose-evidence-v2', 'profileVersion': profile,
+        'evidenceVersion': 'bounded-tracks-v1', 'trackEvidenceLimit': TRACK_EVIDENCE_LIMIT,
         'model': model, 'capabilities': capabilities, 'chunkSeconds': 300,
         'maxCalls': _number('RECOMMENDATION_MAX_CALLS', 1, 500, True),
         'ownerDailyCalls': _number('RECOMMENDATION_OWNER_DAILY_CALLS', 1, 2000, True),
