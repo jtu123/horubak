@@ -135,6 +135,22 @@ def _media_bytes(candidate):
     return total
 
 
+def _request_payload(plan, candidates, pairs):
+    return {'purpose': plan['input']['purpose'], 'focus': plan['input'].get('focus', ''),
+            'candidates': [{'id': item['id'], 'evidence': grounded_evidence(item)} for item in candidates],
+            'pairs': pairs, 'mode': 'compare_pairs_only' if pairs else 'rate_candidates_only'}
+
+
+def _fits_request(plan, candidates, pairs):
+    try:
+        return (all(grounded_evidence(item) for item in candidates)
+                and sum(_media_bytes(item) for item in candidates) <= MAX_MEDIA_BYTES
+                and len(json.dumps(_request_payload(plan, candidates, pairs), ensure_ascii=False).encode('utf-8'))
+                <= plan['configuration']['evaluation']['maxRequestBytes'])
+    except (TrackingFailure, ValueError, KeyError, TypeError):
+        return False
+
+
 def request_evaluation(store, plan, candidates, pairs, guard):
     config = plan['configuration']
     api_key, model = gemini_settings()
@@ -164,9 +180,7 @@ def request_evaluation(store, plan, candidates, pairs, guard):
             attachments.extend([types.Part.from_text(text='Candidate ID: ' + candidate['id'] + '; Evidence ID: ' + descriptor['id']),
                                 types.Part.from_bytes(data=payload, mime_type=descriptor['mimeType'])])
         viewed.append({**candidate, '_evaluationMedia': descriptors})
-    payload = {'purpose': plan['input']['purpose'], 'focus': plan['input'].get('focus', ''),
-               'candidates': [{'id': item['id'], 'evidence': grounded_evidence(item)} for item in viewed], 'pairs': pairs,
-               'mode': 'compare_pairs_only' if pairs else 'rate_candidates_only'}
+    payload = _request_payload(plan, viewed, pairs)
     encoded = json.dumps(payload, ensure_ascii=False)
     contents = [types.Part.from_text(text=encoded), *attachments]
     if len(encoded.encode('utf-8')) > config['evaluation']['maxRequestBytes']:
@@ -264,6 +278,38 @@ def _read(store, plan, identity, candidates, pairs):
     return ledger, version
 
 
+def retryable_work(store, plan, source_sha256, candidates):
+    """Read-only feasibility for one more bounded count-and-generate request."""
+    config = plan['configuration']
+    policy = config.get('evaluation')
+    if not policy or policy['maxBatches'] < 1 or policy['maxSeconds'] <= 0:
+        return False
+    budget, _ = store.read_json(f'recommendation-jobs/{plan["id"]}/budget.json')
+    budget = budget or {}
+    if (budget.get('evaluationCalls', 0) + 2 > policy['maxCalls']
+            or budget.get('calls', 0) + 2 > config.get('maxCalls', policy['maxCalls'])):
+        return False
+    request_cost = (config.get('maxInputTokens', 0) * config.get('inputUsdPerMillion', 0)
+                    + config.get('maxOutputTokens', 0) * config.get('outputUsdPerMillion', 0)) / 1000000
+    if budget.get('reservedUsd', 0) + 2 * request_cost > config.get('maxCostUsd', float('inf')) + 1e-12:
+        return False
+    identity, pairs, _ = evaluation_input(plan, source_sha256, candidates)
+    ledger, _ = _read(store, plan, identity, candidates, pairs)
+    ledger = ledger or {'assessments': [], 'judgments': []}
+    assessed = {row['candidateId'] for row in ledger['assessments']}
+    judged = {tuple(sorted((row['candidateId'], row['representativeId']))) for row in ledger['judgments']}
+    eligible = sorted([item for item in candidates if grounded_evidence(item)], key=lambda item: item['id'])
+    if any(item['id'] not in assessed and _fits_request(plan, [item], []) for item in eligible[:policy['maxCandidates']]):
+        return True
+    by_id = {item['id']: item for item in eligible}
+    for pair in pairs:
+        oriented = orient_pair(pair, candidates, ledger['assessments'])
+        if (tuple(sorted(pair)) not in judged and oriented is not None
+                and _fits_request(plan, [by_id[identity] for identity in pair], [oriented])):
+            return True
+    return False
+
+
 def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
     identity, pairs, _ = evaluation_input(plan, source_sha256, candidates)
     ledger, version = _read(store, plan, identity, candidates, pairs)
@@ -280,12 +326,12 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
             continue
         try:
             item_bytes = _media_bytes(item)
-            if item_bytes > MAX_MEDIA_BYTES:
-                raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '후보의 전체 원본 근거가 요청 상한을 초과했습니다.')
+            if not _fits_request(plan, [item], []):
+                raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '후보의 전체 원본 근거·입력이 요청 상한을 초과했습니다.')
         except (TrackingFailure, ValueError, KeyError, TypeError) as error:
             record_failure(store, plan, 'evaluation.media', error, context={'candidateId': item['id']})
             continue
-        if batch and (len(batch) == 5 or size + item_bytes > MAX_MEDIA_BYTES):
+        if batch and (len(batch) == 5 or size + item_bytes > MAX_MEDIA_BYTES or not _fits_request(plan, batch + [item], [])):
             batches.append((batch, []))
             batch, size = [], 0
         batch.append(item)
@@ -307,7 +353,7 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
                 continue
             batch_pairs = [oriented]
             try:
-                if sum(_media_bytes(item) for item in batch) > MAX_MEDIA_BYTES:
+                if not _fits_request(plan, batch, batch_pairs):
                     raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '비교할 두 후보의 전체 원본 근거가 요청 상한을 초과했습니다.')
             except (TrackingFailure, ValueError, KeyError, TypeError) as error:
                 record_failure(store, plan, 'evaluation.media', error, context={'pairs': batch_pairs})

@@ -530,3 +530,30 @@ def test_mixed_valid_and_outside_observations_record_raw_failure_without_clampin
     assert raw['events'][0]['eventStartSeconds'] == 57 and raw['events'][1]['eventEndSeconds'] == 66
     assert not any(value[0].get('value', {}).get('range', {}).get('start') == 45
                    for key, value in store.objects.items() if key.startswith('source-events/'))
+
+
+@pytest.mark.parametrize('budget_code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('earlier_invalid', [False, True])
+def test_every_late_budget_stop_preserves_verified_candidate_and_prioritizes_stop_reason(monkeypatch, budget_code, earlier_invalid):
+    from tracking_worker import TrackingFailure
+    scan, store, plan, locks, acquire, release = scan_fixture(monkeypatch)
+    checked = []
+    def request(store, plan, pack, schema, instruction, extra, fps, guard):
+        if schema is scan.ScanResponse:
+            left = extra['scanRange']['start']
+            if earlier_invalid and left == 45:
+                bad = observation_payload(pack, 46, 47)
+                bad['evidenceIds'] = ['unavailable-evidence']
+                return schema(events=[bad])
+            return schema(events=[observation_payload(pack, 10, 11)] if left == 0 else
+                          [observation_payload(pack, 40, 41)] if left == 30 else [])
+        if schema is scan.MatchResponse:
+            return matched_response(scan, extra)
+        checked.append(extra)
+        if len(checked) == 2:
+            raise TrackingFailure(budget_code, '후속 검증 예약 상한')
+        return schema(matchesPurpose=True, event=event_payload(pack, extra['eventRange']['start'], extra['eventRange']['end']))
+    result = scan.generate_chunk(store, plan, 'a' * 64, 0, 0, plan['source']['duration'], lambda: None,
+                                 acquire, release, request)
+    assert len(result['candidates']) == 1 and len(checked) == 2
+    assert result['errorCode'] == result['stopReason'] == budget_code

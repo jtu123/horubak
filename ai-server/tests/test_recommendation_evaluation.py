@@ -450,6 +450,117 @@ def test_evaluation_only_resume_is_not_offered_after_its_finite_call_allowance(m
     assert not jobs.job_status(store, identity)['resumeAllowed']
 
 
+@pytest.mark.parametrize('reason', ['ungrounded', 'candidate_cap', 'pair_cap'])
+def test_structurally_unevaluated_work_is_not_resumable_and_raced_noop_keeps_result_version(monkeypatch, reason):
+    config = {**plan()['configuration'], 'maxCalls': 100, 'maxCostUsd': 1, 'deadlineSeconds': 100}
+    config['evaluation'] = dict(config['evaluation'])
+    items = [candidate('a')]
+    if reason == 'ungrounded':
+        items[0]['evidence'] = [{'id': 'track-only', 'kind': 'track', 'start': 1, 'end': 10,
+                                'description': '표본 추적이며 신원/사건 인식이 아닙니다.'}]
+    elif reason == 'candidate_cap':
+        config['evaluation']['maxCandidates'] = 1
+        items.append(candidate('b', 60, 'separate_unique_term'))
+    else:
+        config['evaluation']['maxPairs'] = 0
+        items.append(candidate('b', 60))
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(130), {'purpose': '피벗', 'targetCount': 2})
+    def rate(s, p, batch, pairs, guard):
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    first = jobs.run_job(store, identity, collect=collect, recommend=lambda *_: items, evaluate=rate)
+    original = copy.deepcopy(jobs.read_result(store, identity))
+    assert first['state'] == 'partial' and not first['resumeAllowed']
+    jobs.update_state(store, identity, {'state': 'queued'})  # An older client may already have queued a resume.
+    raced = jobs.run_job(store, identity, recommend=lambda *_: pytest.fail('Completed source was regenerated'),
+                         evaluate=lambda *_: pytest.fail('No feasible evaluation work existed'))
+    assert raced['resultVersion'] == 1 and jobs.read_result(store, identity) == original
+
+
+def test_permanently_oversized_pending_pair_is_not_retryable_evaluation_work():
+    store, snapshot = MemoryStore(), plan()
+    snapshot['configuration'].update(budget_config(), maxCalls=30)
+    items = [candidate('a'), candidate('b', 60)]
+    for item in items:
+        item['_evaluationMedia'] = [{'id': item['evidence'][0]['id'], 'bytes': 5 * 1024 * 1024}]
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None,
+                              lambda s, p, batch, pairs, g: evaluation.validate_response(response(batch, pairs), batch, pairs))
+    assert not evaluation.retryable_work(store, snapshot, 'a' * 64, items)
+
+
+def test_one_remaining_evaluation_reservation_cannot_complete_another_request():
+    store, snapshot = MemoryStore(), plan()
+    snapshot['configuration'].update(budget_config(), maxCalls=100)
+    store.write_json(f'recommendation-jobs/{snapshot["id"]}/budget.json',
+                     {'calls': 19, 'evaluationCalls': 19, 'reservedUsd': .1})
+    assert not evaluation.retryable_work(store, snapshot, 'a' * 64, [candidate()])
+
+
+def test_text_request_limits_split_feasible_candidates_and_reject_permanently_oversized_one():
+    store, snapshot = MemoryStore(), plan()
+    snapshot['configuration'].update(budget_config(), maxCalls=30)
+    items = [candidate('a', 0, '가' * 100), candidate('b', 60, '나' * 100)]
+    one = len(json.dumps(evaluation._request_payload(snapshot, items[:1], []), ensure_ascii=False).encode('utf-8'))
+    snapshot['configuration']['evaluation']['maxRequestBytes'] = one + 10
+    assert evaluation.retryable_work(store, snapshot, 'a' * 64, items)
+    batches = []
+    def request(s, p, batch, pairs, guard):
+        batches.append([item['id'] for item in batch])
+        return evaluation.validate_response(response(batch, pairs), batch, pairs)
+    evaluation.run_evaluation(store, snapshot, 'a' * 64, items, lambda: None, request)
+    assert batches == [['a'], ['b']]
+    huge = candidate('c', 120, '다' * 1000)
+    assert not evaluation.retryable_work(store, snapshot, 'a' * 64, [huge])
+
+
+@pytest.mark.parametrize('budget_code', ['BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('earlier_invalid', [False, True])
+def test_no_evaluation_late_job_budget_stop_commits_first_chunk_and_never_starts_next(monkeypatch, budget_code, earlier_invalid):
+    import recommendation_scan as scan
+    from test_recommendation_scan import event_payload, observation_payload, matched_response
+    duration = 625
+    scan_count = len(scan.scan_spans(0, 300, duration))
+    allowance = scan_count + 2  # All discovery requests, matching, then one successful verification.
+    config = {**budget_config(), 'model': 'unit-test', 'maxCalls': allowance if budget_code == 'BUDGET_EXHAUSTED' else 100,
+              'ownerDailyCalls': allowance if budget_code == 'DAILY_BUDGET_EXHAUSTED' else 100,
+              'serviceDailyCalls': 100, 'deadlineSeconds': 100, 'capabilities': ['video'],
+              'coverage': {'version': 'continuous-facts-v2'}}
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    jobs.create_job(store, identity, source(duration), {'purpose': '관측한 사건', 'signals': ['visual'], 'targetCount': 2})
+    collected, attempts = [], []
+    def media(store, source, ranges, config, guard):
+        collected.extend(ranges)
+        refs = [{'id': f'video-{left}', 'kind': 'scene', 'start': left, 'end': right, 'description': '실제 발췌'} for left, right in ranges]
+        return {'parts': [{'id': ref['id'], 'mimeType': 'video/mp4', 'data': b'offline-only-proof'} for ref in refs],
+                'evidence': refs, 'observations': refs}
+    monkeypatch.setattr(scan, 'collect_event_media', media)
+    def request(s, p, pack, schema, instruction, extra, fps, guard):
+        attempts.append(schema.__name__)
+        reserve(s, p['id'], p['source']['objectKey'].split('/')[1], config)
+        if schema is scan.ScanResponse:
+            left = extra['scanRange']['start']
+            if earlier_invalid and left == 45:
+                row = observation_payload(pack, 46, 47)
+                row['evidenceIds'] = ['unavailable-evidence']
+                return schema(events=[row])
+            return schema(events=[observation_payload(pack, 10, 11)] if left == 0 else
+                          [observation_payload(pack, 40, 41)] if left == 30 else [])
+        if schema is scan.MatchResponse:
+            return matched_response(scan, extra)
+        return schema(matchesPurpose=True, event=event_payload(pack, extra['eventRange']['start'], extra['eventRange']['end']))
+    monkeypatch.setattr(jobs, 'generate_chunk', lambda *args: scan.generate_chunk(*args, model_request=request))
+    status = jobs.run_job(store, identity)
+    result = jobs.read_result(store, identity)
+    assert status['state'] == 'partial' and status['error']['code'] == budget_code
+    assert status['scanRanges'] == [{'start': 0, 'end': 300}]
+    assert status['failedRanges'] == [{'start': 0, 'end': 300, 'code': budget_code}]
+    assert result['resultVersion'] == 1 and len(result['candidates']) == 1 and 'evaluation' not in result
+    assert attempts.count('ScanResponse') == scan_count and attempts.count('VerificationResponse') == 2
+    assert max(left for left, _ in collected) <= 285
+
+
 @pytest.mark.parametrize('variant,stage', [('valid', None), ('json', 'evaluation.schema'),
                                         ('candidate', 'evaluation.grounding'), ('evidence', 'evaluation.grounding'),
                                         ('empty', 'evaluation.omission'), ('provider', 'evaluation.provider')])
