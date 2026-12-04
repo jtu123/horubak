@@ -1,0 +1,98 @@
+diff --git a/backend/src/project-sources.ts b/backend/src/project-sources.ts
+index 8a65b23..3f99e57 100644
+--- a/backend/src/project-sources.ts
++++ b/backend/src/project-sources.ts
+@@ -1,4 +1,4 @@
+-import { mkdirSync, renameSync, rmSync } from 'node:fs';
++import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+ import { execFile } from 'node:child_process';
+ import { promisify } from 'node:util';
+ import { randomUUID } from 'node:crypto';
+@@ -109,6 +109,11 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+         const projectId = String(req.params.id);
+         const start = Number(req.query.start);
+         const duration = Number(req.query.duration);
++        const subtitleVisible = req.query.subtitleVisible !== 'false';
++        const subtitleSize = Math.min(48, Math.max(16, Number(req.query.subtitleSize) || 26));
++        const subtitlePosition = String(req.query.subtitlePosition ?? 'bottom');
++        const subtitleBold = req.query.subtitleBold !== 'false';
++        const subtitleColor = String(req.query.subtitleColor ?? '#ffffff');
+ 
+         if (
+           !Number.isFinite(start) ||
+@@ -153,8 +158,44 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+         const clipFileName = `${randomUUID()}.mp4`;
+         const input = join(originals, source.filename);
+         const output = join(clips, clipFileName);
++        const subtitleFile = join(clips, `${randomUUID()}.srt`);
++
++        const transcriptRow = db.prepare(
++          'SELECT segments FROM project_transcripts WHERE owner_id=? AND project_id=?'
++        ).get(user.id, projectId) as { segments: string } | undefined;
++        const transcriptSegments = transcriptRow ? JSON.parse(transcriptRow.segments) as Array<{
++          startSeconds: number; endSeconds: number; text: string;
++        }> : [];
++        const subtitleLines = transcriptSegments
++          .filter(segment => segment.endSeconds > start && segment.startSeconds < start + duration)
++          .map((segment, index) => {
++            const from = Math.max(0, segment.startSeconds - start);
++            const to = Math.min(duration, segment.endSeconds - start);
++            const timestamp = (seconds: number) => {
++              const whole = Math.max(0, Math.floor(seconds));
++              const millis = Math.round((seconds - whole) * 1000);
++              const hours = Math.floor(whole / 3600);
++              const minutes = Math.floor((whole % 3600) / 60);
++              const secs = whole % 60;
++              return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
++            };
++            return `${index + 1}\n${timestamp(from)} --> ${timestamp(to)}\n${segment.text.trim()}\n`;
++          });
++        const hasSubtitles = subtitleVisible && subtitleLines.length > 0;
++        if (hasSubtitles) writeFileSync(subtitleFile, subtitleLines.join('\n'), 'utf8');
+ 
+         try {
++          const subtitlePath = subtitleFile
++            .replace(/\\/g, '/')
++            .replace(/:/g, '\\:')
++            .replace(/'/g, "\\\\'");
++          const color = /^#[0-9a-f]{6}$/i.test(subtitleColor) ? subtitleColor.slice(1) : 'ffffff';
++          const assColor = `&H00${color.slice(4, 6)}${color.slice(2, 4)}${color.slice(0, 2)}`;
++          const alignment = subtitlePosition === 'top' ? 8 : subtitlePosition === 'center' ? 5 : 2;
++          const style = `FontSize=${subtitleSize},PrimaryColour=${assColor},Alignment=${alignment},Bold=${subtitleBold ? 1 : 0}`.replace(/,/g, '\\,');
++          const videoFilter = 'scale=1080:1920:force_original_aspect_ratio=increase,' +
++            'crop=1080:1920,setsar=1' +
++            (hasSubtitles ? `,subtitles=filename='${subtitlePath}':force_style='${style}'` : '');
+           await promisify(execFile)(
+             'ffmpeg',
+             [
+@@ -166,8 +207,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+               '-t',
+               String(duration),
+               '-vf',
+-              'scale=1080:1920:force_original_aspect_ratio=increase,' +
+-              'crop=1080:1920,setsar=1',
++              videoFilter,
+               '-c:v',
+               'libx264',
+               '-pix_fmt',
+@@ -181,7 +221,10 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+               windowsHide: true,
+             }
+           );
+-        } catch {
++        } catch (error) {
++          const detail = error as NodeJS.ErrnoException & { stderr?: Buffer | string };
++          const stderr = detail.stderr ? String(detail.stderr).slice(-1200) : '';
++          console.error('FFmpeg clip generation failed:', stderr || detail.message || 'unknown error');
+           rmSync(output, { force: true });
+ 
+           throw new HttpError(
+@@ -190,6 +233,8 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+             '영상 클립을 생성하지 못했습니다. ' +
+             'FFmpeg와 원본 영상을 확인해 주세요.'
+           );
++        } finally {
++          rmSync(subtitleFile, { force: true });
+         }
+ 
+         db.prepare(`

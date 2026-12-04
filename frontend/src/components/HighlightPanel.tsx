@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../api';
 
 
@@ -21,21 +21,28 @@ async function readJson<T>(response: Response): Promise<T> {
 
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(
+    const error = new Error(
       body?.detail || body?.message || `요청 실패 (${response.status})`,
     );
+    Object.assign(error, { status: response.status });
+    throw error;
   }
 
   return response.json();
 }
 
-export function HighlightPanel({ projectId }: { projectId: string }) {
+export function HighlightPanel({ projectId, transcribe, onClipCreated }: {
+  projectId: string;
+  transcribe: (file: File) => Promise<void>;
+  onClipCreated?: (highlight: Highlight, clipFileName: string) => void;
+}) {
   const [genre, setGenre] = useState<Genre>('lecture');
   const [highlights, setHighlights] = useState<Highlight[] | null>(null);
   const [busy, setBusy] = useState<'recommend' | 'create' | null>(null);
   const [error, setError] = useState('');
   const [clipFileName, setClipFileName] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
+  const input = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
     return () => {
@@ -45,21 +52,44 @@ export function HighlightPanel({ projectId }: { projectId: string }) {
 
   const projectPath = encodeURIComponent(projectId);
 
-  async function recommend() {
-    setBusy('recommend');
-    setError('');
-    setHighlights(null);
-
-    try {
+  async function requestRecommendation() {
       const response = await apiFetch(
         `/api/transcripts/projects/${projectPath}/highlights?genre=${genre}`,
         { method: 'POST' },
       );
       const result = await readJson<{ highlights: Highlight[] }>(response);
       setHighlights(result.highlights);
+  }
+
+  async function recommend() {
+    setBusy('recommend');
+    setError('');
+    setHighlights(null);
+    try {
+      // 화면에 현재 자막이 없어도 서버에 저장된 전사를 먼저 사용한다.
+      await requestRecommendation();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '추천에 실패했어요.');
+      const status = cause instanceof Error && 'status' in cause
+        ? Number((cause as Error & { status?: number }).status)
+        : 0;
+      if (status === 409) {
+        input.current?.click();
+      } else {
+        setError(cause instanceof Error ? cause.message : '추천에 실패했어요.');
+      }
     } finally {
+      setBusy(null);
+    }
+  }
+
+  async function handleFile(file: File) {
+    setBusy('recommend');
+    setError('');
+    try {
+      await transcribe(file);
+      await requestRecommendation();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '전사 후 추천에 실패했어요.');
       setBusy(null);
     }
   }
@@ -81,6 +111,7 @@ export function HighlightPanel({ projectId }: { projectId: string }) {
         { method: 'POST' },
       );
       const result = await readJson<{ clipFileName: string }>(response);
+      onClipCreated?.(highlight, result.clipFileName);
       setClipFileName(result.clipFileName);
       const videoResponse = await apiFetch(
   `/api/videos/clips/${encodeURIComponent(result.clipFileName)}`,
@@ -124,6 +155,12 @@ setPreviewUrl(URL.createObjectURL(await videoResponse.blob()));
       <button type="button" disabled={busy !== null} onClick={recommend}>
         하이라이트 추천
       </button>
+      <input ref={input} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov"
+        aria-label="전사할 원본 영상" onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void handleFile(file);
+        }} />
 
       {busy && (
         <p role="status">

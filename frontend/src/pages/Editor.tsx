@@ -20,6 +20,7 @@ import type { ContextResult } from '../services/analysis';
 import { useProjectTranscript } from '../services/useProjectTranscript';
 import { TranscriptAnalysis } from '../components/TranscriptAnalysis';
 import { TrackingPanel } from '../components/TrackingPanel';
+import { apiFetch } from '../api';
 import '../styles/editor-v3.css';
 import '../styles/editor-history.css';
 
@@ -119,6 +120,57 @@ export function Editor() {
   const span = windowEnd - windowStart;
   const seek = (value: number) => { setTime(value); setPlaying(false); };
   const switchClip = (nextId: string) => { selectClip(project.id, nextId); setParams({ clip: nextId }); };
+  const renderStyledClip = async () => {
+  if (rendering || !project || !clip) return;
+
+  setRendering(true);
+
+  try {
+    const query = new URLSearchParams({
+      start: String(edit.start),
+      duration: String(edit.end - edit.start),
+      subtitleVisible: String(edit.subtitleVisible),
+      subtitleSize: String(edit.subtitleSize),
+      subtitleColor: edit.subtitleColor,
+      subtitlePosition: edit.subtitlePosition,
+      subtitleBold: String(edit.subtitleBold),
+    });
+
+    const response = await apiFetch(
+      `/api/videos/projects/${encodeURIComponent(project.id)}/clips?${query}`,
+      { method: 'POST' }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.detail || result.message || `MP4 생성 실패 (${response.status})`
+      );
+    }
+
+    if (!result.clipFileName) {
+      throw new Error('생성된 MP4 파일명을 받지 못했습니다.');
+    }
+
+    updateClip(project.id, clip.id, {
+      renderedFileName: result.clipFileName,
+    });
+
+    notify(
+      'MP4를 다시 생성했어요',
+      '현재 자막 스타일이 영상에 반영됐습니다.'
+    );
+  } catch (error) {
+    notify(
+      'MP4 생성 실패',
+      error instanceof Error ? error.message : '다시 시도해 주세요.',
+      'error'
+    );
+  } finally {
+    setRendering(false);
+  }
+};
   const checkContext = async () => {
     if (!canAnalyze || !transcriptState.contextReady || transcriptState.analyzing || contextLoading || error) return;
     contextAbort.current?.abort();
@@ -149,6 +201,8 @@ export function Editor() {
     if (!commit({ start: suggestion.startSeconds, end: suggestion.endSeconds, contextApplied: true })) return;
     seek(suggestion.startSeconds); setContextReview(null); notify('이 클립에 맥락 보정안을 적용했어요');
   };
+  const [rendering, setRendering] = useState(false);
+
   return <div className="editor-page v3-editor">
     <div className="v3-editor-heading"><div><Link to={'/projects/' + project.id + '?tab=clips'} className="back-link"><ArrowLeft size={15} />{project.title}</Link><div className="v3-editor-title"><h1>{clip.title}</h1><span className="v3-count">{formatTime(Math.max(0, edit.end - edit.start))}</span></div><div className="v3-editor-meta"><span>{getProjectLabel(project)}</span><span>·</span><span className={storageError ? 'v3-save-status is-error' : 'v3-save-status'}>{storageError ? '저장 실패' : (serverAuth && !user?.guest ? (syncStatus === 'saving' ? '서버 저장 중…' : ['error', 'conflict'].includes(syncStatus) ? '서버 저장 확인 필요' : '서버에 저장됨') : '브라우저에 저장됨')}</span></div></div><div className="v3-editor-actions"><label className="v3-clip-switch"><Layers3 size={15} /><span className="sr-only">편집할 클립</span><select aria-label="편집할 클립" value={clip.id} onChange={event => switchClip(event.target.value)}>{clips.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><div className="v3-history-actions" role="group" aria-label="편집 이력"><button className="icon-button" aria-label="되돌리기" title="되돌리기 (Ctrl/⌘ Z)" disabled={!history.past.length} onClick={() => stepHistory('undo')}><Undo2 size={16} /></button><button className="icon-button" aria-label="다시 실행" title="다시 실행 (Ctrl/⌘ Shift Z)" disabled={!history.future.length} onClick={() => stepHistory('redo')}><Redo2 size={16} /></button></div><button className="icon-button v3-shortcut-help" aria-label="편집 단축키" title="편집 단축키" onClick={() => setShortcuts(true)}><Keyboard size={16} /></button><button className="btn primary" disabled={!!error} onClick={() => setExporting(true)}>결과 확인<ArrowRight size={15} /></button></div></div>
     <div className="v3-demo-strip"><Info size={14} /><span>{match ? '경기 샘플 영상 · 미리 정한 후보 · MP4 출력 연결 전' : sample ? '샘플 분석·이미지입니다. 실제 AI 분석과 MP4 출력은 연결 전입니다.' : '한국어 전사·맥락 검토 · MP4 출력 연결 전'}</span></div>

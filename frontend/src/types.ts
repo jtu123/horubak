@@ -27,6 +27,8 @@ export interface EditState {
 
   // 자막
   subtitle: string;
+  /** 서버에서 생성한 자막 합성 MP4 파일명 */
+  renderedFileName?: string;
   subtitleSize: number;
   subtitleColor: string;
   subtitleVisible: boolean;

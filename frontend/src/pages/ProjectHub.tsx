@@ -29,7 +29,7 @@ export function ProjectHub() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { projects, createClip, createClips, selectClip, duplicateClip, renameClip, deleteClip, updateProject, notify, storageError: localStorageError, user, serverAuth, syncStatus, videos } = useWorkspace();
+  const { projects, createClip, createClips, updateClip, selectClip, duplicateClip, renameClip, deleteClip, updateProject, notify, storageError: localStorageError, user, serverAuth, syncStatus, videos } = useWorkspace();
   const storageError = localStorageError || ['error', 'conflict'].includes(syncStatus);
   const saveLabel = storageError ? '저장 실패' : serverAuth && !user?.guest ? syncStatus === 'saving' ? '서버 저장 중…' : '서버에 저장됨' : '브라우저에 저장됨';
   const project = projects.find(p => p.id === id);
@@ -119,7 +119,24 @@ export function ProjectHub() {
     <PillTabs label="프로젝트 탐색" value={tab} options={HUB_TABS} onChange={value => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next); }} panelId="project-hub-panel" />
     <div id="project-hub-panel" role="tabpanel" className="v3-hub-panel">
       {tab === 'candidates' && <>
-        {!sample && <HighlightPanel projectId={project.id} />}
+        {!sample && <HighlightPanel
+          projectId={project.id}
+          transcribe={async file => { await transcriptState.analyze(file); }}
+          onClipCreated={(highlight, clipFileName) => {
+            const clipId = createClip(project.id, {
+              id: `ai-${highlight.startSegmentIndex}-${highlight.endSegmentIndex}`,
+              title: highlight.title,
+              summary: highlight.reason,
+              start: highlight.startSeconds,
+              end: highlight.endSeconds,
+              reason: highlight.reason,
+              evidenceIds: [],
+              score: 100,
+            });
+            if (clipId) updateClip(project.id, clipId, { renderedFileName: clipFileName });
+            notify('클립을 저장했어요', highlight.title);
+          }}
+        />}
         <div className="v3-section-heading"><div><h2>어떤 순간을 남길까요?</h2><p>{sample ? '원본 근거를 확인하고, 원하는 후보를 클립으로 만드세요.' : '분석 결과를 연결하면 이곳에 추천 후보가 표시됩니다.'}</p></div><span className="v3-count">{visible.length}개 후보</span></div>
         {candidates.length > 0 && <section className="candidate-explorer" aria-label="후보 찾기"><div className="candidate-explorer-fields">
           <label className="candidate-explorer-search"><Search size={15} /><span className="sr-only">후보 검색</span><input aria-label="후보 검색" placeholder="후보 검색" value={filters.query} onChange={event => changeFilters({ query: event.target.value })} />{filters.query && <button className="icon-button" aria-label="후보 검색 지우기" onClick={() => changeFilters({ query: '' })}><X size={13} /></button>}</label>
