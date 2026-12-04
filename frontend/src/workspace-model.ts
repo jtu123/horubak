@@ -183,6 +183,16 @@ export function updateProjectClip(project: Project, clipId: string, patch: Parti
   return normalizeProject({ ...project, updatedAt: now, clips: getProjectClips(project).map(clip => clip.id === clipId ? { ...clip, edit: { ...clip.edit, ...patch }, updatedAt: now } : clip) })!;
 }
 
+export function moveProjectClip(project: Project, clipId: string, direction: -1 | 1, now = new Date().toISOString()): Project {
+  const clips = getProjectClips(project);
+  const from = clips.findIndex(clip => clip.id === clipId);
+  const to = from + direction;
+  if (from < 0 || to < 0 || to >= clips.length) return project;
+  const reordered = [...clips];
+  [reordered[from], reordered[to]] = [reordered[to], reordered[from]];
+  return { ...project, clips: reordered, updatedAt: now };
+}
+
 export interface ProjectStorage { getItem(key: string): string | null; setItem(key: string, value: string): void }
 export interface LoadedProjects { projects: Project[]; writeAllowed: boolean; notice?: string; backupKey?: string }
 

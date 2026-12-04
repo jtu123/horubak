@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CANDIDATES, createVisualSample, getProjectCandidates, getProjectEvidence, getProjectTranscript } from './data';
-import { addProjectClip, getActiveClip, getProjectClips, loadProjectCollection, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
+import { addProjectClip, getActiveClip, getProjectClips, loadProjectCollection, moveProjectClip, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
+import { searchClips } from './clip-search';
 import type { ProjectStorage } from './workspace-model';
 import type { Project } from './types';
 
@@ -129,6 +130,69 @@ describe('independent clips and the legacy active-edit mirror', () => {
   it('does not switch to a nonexistent clip', () => {
     const original = normalizeProject(legacy)!;
     expect(selectProjectClip(original, 'not-found')).toBe(original);
+  });
+});
+
+describe('saved clip order and title search round trip', () => {
+  const empty = normalizeProject({ ...legacy, clips: [], edit: undefined })!;
+  const threeClips = () => ['one', 'two', 'three'].reduce((project, id) => addProjectClip(project, id, undefined, '2026-12-04T00:00:00Z'), empty);
+
+  it('moves the middle clip one place without mutating clips, edits, timestamps or active state', () => {
+    const project = threeClips();
+    const before = structuredClone(project);
+    const moved = moveProjectClip(project, 'two', -1, '2026-12-04T01:00:00Z');
+    expect(moved.clips!.map(clip => clip.id)).toEqual(['two', 'one', 'three']);
+    expect(moved.activeClipId).toBe(project.activeClipId);
+    expect(moved.edit).toBe(project.edit);
+    expect(moved.updatedAt).toBe('2026-12-04T01:00:00Z');
+    for (const clip of project.clips!) expect(moved.clips!.find(item => item.id === clip.id)).toBe(clip);
+    expect(project).toEqual(before);
+  });
+
+  it('leaves absent IDs and first/last boundary moves unchanged', () => {
+    const project = threeClips();
+    expect(moveProjectClip(project, 'missing', 1)).toBe(project);
+    expect(moveProjectClip(project, 'one', -1)).toBe(project);
+    expect(moveProjectClip(project, 'three', 1)).toBe(project);
+    expect(moveProjectClip(empty, 'missing', -1)).toBe(empty);
+  });
+
+  it('applies consecutive moves to the latest collection without losing a newly added clip or edit', () => {
+    let project = moveProjectClip(threeClips(), 'three', -1);
+    project = updateProjectClip(project, 'two', { subtitle: '이동 사이에 저장한 편집', cropX: 19 });
+    project = addProjectClip(project, 'four');
+    project = moveProjectClip(project, 'three', -1);
+    expect(project.clips!.map(clip => clip.id)).toEqual(['three', 'one', 'two', 'four']);
+    expect(project.clips!.find(clip => clip.id === 'two')!.edit).toMatchObject({ subtitle: '이동 사이에 저장한 편집', cropX: 19 });
+    expect(project.activeClipId).toBe('four');
+  });
+
+  it('restores two named scenes in saved order and opens each search match by its original ID', () => {
+    let project = addProjectClip(empty, 'concept', CANDIDATES.lecture[0], '2026-12-04T00:00:00Z');
+    project = addProjectClip(project, 'practice', {
+      ...CANDIDATES.lecture[1],
+      recommendationRef: { jobId: 'job', resultVersion: 2, candidateId: CANDIDATES.lecture[1].id, inputHash: 'input', sourceUploadId: 'source', sourceSha256: 'hash' },
+    }, '2026-12-04T00:01:00Z');
+    project = updateProjectClip(project, 'concept', { start: 10, end: 42, subtitle: '개념 자막', subtitleSize: 22, cropX: 14, aspectRatio: '16:9' });
+    project = updateProjectClip(project, 'practice', { start: 70, end: 110, subtitle: '풀이 자막', subtitleSize: 36, cropX: 82, aspectRatio: '9:16' });
+    project = patchProject(project, { clips: project.clips!.map(clip => ({ ...clip, title: clip.id === 'concept' ? '개념 설명' : '문제 풀이' })) });
+    const beforeMove = structuredClone(project);
+    project = moveProjectClip(project, 'practice', -1);
+    const storage = new MemoryStorage();
+    storage.setItem(KEY, JSON.stringify([project]));
+    const restored = loadProjectCollection(storage, KEY, () => []).projects[0];
+    expect(restored.clips!.map(clip => clip.id)).toEqual(['practice', 'concept']);
+    expect(restored.activeClipId).toBe('practice');
+    expect(restored.sourceName).toBe(legacy.sourceName);
+    for (const title of ['개념 설명', '문제 풀이']) {
+      const [found] = searchClips(restored.clips!, title);
+      const original = beforeMove.clips!.find(clip => clip.id === found.id)!;
+      expect(found).toEqual(original);
+      const opened = selectProjectClip(restored, found.id);
+      expect(getActiveClip(opened)?.id).toBe(original.id);
+      expect(opened.edit).toEqual(original.edit);
+    }
+    expect(searchClips(restored.clips!, '')).toEqual(restored.clips);
   });
 });
 

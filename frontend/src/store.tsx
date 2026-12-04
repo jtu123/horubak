@@ -4,7 +4,7 @@ import { refreshDefaultSamples, seedProjects } from './data';
 import { passwordDigest } from './lib';
 import { ApiError, authApi, SERVER_AUTH, workspaceApi } from './services/api';
 import type { ServerWorkspace } from './services/api';
-import { addProjectClip, getProjectClips, loadProjectCollection, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
+import { addProjectClip, getProjectClips, loadProjectCollection, moveProjectClip, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
 import type { LoadedProjects } from './workspace-model';
 import { workspaceLimitError } from './workspace-limits';
 import { normalizeSignupUsername, normalizeUsername, USERNAME_RULES } from './username';
@@ -120,6 +120,7 @@ interface Workspace {
   selectClip: (projectId: string, clipId: string) => void;
   updateClip: (projectId: string, clipId: string, patch: Partial<EditState>) => boolean;
   renameClip: (projectId: string, clipId: string, title: string) => boolean;
+  moveClip: (projectId: string, clipId: string, direction: -1 | 1) => boolean;
   duplicateClip: (projectId: string, clipId: string) => string;
   deleteClip: (projectId: string, clipId: string) => boolean;
   replaceVideoSource: (projectId: string, file: File, duration: number) => boolean;
@@ -383,6 +384,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   });
   const selectClip: Workspace['selectClip'] = (projectId, clipId) => { editProject(projectId, project => selectProjectClip(project, clipId), { report: false }); };
   const updateClip: Workspace['updateClip'] = (projectId, clipId, patch) => editProject(projectId, project => updateProjectClip(project, clipId, patch));
+  const moveClip: Workspace['moveClip'] = (projectId, clipId, direction) => editProject(projectId, project => moveProjectClip(project, clipId, direction));
   const renameClip: Workspace['renameClip'] = (projectId, clipId, title) => editProject(projectId, project => {
     const now = new Date().toISOString();
     const clips = getProjectClips(project).map(clip => clip.id === clipId ? { ...clip, title: title.trim() || clip.title, updatedAt: now } : clip);
@@ -456,7 +458,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return <Context.Provider value={{ user, projects, theme, toasts, storageError, storageNotice, authLoading, authError, serverAuth: SERVER_AUTH, syncStatus, syncError,
     retrySave: () => { if (!sessionOperation.current) { saveQueue.current?.retry(); setSaveAttempt(value => value + 1); } }, reloadWorkspace,
     enterDemo: () => switchUser({ id: 'guest', name: '크리에이터', email: 'guest@moment.local', guest: true }),
-    login, signup, logout, updateProject, videos, replaceVideoSource, createClip, createClips, selectClip, updateClip, renameClip, duplicateClip, deleteClip,
+    login, signup, logout, updateProject, videos, replaceVideoSource, createClip, createClips, selectClip, updateClip, renameClip, moveClip, duplicateClip, deleteClip,
     addProject, registerProjectFile,
     deleteProject: id => {
       const removed = editProjects(current => current.some(project => project.id === id) ? current.filter(project => project.id !== id) : current, { removing: true });
