@@ -1,0 +1,99 @@
+/* Desktop production workspace. Scoped so the existing authentication UI stays unchanged. */
+.opus-workspace, body:has(.opus-workspace) {
+  --page:#f8f9fb;--card:#fff;--soft:#f1f2f5;--raised:#fff;
+  --text:#18191b;--muted:#606775;--faint:#6d7480;--border:#e4e6eb;--input-border:#c9cdd5;
+  --accent:#20265f;--accent-hover:#303978;--accent-strong:#37478b;--accent-soft:#eceef8;--accent-ink:#fff;--focus:#5267c7;
+  --green:#23704d;--lime-ink:#23704d;--lime-soft:#edf7f0;--success-surface:#edf7f0;
+  --danger:#b03043;--danger-soft:#fff0f1;--warning:#856016;--warning-soft:#fff8e7;
+  --ink-panel:#18191e;--ink-panel-raised:#24252c;--ink-panel-text:#f8f8fb;--ink-panel-muted:#bec1cc;--ink-panel-line:#42444d;
+  --menu-shadow:0 12px 36px rgb(20 23 35 / 12%);--surface-shadow:none;
+  --ux-page:var(--page);--ux-surface:var(--card);--ux-surface-2:var(--soft);--ux-surface-3:var(--border);
+  --ux-ink:var(--text);--ux-ink-2:var(--muted);--ux-ink-3:var(--muted);--ux-line:var(--border);--ux-line-2:var(--input-border);
+  --ux-accent:var(--accent);--ux-accent-2:var(--focus);--ux-accent-soft:var(--accent-soft);--ux-accent-ink:var(--accent-ink);
+  font-size:13px;line-height:1.55;letter-spacing:-.15px;color:var(--text);background:var(--page);
+}
+:root[data-theme="dark"] .opus-workspace, :root[data-theme="dark"] body:has(.opus-workspace) {
+  --page:#0d0d0f;--card:#171719;--soft:#222225;--raised:#27272b;
+  --text:#f4f4f5;--muted:#a7a7b1;--faint:#96969f;--border:#303034;--input-border:#48484f;
+  --accent:#f2f2f4;--accent-hover:#dddde2;--accent-strong:#d0d7ff;--accent-soft:#292b38;--accent-ink:#18181b;--focus:#c2cdff;
+  --green:#64dca0;--lime-ink:#64dca0;--lime-soft:#172c23;--success-surface:#172c23;
+  --danger:#ff9da9;--danger-soft:#342126;--warning:#e9ce8b;--warning-soft:#302b20;
+  --ink-panel:#19191c;--ink-panel-raised:#27272c;--ink-panel-line:#3d3d44;
+  --menu-shadow:0 12px 36px rgb(0 0 0 / 35%);
+}
+.opus-workspace.app-shell {--rail-size:64px;grid-template-columns:var(--rail-size) minmax(0,1fr);padding:0;min-height:100dvh}
+.opus-workspace.app-shell.rail-expanded {--rail-size:204px}
+.opus-workspace .app-sidebar {position:sticky;top:0;width:var(--rail-size);height:100dvh;align-self:start;padding:16px 8px 12px;background:var(--page);border-right:1px solid var(--border);gap:0}
+.opus-workspace .sidebar-brand.rail-brand {height:34px;min-height:34px;margin:0 0 14px}
+.opus-workspace .rail-brand>svg {width:32px;height:32px;padding:6px;background:var(--text);color:var(--card);border-radius:9px}
+.opus-workspace .rail-toggle {height:26px;min-height:26px;width:32px;margin:0 auto 14px;border:0;background:transparent;color:var(--muted)}
+.opus-workspace .opus-create-link {display:flex;align-items:center;justify-content:center;width:40px;height:40px;min-height:40px;margin:0 auto 20px;border-radius:10px;border:1px solid var(--input-border);background:var(--card);color:var(--text)}
+.opus-workspace .sidebar-nav {gap:6px;overflow-y:auto;overflow-x:hidden;min-height:0;padding:2px 0 12px}
+.opus-workspace .sidebar-nav a,.opus-workspace .sidebar-help,.opus-workspace .sidebar-more {height:40px;min-height:40px;width:40px;border-radius:8px;color:var(--muted);font-size:13px}
+.opus-workspace .sidebar-nav a>svg,.opus-workspace .sidebar-help>svg,.opus-workspace .sidebar-more>svg {width:19px;height:19px;stroke-width:1.7}
+.opus-workspace .sidebar-nav a[aria-current="page"],.opus-workspace .sidebar-help[aria-current="page"] {color:var(--text);background:var(--soft)}
+.opus-workspace .sidebar-extra {gap:6px;margin:0}
+.opus-workspace .sidebar-bottom {display:grid;gap:4px;border:0;padding-top:10px;margin-top:auto}
+.opus-workspace .workspace-demo-state {display:none}
+.opus-workspace.rail-expanded .rail-toggle {margin-bottom:12px}
+.opus-workspace.rail-expanded .opus-create-link {width:calc(100% - 12px);gap:12px;justify-content:flex-start;padding:0 12px}
+.opus-workspace.rail-expanded .sidebar-nav a,.opus-workspace.rail-expanded .sidebar-help,.opus-workspace.rail-expanded .sidebar-more {width:100%;padding:0 12px}
+.opus-workspace.rail-expanded .workspace-name {margin:0 5px 16px;padding:10px;background:transparent;border:1px solid var(--border)}
+.opus-workspace.rail-expanded .workspace-name b {font-size:12px}.opus-workspace.rail-expanded .workspace-name small {font-size:11px}
+.opus-workspace.rail-expanded .workspace-demo-state {display:none}
+.opus-workspace .app-main {min-width:0;min-height:100dvh;border:0;border-radius:0;background:var(--page);overflow:visible}
+.opus-workspace .topbar {height:64px;min-height:64px;padding:0 28px;background:var(--page);border-bottom:1px solid var(--border);gap:20px}
+.opus-workspace .topbar-location {display:flex;align-items:center;gap:16px;min-width:0}
+.opus-workspace .topbar-workspace {display:flex;align-items:center;gap:9px;white-space:nowrap;font-size:13px;font-weight:600}
+.opus-workspace .workspace-monogram {display:grid;place-items:center;width:27px;height:27px;flex:none;border:1px solid var(--border);border-radius:7px;background:var(--soft);font-size:12px;font-weight:600;color:var(--text)}
+.opus-workspace .breadcrumb {font-size:12px;gap:14px;white-space:nowrap}.opus-workspace .breadcrumb>span {color:var(--muted)}
+.opus-workspace .topbar-actions {gap:12px}
+.opus-workspace .command-trigger {height:32px;min-height:32px;border-radius:7px;font-size:12px;padding:0 10px;background:var(--card);border:1px solid var(--border)}
+.opus-workspace .command-trigger kbd {font-size:10px;background:transparent;border:0;margin-left:12px}
+.opus-workspace .u219-tg {width:32px;height:32px;border-radius:7px;background:transparent;color:var(--muted);border:1px solid transparent}
+.opus-workspace .u219-tg:hover {background:var(--soft);border-color:var(--border)}
+.opus-workspace .account-trigger {height:34px;gap:6px}.opus-workspace .account-avatar {width:29px;height:29px;background:var(--soft);border-color:var(--border);color:var(--text);font-size:12px}
+.opus-workspace .account-menu {font-size:13px;border-radius:10px}.opus-workspace .account-menu button {font-size:13px}.opus-workspace .account-info small {font-size:12px}
+.opus-workspace .workspace-sync-state {font-size:12px;color:var(--muted)}
+.opus-workspace .opus-local-mode {font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:2px 7px;white-space:nowrap}
+.opus-workspace .page-content {padding:28px 32px 40px;min-width:0}
+.opus-workspace .skip-link {left:calc(var(--rail-size) + 16px)}
+.opus-workspace .page-heading {margin-bottom:24px;gap:20px}
+.opus-workspace .page-heading h1,.opus-workspace .v3-hub-heading h1 {font-size:26px;font-weight:650;letter-spacing:-.7px;line-height:1.3}
+.opus-workspace h2 {font-size:17px;line-height:1.4;font-weight:600;letter-spacing:-.3px}
+.opus-workspace h3 {font-size:14px;font-weight:600;letter-spacing:-.2px}
+.opus-workspace .page-heading p {font-size:13px;line-height:1.6;margin-top:6px}
+.opus-workspace .page-eyebrow,.opus-workspace .v3-eyebrow {font-size:12px;letter-spacing:0;font-weight:500;color:var(--muted);margin-bottom:6px}
+.opus-workspace .btn,.opus-workspace .btn.primary,.opus-workspace .btn.danger {min-height:36px;padding:0 14px;font-size:13px;font-weight:550;border-radius:8px;box-shadow:none;transition:background-color 150ms ease,border-color 150ms ease,transform 120ms ease}
+.opus-workspace .btn.primary {background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.opus-workspace .btn.primary:hover:not(:disabled) {background:var(--accent-hover);border-color:var(--accent-hover)}
+.opus-workspace .btn.secondary {background:var(--card);color:var(--text);border-color:var(--border)}
+.opus-workspace .btn.secondary:hover:not(:disabled) {background:var(--soft);border-color:var(--input-border)}
+.opus-workspace .btn:active:not(:disabled) {transform:scale(.98)}
+.opus-workspace .icon-button {width:34px;height:34px;border-radius:7px;color:var(--muted)}
+.opus-workspace .icon-button:hover:not(:disabled) {background:var(--soft);color:var(--text)}
+.opus-workspace .text-link {font-size:13px}.opus-workspace .text-input {font-size:13px;border-radius:8px;min-height:40px;background:var(--card);border-color:var(--input-border)}
+.opus-workspace .field-label {font-size:13px;line-height:1.5;font-weight:550}.opus-workspace .field-error {font-size:12px}
+.opus-workspace .notice,.opus-workspace .settings-note,.opus-workspace .editor-demo-note {font-size:12px;line-height:1.6;border-radius:8px;background:var(--soft);border-color:var(--border)}
+.opus-workspace .tiny-tag,.opus-workspace .source-badge {font-size:11px;line-height:18px;border-radius:5px;padding:1px 6px}
+.opus-workspace .back-link {font-size:12px;margin-bottom:14px}
+.opus-workspace .app-tabs [role="tablist"] {display:flex;gap:4px;padding:0;background:transparent;border:0;border-radius:0}
+.opus-workspace .app-tabs [role="tab"] {min-height:36px;padding:6px 14px;border-radius:7px;font-size:13px;line-height:22px;color:var(--muted);transition:none}
+.opus-workspace .app-tabs [role="tab"][aria-selected="true"] {background:var(--soft);color:var(--text);box-shadow:none}
+.opus-workspace .app-tabs [role="tab"]:hover {background:var(--soft)}
+.opus-workspace .modal {border:1px solid var(--border);border-radius:14px;background:var(--card);color:var(--text);box-shadow:var(--menu-shadow)}
+.opus-workspace .modal-heading h2 {font-size:19px}
+body:has(.opus-workspace) .command-dialog {border-radius:12px;background:var(--card);border-color:var(--border);color:var(--text)}
+body:has(.opus-workspace) .command-list li {font-size:13px;border-radius:7px}
+body:has(.opus-workspace) .command-list li[aria-selected="true"] {background:var(--soft);color:var(--text)}
+body:has(.opus-workspace) .u070-t {font-size:13px}
+.opus-workspace .workspace-sync {font-size:12px;flex-wrap:wrap;background:var(--warning-soft);color:var(--text)}
+.opus-workspace .storage-recovery-note {font-size:12px;background:var(--soft)}
+.opus-workspace .simple-empty p,.opus-workspace .workspace-footnote {font-size:12px;line-height:1.65}
+@media (hover:hover) {
+ .opus-workspace .sidebar-nav a:hover,.opus-workspace .sidebar-help:hover,.opus-workspace .sidebar-more:hover,.opus-workspace .opus-create-link:hover {background:var(--soft);color:var(--text)}
+ .opus-workspace .sidebar-nav [data-label]:hover::after,.opus-workspace .sidebar-help[data-label]:hover::after {opacity:1;visibility:visible}
+}
+@media (prefers-reduced-motion:reduce) {
+ .opus-workspace *, .opus-workspace *::before, .opus-workspace *::after {animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}

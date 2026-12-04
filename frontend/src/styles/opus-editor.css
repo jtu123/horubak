@@ -1,0 +1,152 @@
+/* Desktop editing workspace. Scoped so the authentication entrance is unchanged. */
+.opus-workspace .app-main:has(.opus-editor){height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+.opus-workspace .app-main:has(.opus-editor)>.topbar{flex:none}
+.opus-workspace #main-content:has(> .opus-editor){flex:1;padding:0;overflow:hidden;min-height:0}
+.opus-workspace .opus-editor{height:100%;min-height:0;max-width:none;margin:0;display:flex;flex-direction:column;overflow:hidden;background:var(--page)}
+.opus-workspace .opus-editor .v3-editor-heading{flex:none;height:74px;min-height:74px;margin:0;padding:12px 22px;gap:18px;border-bottom:1px solid var(--border);background:var(--card)}
+.opus-workspace .opus-editor .v3-editor-heading>div:first-child{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;align-items:center}
+.opus-workspace .opus-editor .back-link{grid-column:1/-1;margin:0 0 3px;font-size:12px;line-height:18px;width:max-content;max-width:100%;display:flex}
+.opus-workspace .opus-editor .v3-editor-title{min-width:0;gap:10px}
+.opus-workspace .opus-editor .v3-editor-title h1{font-size:18px;font-weight:600;line-height:25px;letter-spacing:-.4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opus-workspace .opus-editor .v3-editor-title .v3-count{font-size:12px;padding:1px 6px;background:var(--soft);border:0}
+.opus-workspace .opus-editor .v3-editor-meta{margin:0;align-self:end;font-size:12px;gap:6px;white-space:nowrap}
+.opus-workspace .opus-editor .v3-editor-meta>span:first-child,.opus-workspace .opus-editor .v3-editor-meta>span:nth-child(2){display:none}
+.opus-workspace .opus-editor .v3-editor-actions{gap:7px}
+.opus-workspace .opus-editor .v3-editor-actions .btn{font-size:13px;min-height:36px;padding:0 14px}
+.opus-workspace .opus-editor .v3-clip-switch{max-width:170px;font-size:12px;height:35px;border-radius:7px}
+.opus-workspace .opus-editor .v3-clip-switch select{font-size:12px}
+.opus-workspace .opus-editor .v3-demo-strip{flex:none;min-height:30px;border:0;border-bottom:1px solid var(--border);border-radius:0;margin:0;padding:5px 22px;font-size:12px;line-height:19px;background:var(--page)}
+.opus-workspace .opus-editor .editor-layout{flex:1;min-height:0;display:grid;grid-template-columns:242px minmax(260px,1fr) 278px;grid-template-rows:minmax(0,1fr) 176px;gap:0;align-items:stretch}
+.opus-workspace .opus-editor .editor-panel,.opus-workspace .opus-editor .preview-panel{min-height:0;min-width:0;border:0;border-radius:0;box-shadow:none;background:var(--card)}
+.opus-workspace .opus-editor .v3-editor-explorer{grid-column:1;grid-row:1;padding:0;display:flex;flex-direction:column;overflow:hidden;border-right:1px solid var(--border)}
+.opus-workspace .opus-editor .v3-editor-explorer>.app-tabs{flex:none;padding:12px 12px 0;margin:0}
+.opus-workspace .opus-editor .v3-editor-explorer .panel-subheading{flex:none;padding:12px 14px 8px;margin:0;font-size:12px}
+.opus-workspace .opus-editor .v3-editor-explorer .v3-editor-clips{flex:1;max-height:none;min-height:0;padding:4px 8px 8px;overflow:auto;overscroll-behavior:contain}
+.opus-workspace .opus-editor .v3-editor-clip{padding:12px 9px;border-radius:7px;gap:9px}
+.opus-workspace .opus-editor .v3-editor-clip-index{font-size:12px}
+.opus-workspace .opus-editor .v3-editor-clip b{font-size:13px;line-height:20px;font-weight:500}
+.opus-workspace .opus-editor .v3-editor-clip small{font-size:12px;line-height:18px;margin-top:3px}
+.opus-workspace .opus-editor .v3-explorer-link{flex:none;min-height:44px;font-size:12px;padding:12px 14px}
+.opus-workspace .opus-editor .v3-editor-explorer .transcript-analysis{flex:none;margin:0;padding:8px 12px 10px;border:0;border-bottom:1px solid var(--border);border-radius:0;background:none;font-size:12px}
+.opus-workspace .opus-editor .transcript-analysis-actions{flex-wrap:wrap;gap:5px}
+.opus-workspace .opus-editor .transcript-analysis-actions>.btn{min-height:30px;font-size:12px;padding:0 9px}
+.opus-workspace .opus-editor .transcript-analysis-actions>.text-link{font-size:12px}
+.opus-workspace .opus-editor .opus-transcript-search{flex:none;display:flex;align-items:center;gap:7px;padding:0 10px;height:34px;margin:10px 12px;border:1px solid var(--border);border-radius:7px;color:var(--muted);background:var(--page)}
+.opus-workspace .opus-editor .opus-transcript-search input{font-size:12px;width:100%;min-width:0;background:none;border:0;color:var(--text);outline:none}
+.opus-workspace .opus-editor .opus-transcript-search:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.opus-workspace .opus-editor .v3-editor-evidence{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}
+.opus-workspace .opus-editor .v3-editor-evidence .v3-evidence-row{padding:12px 14px}
+.opus-workspace .opus-editor .v3-evidence-row p{font-size:13px;line-height:21px}
+.opus-workspace .opus-editor .v3-evidence-row>span,.opus-workspace .opus-editor .v3-evidence-row>span b{font-size:12px;line-height:18px}
+.opus-workspace .opus-editor .opus-transcript-no-results{padding:20px 14px;font-size:13px;color:var(--muted)}
+.opus-workspace .opus-editor .editor-center{display:contents}
+.opus-workspace .opus-editor .preview-panel{position:relative;grid-column:2;grid-row:1;display:flex;flex-direction:column;overflow:hidden;background:var(--page)}
+.opus-workspace .opus-editor .preview-toolbar{flex:none;height:37px;min-height:37px;padding:0 16px;font-size:12px;background:var(--card)}
+.opus-workspace .opus-editor .preview-player{--output-frame-height:clamp(170px,calc(100dvh - 448px),460px);flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.opus-workspace .opus-editor .preview-stage{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;padding:10px 16px 7px;background:var(--page);container-type:size}
+.opus-workspace .opus-editor .portrait-frame.output-frame{--output-frame-height:max(80px,calc(100cqh - 24px));flex:none;height:auto!important;max-height:100%!important;max-width:100%;border-radius:5px;contain:layout paint}
+.opus-workspace .opus-editor .output-frame[data-aspect-ratio="9:16"]{aspect-ratio:9/16}
+.opus-workspace .opus-editor .output-frame[data-aspect-ratio="16:9"]{aspect-ratio:16/9}
+.opus-workspace .opus-editor .output-frame[data-aspect-ratio="1:1"]{aspect-ratio:1/1}
+.opus-workspace .opus-editor .output-frame[data-aspect-ratio="4:5"]{aspect-ratio:4/5}
+.opus-workspace .opus-editor .aspect-label{flex:none;margin-top:5px;font-size:11px;line-height:16px;color:var(--muted)}
+.opus-workspace .opus-editor .player-controls{height:43px;min-height:43px;flex:none;padding:4px 12px;border-top:1px solid var(--border);background:var(--card)}
+.opus-workspace .opus-editor .player-time{font-size:12px}
+.opus-workspace .opus-editor .preview-watermark{font-size:10px}
+.opus-workspace .opus-editor .v3-source-reconnect{flex:none;min-height:40px;padding:5px 12px;gap:8px;background:var(--card)}
+.opus-workspace .opus-editor .v3-source-reconnect>.btn{min-height:28px;font-size:12px}
+.opus-workspace .opus-editor .v3-source-reconnect>span{font-size:11px}
+.opus-workspace .opus-editor .opus-clip-reason{flex:none;padding:0;border-top:1px solid var(--border);background:var(--card)}
+.opus-workspace .opus-editor .opus-clip-reason summary{display:flex;align-items:center;justify-content:space-between;gap:10px;list-style:none;padding:8px 14px;min-height:35px;font-size:12px;cursor:pointer}
+.opus-workspace .opus-editor .opus-clip-reason summary::-webkit-details-marker{display:none}
+.opus-workspace .opus-editor .opus-clip-reason summary>span{display:flex;align-items:center;gap:7px}
+.opus-workspace .opus-editor .opus-clip-reason[open] summary>svg{transform:rotate(90deg)}
+.opus-workspace .opus-editor .opus-reason-content{max-height:110px;overflow:auto;padding:0 14px 12px;display:block}
+.opus-workspace .opus-editor .opus-reason-content>p{font-size:12px;line-height:20px;color:var(--muted);margin-bottom:7px}
+.opus-workspace .opus-editor .opus-reason-content .text-link{font-size:12px}
+.opus-workspace .opus-editor .v3-inspector{grid-column:3;grid-row:1;display:flex;flex-direction:column;overflow:hidden;border-left:1px solid var(--border)}
+.opus-workspace .opus-editor .inspector-heading{flex:none;height:43px;min-height:43px;padding:0 15px;gap:7px}
+.opus-workspace .opus-editor .inspector-heading h2{font-size:13px;font-weight:600}
+.opus-workspace .opus-editor .v3-inspector>.app-tabs{flex:none;padding:10px 12px 0}
+.opus-workspace .opus-editor .inspector-body{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px}
+.opus-workspace .opus-editor .inspector-body h3,.opus-workspace .opus-editor .field-label,.opus-workspace .opus-editor .range-label,.opus-workspace .opus-editor .subtitle-position-picker button{font-size:13px}
+.opus-workspace .opus-editor .inspector-body .text-input{font-size:13px;line-height:20px}
+.opus-workspace .opus-editor .subtitle-text{min-height:78px;resize:vertical}
+.opus-workspace .opus-editor .control-title{margin-bottom:15px}
+.opus-workspace .opus-editor .v3-control-label{margin-top:18px}
+.opus-workspace .opus-editor .settings-note,.opus-workspace .opus-editor .v3-tool-footnote,.opus-workspace .opus-editor .v3-ai-modes button{font-size:12px;line-height:19px}
+.opus-workspace .opus-editor .v3-timeline{grid-column:1/-1;grid-row:2;align-self:stretch;min-width:0;margin:0;padding:13px 22px 12px;border-top:1px solid var(--border);background:var(--card);overflow:auto}
+.opus-workspace .opus-editor .timeline-heading{margin:0 0 9px;min-height:20px}
+.opus-workspace .opus-editor .timeline-heading h2{font-size:13px;line-height:20px;font-weight:600}
+.opus-workspace .opus-editor .timeline-heading h2 small{font-size:12px;color:var(--muted);font-weight:400;margin-left:8px}
+.opus-workspace .opus-editor .timeline-heading>span,.opus-workspace .opus-editor .timeline-ruler{font-size:12px;line-height:18px}
+.opus-workspace .opus-editor .timeline-ruler{padding-bottom:5px}
+.opus-workspace .opus-editor .v3-interval-track{height:42px;border-radius:5px}
+.opus-workspace .opus-editor .v3-interval-selection{top:3px;bottom:3px;border-width:2px;border-radius:4px;background:var(--accent-soft)}
+.opus-workspace .opus-editor .v3-interval-selection>span{font-size:12px;font-weight:500;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opus-workspace .opus-editor .opus-trim-track{overflow:visible;touch-action:none}
+.opus-workspace .opus-editor .opus-trim-handle{position:absolute;top:2px;bottom:2px;width:14px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;border:1px solid var(--focus);border-radius:4px;background:var(--accent-strong);color:var(--accent-ink);cursor:ew-resize;touch-action:none;user-select:none;z-index:4}
+.opus-workspace .opus-editor .opus-trim-handle>span{height:13px;width:4px;border-left:1px solid currentColor;border-right:1px solid currentColor;pointer-events:none}
+.opus-workspace .opus-editor .opus-trim-handle:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.opus-workspace .opus-editor .opus-trim-handle[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.opus-workspace .opus-editor .opus-trim-track.is-trimming{cursor:ew-resize}
+.opus-workspace .opus-editor .range-inputs{margin-top:9px;gap:9px;flex-wrap:nowrap;min-height:31px;font-size:12px}
+.opus-workspace .opus-editor .range-inputs input{height:30px;min-height:30px;width:76px;font-size:12px}
+.opus-workspace .opus-editor .range-validation{width:auto;margin:0 0 0 auto;font-size:12px;line-height:18px}
+.opus-workspace .opus-editor .v3-ai-content>p{font-size:13px;line-height:21px}
+.opus-workspace .opus-editor .v3-ai-content>.btn{font-size:12px}
+.opus-workspace .opus-ratio-picker{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.opus-workspace .opus-ratio-picker>button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;height:62px;border:1px solid var(--border);border-radius:7px;background:var(--card);color:var(--muted);font-size:12px}
+.opus-workspace .opus-ratio-picker>button[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--focus);color:var(--text)}
+.opus-workspace .opus-ratio-icon{display:block;width:auto;height:20px;border:1.5px solid currentColor;border-radius:2px;max-width:28px}
+.opus-workspace .output-target,.opus-workspace .output-safe-control,.opus-workspace .output-guide-note{font-size:12px;line-height:19px}
+
+/* Export is a normal page: source preview left, actual downloadable files right. */
+.opus-workspace .opus-results{max-width:1220px;margin:0 auto}
+.opus-workspace .opus-results-heading{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:24px}
+.opus-workspace .opus-results-heading>div{min-width:0;flex:1}
+.opus-workspace .opus-results-heading .back-link{font-size:12px;display:inline-flex;align-items:center;gap:7px;margin-bottom:10px}
+.opus-workspace .opus-results-heading h1{font-size:26px;line-height:34px;font-weight:600;letter-spacing:-.6px}
+.opus-workspace .opus-results-heading p{font-size:13px;line-height:20px;color:var(--muted);margin-top:6px}
+.opus-workspace .opus-results .results-layout{display:grid;grid-template-columns:minmax(330px,1fr) minmax(370px,.8fr);gap:24px;align-items:start}
+.opus-workspace .opus-results .results-preview,.opus-workspace .opus-results .results-card{border-radius:12px;border:1px solid var(--border);box-shadow:none;background:var(--card)}
+.opus-workspace .opus-results .v3-panel-caption{display:flex;align-items:center;justify-content:space-between;gap:12px;height:48px;padding:0 18px;border-bottom:1px solid var(--border)}
+.opus-workspace .opus-results .v3-panel-caption h2{font-size:14px;font-weight:600}
+.opus-workspace .opus-results .v3-panel-caption>span{font-size:12px;color:var(--muted)}
+.opus-workspace .opus-results .preview-player{--output-frame-height:clamp(300px,calc(100dvh - 360px),490px)}
+.opus-workspace .opus-results .preview-stage{display:flex;flex-direction:column;align-items:center;justify-content:center;height:calc(var(--output-frame-height) + 50px);padding:20px;background:var(--page)}
+.opus-workspace .opus-results .portrait-frame.output-frame{max-height:var(--output-frame-height)!important;border-radius:5px}
+.opus-workspace .opus-results .aspect-label{font-size:11px;color:var(--muted)}
+.opus-workspace .opus-results .opus-preview-note{display:flex;align-items:center;gap:7px;padding:12px 16px;border-top:1px solid var(--border);font-size:12px;line-height:19px;color:var(--muted)}
+.opus-workspace .opus-results .results-card{padding:22px}
+.opus-workspace .opus-results .v3-output-heading{margin-bottom:20px}
+.opus-workspace .opus-results .v3-output-heading h2{font-size:18px;font-weight:600;margin:0}
+.opus-workspace .opus-results .opus-output-spec{display:flex;align-items:center;gap:14px;padding:15px;border:1px solid var(--border);background:var(--page);border-radius:9px}
+.opus-workspace .opus-results .opus-output-ratio{display:grid;place-items:center;min-width:45px;height:54px;border:1px solid var(--input-border);border-radius:5px;font-size:13px;font-weight:600}
+.opus-workspace .opus-results .opus-output-spec>div{flex:1;min-width:0}
+.opus-workspace .opus-results .opus-output-spec b{display:block;font-size:14px;font-weight:500}
+.opus-workspace .opus-results .opus-output-spec>div>span{font-size:12px;color:var(--muted)}
+.opus-workspace .opus-results .opus-output-spec>svg{color:var(--muted)}
+.opus-workspace .opus-results .result-facts{padding:17px 0;margin:0 0 17px;gap:10px;border-top:0}
+.opus-workspace .opus-results .result-facts>span{font-size:13px}
+.opus-workspace .opus-results .opus-download-title{font-size:13px;font-weight:600;margin-bottom:10px}
+.opus-workspace .opus-results .download-list{margin:0;gap:8px}
+.opus-workspace .opus-results .download-list>button,.opus-workspace .opus-results .download-unavailable{padding:12px;border-radius:8px;min-height:64px}
+.opus-workspace .opus-results .download-list b{font-size:13px;font-weight:500}
+.opus-workspace .opus-results .download-list small{font-size:12px;line-height:18px}
+.opus-workspace .opus-results .opus-output-note{font-size:12px;line-height:20px;color:var(--muted);margin-top:15px}
+.opus-workspace .opus-results .opus-transcript-error{font-size:12px;line-height:19px;color:var(--danger);margin-top:12px}
+.opus-workspace .opus-results .result-actions{padding-top:20px;margin-top:20px;border-top:1px solid var(--border)}
+.opus-workspace .opus-results .result-actions>.btn{font-size:13px;min-height:36px}
+@media (max-height:760px){.opus-workspace .opus-editor{min-height:0}.opus-workspace .opus-editor .v3-editor-heading{height:64px;min-height:64px}.opus-workspace .opus-editor .editor-layout{grid-template-rows:minmax(0,1fr) 166px}.opus-workspace .opus-editor .preview-player{--output-frame-height:clamp(140px,calc(100dvh - 468px),300px)}.opus-workspace .opus-editor .v3-timeline{padding-top:10px;padding-bottom:9px}}
+@media (prefers-reduced-motion:reduce){.opus-workspace .opus-editor button,.opus-workspace .opus-results button{transition:none}}
+
+/* Full-video transcript controls can grow beyond the former short STT summary. */
+.opus-workspace .opus-editor .v3-editor-explorer:has(.transcript-analysis){display:block;overflow-y:auto;overscroll-behavior:contain}
+.opus-workspace .opus-editor .v3-editor-explorer:has(.transcript-analysis)>.app-tabs{position:sticky;top:0;z-index:5;padding-bottom:8px;background:var(--card)}
+.opus-workspace .opus-editor .v3-editor-explorer:has(.transcript-analysis) .v3-editor-evidence{min-height:100px;overflow:visible}
+.opus-workspace .opus-editor .transcript-navigation input{width:80px;min-width:0}
+.opus-workspace .opus-editor .transcript-pages{flex-wrap:wrap}
+.opus-workspace .opus-editor .transcript-analysis p{overflow-wrap:anywhere}
+.opus-workspace .opus-editor .v3-inspector>.app-tabs [role="tab"]{min-width:0;flex:1;padding:6px 7px;font-size:12px;white-space:nowrap}
+.opus-workspace .opus-editor .tracking-panel{font-size:12px}

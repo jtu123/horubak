@@ -1,9 +1,8 @@
 // Adapted from Lucian UX/UI #040 · MIT (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#040
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowUpRight, BarChart3, ChevronDown, ChevronRight, CircleHelp, Clapperboard, FolderOpen, Info, Library, ListVideo, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Search, Send, Settings2, ShieldCheck, Users, X } from 'lucide-react';
+import { ArrowUpRight, BarChart3, ChevronDown, ChevronRight, CircleHelp, Clapperboard, FolderOpen, Info, Library, ListVideo, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Search, Send, Settings2, ShieldCheck, Users, X } from 'lucide-react';
 import { useWorkspace } from '../../store';
-import { Brand } from '../Brand';
 import { Modal } from '../Modal';
 import { openCommandPalette } from './CommandPalette';
 import { ThemeToggle } from './ThemeToggle';
@@ -33,7 +32,7 @@ export function WorkspaceShell() {
   const [expanded, setExpanded] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
-  const [more, setMore] = useState(MORE.some(item => location.pathname.startsWith(item.path)));
+  const [more, setMore] = useState(true);
   const accountRoot = useRef<HTMLDivElement>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const activeItem = [...PRIMARY, ...MORE, { label: '설정', path: '/settings' }].find(item => location.pathname.startsWith(item.path));
@@ -57,12 +56,13 @@ export function WorkspaceShell() {
     return () => { document.removeEventListener('pointerdown', pointer); document.removeEventListener('keydown', key); };
   }, [account]);
 
-  return <div className={'ux app-shell workspace-v3 reference-workspace' + (expanded ? ' rail-expanded' : '')}>
+  return <div className={'ux app-shell workspace-v3 reference-workspace opus-workspace' + (expanded ? ' rail-expanded' : '') + (location.pathname.endsWith('/editor') ? ' is-editor' : '')}>
     <a className="skip-link" href="#main-content">본문으로 건너뛰기</a>
     <aside className="app-sidebar">
       <Link className="sidebar-brand rail-brand" to="/projects" aria-label="호루박 홈" title="호루박 홈"><Clapperboard size={22} /><span className="rail-brand-name">호루박</span></Link>
       <button className="rail-toggle" aria-label={expanded ? '메뉴 접기' : '메뉴 펼치기'} aria-expanded={expanded} aria-controls="workspace-navigation" title={expanded ? '메뉴 접기' : '메뉴 펼치기'} onClick={() => setExpanded(value => !value)}>{expanded ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</button>
       <div className="workspace-name"><span className="workspace-monogram" aria-hidden="true">{user?.name.slice(0, 1)}</span><span><b>개인 작업공간</b><small>{user?.guest ? '샘플 게스트' : user?.name}</small></span></div>
+      <Link className="opus-create-link" to="/projects/new" title="새 영상" aria-label="새 영상"><Plus size={20} /><span className="sidebar-label">새 영상</span></Link>
       <nav className="sidebar-nav" id="workspace-navigation" aria-label="주 메뉴">
         {PRIMARY.map(({ label, path, Icon }) => <Link key={path} to={path} aria-label={label} title={label} data-label={label} aria-current={location.pathname.startsWith(path) ? 'page' : undefined}><Icon size={18} /><span className="sidebar-label">{label}</span></Link>)}
         <button className="sidebar-more" onClick={() => setMore(value => !value)} aria-label="더보기" title="더보기" data-label="더보기" aria-expanded={more} aria-controls="workspace-more"><MoreHorizontal size={18} /><span className="sidebar-label">더보기</span><ChevronDown size={14} className={more ? 'expanded' : ''} /></button>
@@ -77,9 +77,10 @@ export function WorkspaceShell() {
     </aside>
     <div className="app-main">
       <header className="topbar">
-        <div className="topbar-location"><Link className="topbar-brand" to="/projects" aria-label="호루박 작업공간"><Brand /></Link><div className="breadcrumb"><span className="workspace-breadcrumb">작업공간</span><ChevronRight size={12} /><span>{pageTitle}</span></div></div>
+        <div className="topbar-location"><Link className="topbar-workspace" to="/projects"><span className="workspace-monogram" aria-hidden="true">{user?.name.slice(0, 1)}</span><span>개인 작업공간</span></Link><div className="breadcrumb"><ChevronRight size={12} /><span>{pageTitle}</span></div></div>
         <div className="topbar-actions">
-          {serverUser && <span className="workspace-sync-state" data-state={syncStatus} role="status">{syncStatus === 'saving' ? '저장 중…' : syncStatus === 'error' ? '저장 실패' : syncStatus === 'conflict' ? '변경 확인 필요' : '서버 저장됨'}</span>}
+          {!serverUser && <span className="opus-local-mode" title="이 주소의 샘플 작업은 현재 브라우저에 저장됩니다.">브라우저 데모</span>}
+          {serverUser && <span className="workspace-sync-state" data-state={syncStatus} role="status">{syncStatus === 'saving' ? '저장 중…' : syncStatus === 'error' ? '저장 실패' : syncStatus === 'conflict' ? '변경 확인 필요' : '동기화됨'}</span>}
           <button className="command-trigger" onClick={openCommandPalette} title="빠른 실행 (Ctrl+Shift+K)" aria-label="빠른 실행 열기"><Search size={15} /><span>빠른 실행</span><kbd>Ctrl ⇧ K</kbd></button>
           <ThemeToggle />
           <div className="account-wrap" ref={accountRoot}>
@@ -98,7 +99,7 @@ export function WorkspaceShell() {
       {storageNotice && storageNotice !== dismissedNotice && <div className="storage-recovery-note" role="status"><Info size={15} /><span>{storageNotice}</span><button className="icon-button" aria-label="저장 안내 닫기" onClick={() => setDismissedNotice(storageNotice)}><X size={15} /></button></div>}
       <main id="main-content" className="page-content" tabIndex={-1} inert={signingOut}><Outlet /></main>
     </div>
-    {help && <Modal title="원본에서 클립까지" onClose={() => setHelp(false)}><div className="guide-steps">{['분야 제한 없이 영상 등록', '영상·소리·발화 근거로 후보 확인', '여러 클립으로 저장하고 각각 편집'].map((text, index) => <div key={text}><span>{index + 1}</span>{text}</div>)}</div><div className="notice"><CircleHelp size={16} /><span>{serverUser ? '계정과 편집 정보는 서버에 저장됩니다. 원본 영상 업로드·AI 분석·영상 출력은 연결 전입니다.' : '샘플과 로컬 원본으로 편집 흐름을 확인하는 데모입니다. 샘플 작업은 이 브라우저에 저장됩니다.'}</span></div><button className="btn primary full" style={{ marginTop: 20 }} onClick={() => setHelp(false)}>확인</button></Modal>}
+    {help && <Modal title="원본에서 클립까지" onClose={() => setHelp(false)}><div className="guide-steps">{['원본 영상과 제작 목적 선택', '전사와 원본을 비교하며 구간 확인', '클립을 편집하고 제공되는 파일 내려받기'].map((text, index) => <div key={text}><span>{index + 1}</span>{text}</div>)}</div><div className="notice"><CircleHelp size={16} /><span>{serverUser ? '계정과 편집 정보는 서버에 저장됩니다. 영상 업로드와 분석은 각 화면의 연결 상태를 확인해 주세요. MP4 출력과 소셜 게시는 아직 연결되지 않았습니다.' : '브라우저 데모입니다. 샘플과 로컬 영상으로 편집할 수 있고, 작업은 이 브라우저에 저장됩니다.'}</span></div><button className="btn primary full" style={{ marginTop: 20 }} onClick={() => setHelp(false)}>확인</button></Modal>}
     {recovery === 'reload' && <Modal title="서버 내용 불러오기" onClose={() => { if (!reloading) setRecovery(null); }}><div className="admin-change"><p>아직 저장되지 않은 변경은 서버 내용으로 바뀝니다. 필요한 편집 정보는 설정에서 먼저 백업해 주세요.</p><button className="btn primary" disabled={reloading} onClick={async () => { setReloading(true); try { await reloadWorkspace(); setRecovery(null); notify('서버 내용을 불러왔어요'); } catch (error) { notify('불러오지 못했어요', error instanceof Error ? error.message : '', 'error'); } finally { setReloading(false); } }}>{reloading ? '불러오는 중…' : '서버 내용으로 교체'}</button></div></Modal>}
     {recovery === 'discard' && <Modal title="저장하지 않고 로그아웃할까요?" onClose={() => { if (!signingOut) setRecovery(null); }}>
       <p>서버에 저장하지 못한 변경 내용은 사라집니다. 필요한 편집 정보는 먼저 백업해 주세요.</p>
