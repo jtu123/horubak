@@ -520,6 +520,10 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
             ids.append(identity_child)
             if identity_child not in children:
                 children[identity_child] = {'eventId': identity_child, **event, '_lineage': []}
+            elif event['outcomeObserved'] and not children[identity_child]['outcomeObserved']:
+                # Select one complete original observation; never synthesize a
+                # confirmed outcome from the merged parents' confidence notes.
+                children[identity_child] = {'eventId': identity_child, **event, '_lineage': children[identity_child]['_lineage']}
             child_lineage = {**lineage, 'observation': event}
             if child_lineage not in children[identity_child]['_lineage']:
                 children[identity_child]['_lineage'].append(child_lineage)

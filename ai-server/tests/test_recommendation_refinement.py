@@ -545,3 +545,34 @@ def test_same_child_uncertainty_variants_deduplicate_before_quota_and_keep_both_
     assert {tuple(row['parentRange']) for row in saved['lineage']} == {(180, 184), (188, 192)}
     assert len({row['observation']['uncertainty'] for row in saved['lineage']}) == 2
     assert len({tuple(row['observation']['evidenceIds']) for row in saved['lineage']}) == 2
+
+
+@pytest.mark.parametrize('observed_order', [(False, True), (True, False)])
+def test_canonical_child_uses_an_original_observed_variant_in_either_parent_order(monkeypatch, observed_order):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls, matcher_saw = [], []
+    base = program(calls, [(180, 184), (188, 192)], [(179, 181)])
+    originals = []
+    def request(*args):
+        if args[3] is scan.MatchResponse and any(row['eventId'].startswith('anchor-') for row in args[5]['observations']):
+            rows = args[5]['observations']
+            matcher_saw.extend(copy.deepcopy(rows))
+            return scan.MatchResponse(matches=[{'eventId': row['eventId'], 'relevance': 100}
+                                              for row in rows if row['outcomeObserved']])
+        response = base(*args)
+        if args[3] is refinement.LocalDiscoveryResponse:
+            index = 0 if args[5]['scanRange']['start'] == 167 else 1
+            for observation in response.events:
+                observation.outcomeObserved = observed_order[index]
+                observation.uncertainty = '원 관측 ' + str(index)
+                originals.append(observation.model_dump())
+        return response
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert len(matcher_saw) == 1 and matcher_saw[0]['outcomeObserved'] is True
+    selected = {name: value for name, value in matcher_saw[0].items() if name != 'eventId'}
+    assert selected == next(row for row in originals if row['outcomeObserved'])
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 1
+    saved = next(value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key)
+    assert {row['observation']['outcomeObserved'] for row in saved['lineage']} == {False, True}
+    assert {digest(row['observation']) for row in saved['lineage']} == {digest(row) for row in originals}
