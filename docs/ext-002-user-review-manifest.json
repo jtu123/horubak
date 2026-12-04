@@ -1,0 +1,39 @@
+{
+  "base": "d24b8d82149ff8ca42ef9ebe1b15f946a4bc531d",
+  "branch": "codex/ext002-implementation-20261204",
+  "scope": "intentional uncommitted EXT-002 diff including new files",
+  "files": [
+    {
+      "path": "frontend/src/pages/ProjectHub.tsx",
+      "sha256": "CEEA9793E154FA520BA0786A03F08EB66D1B7342FEE352D36945606A7D66AA54"
+    },
+    {
+      "path": "frontend/src/store.tsx",
+      "sha256": "2B70428D1281C51C549E606AFDAD3ABBA18366C331640D0C27E19C4F0F61711D"
+    },
+    {
+      "path": "frontend/src/workspace-model.ts",
+      "sha256": "18665246AA2EDCEA72C75AB470D5B5B20D2C0F190CF4ECC549032F3D152D0D5E"
+    },
+    {
+      "path": "frontend/src/clip-search.ts",
+      "sha256": "E40963B0C0C7E41E11A5C59922B3D92F14470254D3167FB25456319EA126E7C7"
+    },
+    {
+      "path": "frontend/src/styles/editor-v3.css",
+      "sha256": "AC1185A87BC54D72126AD41EE2AA47F9E3891C81C4F08EF0CE265412C7C231DD"
+    },
+    {
+      "path": "frontend/src/workspace-model.test.ts",
+      "sha256": "1131CCB1A1E296CE023D8D685587F77902F9D1A4167B3157CC0CC8B30721AB98"
+    },
+    {
+      "path": "frontend/src/clip-search.test.ts",
+      "sha256": "3B74F77C8B8DC8DACF960322C743499C30EA4EA5C5983280F679BAA91779A745"
+    },
+    {
+      "path": "backend/test/clip-persistence.test.ts",
+      "sha256": "31B5E67E81169C363D05C02E602462AA39963EA7825A404F9AF6644FBDD64C16"
+    }
+  ]
+}

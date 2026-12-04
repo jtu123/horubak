@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, Clapperboard, Copy, Eye, FileText, Film, Info, Layers3, Pencil, Play, Plus, RotateCcw, ScanLine, Search, Trash2, Volume2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, Clapperboard, Copy, Eye, FileText, Film, Info, Layers3, Pencil, Play, Plus, RotateCcw, ScanLine, Search, Trash2, Volume2, X } from 'lucide-react';
 import { getProjectCandidates, getProjectEvidence, getProjectLabel, initialEdit } from '../data';
 import { formatTime } from '../lib';
 import { useWorkspace } from '../store';
 import { getSportsSample, SPORTS_SAMPLE_CREDITS } from '../sports-samples';
 import { getActiveClip, getProjectClips } from '../workspace-model';
+import { searchClips } from '../clip-search';
+import { searchText } from '../project-search';
 import { DEFAULT_CANDIDATE_FILTERS, exploreCandidates, planCandidateAdoption } from '../candidate-explorer';
 import type { CandidateFilters, CandidateKind, CandidateLength, CandidateSort } from '../candidate-explorer';
 import type { Candidate, Clip, EditState } from '../types';
@@ -34,7 +36,7 @@ export function ProjectHub() {
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const { projects, createClip, createClips, selectClip, duplicateClip, renameClip, deleteClip, updateProject, notify, storageError: localStorageError, user, serverAuth, syncStatus, videos } = useWorkspace();
+  const { projects, createClip, createClips, selectClip, duplicateClip, renameClip, moveClip, deleteClip, updateProject, notify, storageError: localStorageError, user, serverAuth, syncStatus, videos } = useWorkspace();
   const storageError = localStorageError || ['error', 'conflict'].includes(syncStatus);
   const saveLabel = storageError ? '저장 실패' : serverAuth && !user?.guest ? syncStatus === 'saving' ? '서버 저장 중…' : '서버에 저장됨' : '브라우저에 저장됨';
   const project = projects.find(p => p.id === id);
@@ -56,17 +58,34 @@ export function ProjectHub() {
   const [playing, setPlaying] = useState(false);
   const [rename, setRename] = useState<Clip | null>(null);
   const [name, setName] = useState('');
+  const [clipQuery, setClipQuery] = useState('');
+  const clipSearchInput = useRef<HTMLInputElement>(null);
+  const pendingMoveFocus = useRef<HTMLButtonElement | null>(null);
   const [remove, setRemove] = useState<Clip | null>(null);
   const [filters, setFilters] = useState<CandidateFilters>(DEFAULT_CANDIDATE_FILTERS);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectionNotice, setSelectionNotice] = useState('');
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
+  useLayoutEffect(() => {
+    const button = pendingMoveFocus.current;
+    pendingMoveFocus.current = null;
+    if (!button?.isConnected) return;
+    const actions = button.parentElement;
+    const next = button.disabled ? actions?.querySelector<HTMLButtonElement>('button[data-clip-move]:not(:disabled)') : button;
+    (next ?? actions?.querySelector<HTMLButtonElement>('button[data-clip-edit]'))?.focus();
+  }, [project?.clips]);
   useEffect(() => { setPreview(null); setPreviewSource(false); setPlaying(false); setTime(0); setRename(null); setRemove(null); }, [id, tab]);
-  useEffect(() => { setFilters(DEFAULT_CANDIDATE_FILTERS); setSelectedIds([]); setSelectionNotice(''); }, [id]);
+  useEffect(() => { setFilters(DEFAULT_CANDIDATE_FILTERS); setSelectedIds([]); setSelectionNotice(''); setClipQuery(''); }, [id]);
   useEffect(() => { setSelectedIds([]); setSelectionNotice(''); }, [tab]);
   if (!project) return <div className="empty-state"><h1>프로젝트를 찾을 수 없어요</h1><Link className="btn primary" to="/projects">프로젝트 목록</Link></div>;
   const clips = getProjectClips(project);
+  const visibleClips = searchClips(clips, clipQuery);
+  const searchingClips = !!searchText(clipQuery);
+  const clearClipSearch = () => { setClipQuery(''); clipSearchInput.current?.focus(); };
+  const moveSavedClip = (clipId: string, direction: -1 | 1, button: HTMLButtonElement) => {
+    if (!searchingClips && moveClip(project.id, clipId, direction)) pendingMoveFocus.current = button;
+  };
   const active = getActiveClip(project);
   const candidates = project.source === 'sample' ? getProjectCandidates(project) : recommendations.candidates;
   const transcript = transcriptState.items;
@@ -148,7 +167,27 @@ export function ProjectHub() {
         })}</div> : filtered && available.length > 0 ? <div className="v3-hub-empty"><Search size={32} /><h3>조건에 맞는 후보가 없어요</h3><p>검색어나 근거 유형·길이를 바꿔보세요.</p><button className="btn secondary" onClick={() => changeFilters(DEFAULT_CANDIDATE_FILTERS)}>검색·필터 초기화<RotateCcw size={14} /></button></div> : <div className="v3-hub-empty"><ScanLine size={32} /><h3>{candidates.length ? '모든 후보를 숨겼어요' : '아직 추천 후보가 없어요'}</h3><p>{sample ? '숨긴 후보를 복구하거나 직접 클립을 만들 수 있어요.' : '목적을 입력해 추천을 시작하거나 원본에서 직접 구간을 선택하세요.'}</p><button className="btn secondary" onClick={() => setParams({ tab: 'source' })}>원본 탐색<ArrowRight size={14} /></button></div>}
         {hidden.length > 0 && <button className="v3-restore-link" onClick={() => updateProject(project.id, { dismissedCandidateIds: [] })}><RotateCcw size={14} />숨긴 후보 {hidden.length}개 복구</button>}
       </>}
-      {tab === 'clips' && <><div className="v3-section-heading"><div><h2>내 클립</h2><p>클립마다 구간·자막·구도를 따로 저장합니다.</p></div><span className="v3-count">{clips.length}개</span></div>{clips.length ? <div className="v3-clip-list">{clips.map(clip => <article key={clip.id} className={'v3-clip-row' + (active?.id === clip.id ? ' is-active' : '')}><button className="v3-clip-thumb" aria-label={clip.title + ' 편집'} onClick={() => openClip(clip)}><Poster project={project} candidateId={clip.edit.candidateId} mini /><span><Play size={14} fill="currentColor" /></span></button><div className="v3-clip-row-title"><h3><button onClick={() => openClip(clip)}>{clip.title}</button></h3><p>{formatTime(clip.edit.start)} — {formatTime(clip.edit.end)}<span>·</span>{Math.max(0, clip.edit.end - clip.edit.start).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}초<span>·</span>브라우저 편집</p></div><span className="tiny-tag">MP4 연결 전</span><div className="v3-clip-row-actions"><button className="icon-button" aria-label={clip.title + ' 이름 변경'} onClick={() => { setRename(clip); setName(clip.title); }}><Pencil size={15} /></button><button className="icon-button" aria-label={clip.title + ' 복제'} onClick={() => { if (duplicateClip(project.id, clip.id)) notify('클립을 복제했어요'); }}><Copy size={15} /></button><button className="icon-button" aria-label={clip.title + ' 삭제'} onClick={() => setRemove(clip)}><Trash2 size={15} /></button><button className="btn secondary" onClick={() => openClip(clip)}>편집<ArrowRight size={14} /></button></div></article>)}</div> : <div className="v3-hub-empty"><Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 후보를 채택하거나 원본에서 직접 구간을 정할 수 있어요.</p><button className="btn primary" onClick={() => setParams({ tab: 'candidates' })}>추천 후보 보기<ArrowRight size={14} /></button></div>}</>}
+      {tab === 'clips' && <>
+        <div className="v3-section-heading"><div><h2>내 클립</h2><p>클립마다 구간·자막·구도를 따로 저장합니다.</p></div><span className="v3-count">{clips.length}개</span></div>
+        {clips.length > 0 && <section className="saved-clip-search" aria-label="저장 클립 찾기">
+          <label className="candidate-explorer-search"><Search size={15} /><span className="sr-only">클립 제목 검색</span><input ref={clipSearchInput} aria-label="클립 제목 검색" placeholder="클립 제목 검색" value={clipQuery} onChange={event => setClipQuery(event.target.value)} />{clipQuery && <button type="button" className="icon-button" aria-label="클립 검색 지우기" onClick={clearClipSearch}><X size={13} /></button>}</label>
+          <span className="saved-clip-count" role="status">표시 {visibleClips.length} / 전체 {clips.length}개</span>
+          {searchingClips && <p id="clip-order-help" className="saved-clip-order-help">순서를 바꾸려면 검색을 지워주세요.</p>}
+        </section>}
+        {visibleClips.length ? <div className="v3-clip-list">{visibleClips.map((clip, index) => <article key={clip.id} className={'v3-clip-row' + (active?.id === clip.id ? ' is-active' : '')}>
+          <button className="v3-clip-thumb" aria-label={clip.title + ' 편집'} onClick={() => openClip(clip)}><Poster project={project} candidateId={clip.edit.candidateId} mini /><span><Play size={14} fill="currentColor" /></span></button>
+          <div className="v3-clip-row-title"><h3><button onClick={() => openClip(clip)}>{clip.title}</button></h3><p>{formatTime(clip.edit.start)} — {formatTime(clip.edit.end)}<span>·</span>{Math.max(0, clip.edit.end - clip.edit.start).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}초<span>·</span>브라우저 편집</p></div>
+          <span className="tiny-tag">MP4 연결 전</span>
+          <div className="v3-clip-row-actions">
+            <button className="icon-button" data-clip-move="up" aria-label={clip.title + ' 위로 이동'} aria-describedby={searchingClips ? 'clip-order-help' : undefined} disabled={searchingClips || index === 0} onClick={event => moveSavedClip(clip.id, -1, event.currentTarget)}><ArrowUp size={15} /></button>
+            <button className="icon-button" data-clip-move="down" aria-label={clip.title + ' 아래로 이동'} aria-describedby={searchingClips ? 'clip-order-help' : undefined} disabled={searchingClips || index === clips.length - 1} onClick={event => moveSavedClip(clip.id, 1, event.currentTarget)}><ArrowDown size={15} /></button>
+            <button className="icon-button" aria-label={clip.title + ' 이름 변경'} onClick={() => { setRename(clip); setName(clip.title); }}><Pencil size={15} /></button>
+            <button className="icon-button" aria-label={clip.title + ' 복제'} onClick={() => { if (duplicateClip(project.id, clip.id)) notify('클립을 복제했어요'); }}><Copy size={15} /></button>
+            <button className="icon-button" aria-label={clip.title + ' 삭제'} onClick={() => setRemove(clip)}><Trash2 size={15} /></button>
+            <button className="btn secondary" data-clip-edit onClick={() => openClip(clip)}>편집<ArrowRight size={14} /></button>
+          </div>
+        </article>)}</div> : clips.length > 0 ? <div className="v3-hub-empty"><Search size={32} /><h3>일치하는 클립이 없어요</h3><p>다른 제목으로 검색해보세요.</p><button className="btn secondary" onClick={clearClipSearch}>검색 지우기<RotateCcw size={14} /></button></div> : <div className="v3-hub-empty"><Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 후보를 채택하거나 원본에서 직접 구간을 정할 수 있어요.</p><button className="btn primary" onClick={() => setParams({ tab: 'candidates' })}>추천 후보 보기<ArrowRight size={14} /></button></div>}
+      </>}
       {tab === 'source' && <div className="v3-source-layout">
         <section className="v3-source-player">
           <div className="v3-panel-caption"><Film size={16} /><h2>원본 미리보기</h2><span>{match ? '경기 샘플 영상' : sample ? '샘플 이미지' : project.sourceUploaded ? '서버 원본' : project.source === 'url' ? '등록된 URL' : '로컬 원본'}</span></div>
@@ -183,7 +222,7 @@ export function ProjectHub() {
           <button className="btn primary" disabled={!editable || !!previewIssue} onClick={() => adopt(preview)}>클립 만들기<ArrowRight size={15} /></button></div>
       </div>
     </Modal>}
-    {rename && <Modal title="클립 이름 변경" onClose={() => setRename(null)}><form onSubmit={event => { event.preventDefault(); if (!name.trim()) return; if (!renameClip(project.id, rename.id, name.trim())) return; setRename(null); notify('클립 이름을 변경했어요'); }}><label className="field-label" htmlFor="clip-name">클립 이름</label><input className="text-input" id="clip-name" maxLength={160} value={name} onChange={event => setName(event.target.value)} autoFocus required /><div className="modal-actions"><button type="button" className="btn secondary" onClick={() => setRename(null)}>취소</button><button className="btn primary" disabled={!name.trim()}>저장</button></div></form></Modal>}
+    {rename && <Modal title="클립 이름 변경" onClose={() => setRename(null)} fallbackFocusRef={clipSearchInput}><form onSubmit={event => { event.preventDefault(); if (!name.trim()) return; if (!renameClip(project.id, rename.id, name.trim())) return; setRename(null); notify('클립 이름을 변경했어요'); }}><label className="field-label" htmlFor="clip-name">클립 이름</label><input className="text-input" id="clip-name" maxLength={160} value={name} onChange={event => setName(event.target.value)} autoFocus required /><div className="modal-actions"><button type="button" className="btn secondary" onClick={() => setRename(null)}>취소</button><button className="btn primary" disabled={!name.trim()}>저장</button></div></form></Modal>}
     {remove && <Modal title="클립을 삭제할까요?" onClose={() => setRemove(null)}><p className="muted">“{remove.title}”의 편집 정보를 삭제합니다. 원본과 다른 클립은 유지됩니다.</p><div className="modal-actions"><button className="btn secondary" onClick={() => setRemove(null)}>취소</button><button className="btn danger" onClick={() => { if (!deleteClip(project.id, remove.id)) return; setRemove(null); notify('클립을 삭제했어요'); }}>클립 삭제</button></div></Modal>}
   </div>;
 }
