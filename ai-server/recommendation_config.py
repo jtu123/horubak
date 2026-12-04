@@ -7,6 +7,7 @@ from tracking_worker import TrackingFailure
 from recommendation_range import ANALYSIS_RANGE_VERSION
 
 TRACK_EVIDENCE_LIMIT = 24
+VERIFICATION_POLICY_VERSION = 'event-range-v1'
 
 
 def analysis_range_enabled():
@@ -22,7 +23,8 @@ def compatible_configuration(saved, current):
                 or any(name in saved for name in ('coverage', 'thinkingLevel', 'evaluation'))):
             return False
         expected = {name: value for name, value in current.items()
-                    if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit'}}
+                    if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit',
+                                    'verificationPolicyVersion'}}
         expected['promptVersion'] = 'purpose-evidence-v2'
         if 'evidenceVersion' in saved or 'trackEvidenceLimit' in saved:
             expected.update(evidenceVersion='bounded-tracks-v1', trackEvidenceLimit=TRACK_EVIDENCE_LIMIT)
@@ -68,6 +70,7 @@ def configuration():
     }
     if 'video' in capabilities:
         config['promptVersion'] = 'neutral-source-events-v5'
+        config['verificationPolicyVersion'] = VERIFICATION_POLICY_VERSION
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
         if thinking_level:
             if thinking_level not in {'low', 'medium', 'high'}:

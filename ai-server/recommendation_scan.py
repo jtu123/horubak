@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from full_tracking_job import digest
 from full_tracking_store import Conflict
 from recommendation_budget import reserve
+from recommendation_config import VERIFICATION_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import preserve_media
 from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
@@ -57,6 +58,18 @@ VERIFY_INSTRUCTION = (
     '확인 불가·불일치면 matchesPurpose=false다. 확인됐을 때만 실제 사건의 시각과 영상 근거 ID를 반환한다. '
     '사용자가 리플레이를 요청하지 않았다면 첫 실제 장면을 선호한다. 한국어로 관찰과 판단을 구체적으로 쓴다.'
 )
+EVENT_RANGE_INSTRUCTION = (
+    ' candidateRange는 앞뒤 문맥이고 eventRange가 검증 대상이다. '
+    'eventRange와 시간상 겹치는 그 사건이 목적을 충족하는지만 판단한다. '
+    '목적에 맞는 사건이 문맥의 다른 시각에만 있으면 matchesPurpose=false, event=null을 반환한다. '
+    'eventRange 자체는 정답이 아니며 대상 사건을 실제로 관측하지 못했을 때도 false다. '
+    '실제 원본 시각을 그대로 답하며 겹침을 만들기 위해 사건의 시작이나 끝을 옮기거나 늘리지 않는다.'
+)
+
+
+def verification_instruction(config):
+    return (VERIFY_INSTRUCTION + EVENT_RANGE_INSTRUCTION
+            if config.get('verificationPolicyVersion') == VERIFICATION_POLICY_VERSION else VERIFY_INSTRUCTION)
 
 
 class Event(BaseModel):
@@ -432,9 +445,10 @@ def _match_events(store, plan, index, events, fingerprint, guard, model_request)
 
 def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire, release, model_request=None):
     model_request = model_request or request
+    verification_prompt = verification_instruction(plan['configuration'])
     fingerprint = digest({'inputHash': plan['inputHash'], 'sourceSha256': source_sha256, 'start': start, 'end': end,
                           'policy': plan['configuration']['coverage'], 'scanPrompt': SCAN_INSTRUCTION,
-                          'verificationPrompt': VERIFY_INSTRUCTION, 'matchPrompt': MATCH_INSTRUCTION,
+                          'verificationPrompt': verification_prompt, 'matchPrompt': MATCH_INSTRUCTION,
                           'matchSchema': MatchResponse.model_json_schema(), 'scanSchema': ScanResponse.model_json_schema(),
                           'verificationSchema': VerificationResponse.model_json_schema(),
                           **({'selectedMediaVersion': SELECTED_MEDIA_VERSION} if 'analysisRange' in plan['input'] else {})})
@@ -506,7 +520,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             pack = _collect(store, plan, ranges, guard, acquire, release, audio_metadata)
             response = None
             try:
-                response = model_request(store, plan, pack, VerificationResponse, VERIFY_INSTRUCTION,
+                response = model_request(store, plan, pack, VerificationResponse, verification_prompt,
                                          {'candidateRange': {'start': left, 'end': right},
                                           'eventRange': {'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']}}, 3, guard)
                 verified = _event(response.event.model_dump(), pack['evidence'], plan['source']['duration'], selected) if response.matchesPurpose and response.event else None

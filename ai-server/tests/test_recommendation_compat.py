@@ -32,7 +32,8 @@ def current(monkeypatch):
 
 def legacy(current, bounded=False):
     saved = {name: value for name, value in current.items()
-             if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit'}}
+             if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit',
+                             'verificationPolicyVersion'}}
     saved['promptVersion'] = 'purpose-evidence-v2'
     if bounded:
         saved.update(evidenceVersion='bounded-tracks-v1', trackEvidenceLimit=24)
@@ -66,7 +67,7 @@ def test_numeric_booleans_are_not_an_exact_configuration(current):
     assert not compatible_configuration(saved, current)
 
 
-@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version'])
+@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version', 'verification-without-policy-version'])
 def test_compact_provider_policy_rejects_old_queued_execution_before_any_collection(current, monkeypatch, previous):
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'true')
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_MAX_CALLS', '4')
@@ -76,8 +77,10 @@ def test_compact_provider_policy_rejects_old_queued_execution_before_any_collect
     saved = copy.deepcopy(current)
     if previous == 'video-v4':
         saved['promptVersion'] = 'neutral-source-events-v4'
-    else:
+    elif previous == 'evaluation-without-provider-version':
         saved['evaluation'].pop('providerSchemaVersion')
+    else:
+        saved.pop('verificationPolicyVersion')
     store, identity = MemoryStore(), str(uuid.uuid4())
     monkeypatch.setattr(jobs, 'configuration', lambda: saved)
     jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})
@@ -137,9 +140,11 @@ def test_queued_legacy_job_executes_legacy_path_without_rewriting_plan(current, 
 
 
 @pytest.mark.parametrize('first_state', ['queued', 'cancelling'])
-def test_unsupported_current_is_terminal_and_does_not_poison_following_job(current, monkeypatch, first_state):
+@pytest.mark.parametrize('previous_policy', ['unknown', 'video-v5-without-verification-policy'])
+def test_unsupported_current_is_terminal_and_does_not_poison_following_job(current, monkeypatch, first_state, previous_policy):
     store = MemoryStore()
-    unsupported = {**legacy(current), 'promptVersion': 'unsupported'}
+    unsupported = ({**legacy(current), 'promptVersion': 'unsupported'} if previous_policy == 'unknown'
+                   else {name: value for name, value in current.items() if name != 'verificationPolicyVersion'})
     monkeypatch.setattr(jobs, 'configuration', lambda: unsupported)
     first = str(uuid.uuid4())
     jobs.create_job(store, first, source(60), {'purpose': '이전 작업', 'signals': ['visual']})
