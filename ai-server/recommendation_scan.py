@@ -14,12 +14,13 @@ from full_tracking_store import Conflict
 from recommendation_budget import reserve
 from recommendation_config import REFINEMENT_POLICY_VERSION, VERIFICATION_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
-from recommendation_evaluation_media import preserve_media
+from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
 from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
 from recommendation_range import analysis_bounds, validate_range_evidence
 from recommendation_schema import describe_choices, provider_schema
 from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, LocalDiscoveryResponse, TargetVerificationResponse,
+    ACTION_GATE_INSTRUCTION, CONTEXT_INSTRUCTION, ActionGateResponse, ContextResponse, DirectAction, media_only,
     anchor_id, combine_packs, media_proof, require_video_coverage, split_interval, target_bounds, validate_media_proof, validate_target_event)
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
@@ -221,12 +222,14 @@ def _observation(value, evidence, duration, analysis_range=None):
 def response_schema(schema, extra, evidence=None):
     wire = copy.deepcopy(schema.model_json_schema())
     interval = (extra.get('scanRange') if schema in {ScanResponse, LocalDiscoveryResponse} else
+                extra.get('sourceRange') if schema is ActionGateResponse else
                 extra.get('targetRange') if schema is TargetVerificationResponse else
                 extra.get('candidateRange') if schema is VerificationResponse else None)
     if interval is not None:
         left, right = interval['start'], interval['end']
         definition_name = {ScanResponse: 'Observation', LocalDiscoveryResponse: 'LocalObservation',
-                           VerificationResponse: 'Event', TargetVerificationResponse: 'TargetEvent'}[schema]
+                           VerificationResponse: 'Event', TargetVerificationResponse: 'TargetEvent',
+                           ActionGateResponse: 'DirectAction'}[schema]
         definition = wire['$defs'][definition_name]['properties']
         definition['eventStartSeconds'].update(minimum=left, maximum=right)
         definition['eventEndSeconds'].update(exclusiveMinimum=left, maximum=right)
@@ -237,11 +240,21 @@ def response_schema(schema, extra, evidence=None):
         ids = sorted({item['eventId'] for item in extra.get('observations', [])})
         if ids:
             describe_choices(wire['$defs']['MatchedEvent']['properties']['eventId'], ids)
+    elif schema is ContextResponse:
+        describe_choices(wire['properties']['evidenceIds']['items'], sorted({item['id'] for item in evidence or []}))
     return provider_schema(wire)
 
 
 def request(store, plan, pack, schema, instruction, extra, fps, guard):
     config = plan['configuration']
+    if schema is ActionGateResponse:
+        media_ids = {part['id'] for part in pack['parts'] if part['mimeType'] in {'video/mp4', 'audio/wav'}}
+        if (set(extra) != {'anchorRange', 'sourceRange'} or len(media_ids) != len(pack['parts'])
+                or {ref['id'] for ref in pack['evidence']} != media_ids
+                or any(ref['id'] not in media_ids for ref in pack.get('observations', []))):
+            raise ValueError('Direct action request contains contextual evidence or generated descriptions')
+    if schema is ContextResponse and set(extra) != {'candidateRange', 'actionId', 'actionRange', 'evidenceRoles'}:
+        raise ValueError('Context resolution cannot receive generated observations or retiming instructions')
     selected = plan['input'].get('analysisRange')
     if selected is not None:
         lower, upper = analysis_bounds(plan['source'], plan['input'])
@@ -256,9 +269,12 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard):
     if selected is not None:
         payload['analysisRange'] = selected
     stage = {ScanResponse: 'discovery', LocalDiscoveryResponse: 'local_discovery', MatchResponse: 'purpose_match',
-             VerificationResponse: 'verification', TargetVerificationResponse: 'target_verification'}[schema]
+             VerificationResponse: 'verification', TargetVerificationResponse: 'target_verification',
+             ActionGateResponse: 'direct_action', ContextResponse: 'context_resolution'}[schema]
     if stage not in {'discovery', 'local_discovery'}:
-        payload.update(purpose=plan['input']['purpose'], focus=plan['input'].get('focus', ''))
+        payload['purpose'] = plan['input']['purpose']
+        if stage != 'direct_action':
+            payload['focus'] = plan['input'].get('focus', '')
     encoded = json.dumps(payload, ensure_ascii=False)
     if len(encoded.encode()) > 256 * 1024:
         raise TrackingFailure('RESULT_LIMIT', '연속 장면 입력이 요청 상한을 초과했습니다.')
@@ -467,7 +483,8 @@ def _validate_local_discovery(plan, saved, left, right):
 
 def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint, guard, acquire, release, model_request, audio_metadata):
     policy = plan['configuration']['refinementPolicy']
-    if (policy['version'] != REFINEMENT_POLICY_VERSION or policy['maxDepth'] != 1
+    if (policy['version'] not in {'fresh-local-v1', REFINEMENT_POLICY_VERSION} or policy['maxDepth'] != 1
+            or policy['version'] == REFINEMENT_POLICY_VERSION and policy.get('actionGateVersion') != 'direct-action-v1'
             or policy['maxSeeds'] != 8 or policy['maxProposalsPerSeed'] != 4 or policy['maxVerificationEvents'] != 8
             or any(type(policy[name]) is not int for name in ('maxDepth', 'maxSeeds', 'maxProposalsPerSeed', 'maxVerificationEvents', 'targetPaddingSeconds'))
             or policy['targetPaddingSeconds'] != 1):
@@ -481,7 +498,10 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
         # A cache hit still validates pinned dependency completion/content.
         offset = speech_clock_offset(audio_metadata) if selected is not None and audio_metadata is not _UNPREPARED_AUDIO else 0
         _dependency_refs(store, plan, left, right, offset)
-        identity = digest({'source': neutral_fingerprint, 'range': [left, right], 'policy': policy,
+        # The neutral observation is unchanged by the downstream action gate.
+        neutral_policy = {name: value for name, value in policy.items() if name != 'actionGateVersion'}
+        neutral_policy['version'] = 'fresh-local-v1'
+        identity = digest({'source': neutral_fingerprint, 'range': [left, right], 'policy': neutral_policy,
                            'instruction': LOCAL_INSTRUCTION, 'schema': LocalDiscoveryResponse.model_json_schema()})
         path = f'local-source-events/{neutral_fingerprint}/discovery-{identity}.json'
         saved = _read(store, path, identity)
@@ -534,7 +554,87 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
     return list(children.values()), failures
 
 
-def _validate_saved_target(plan, event, saved, candidate, target):
+def _validated_action(plan, anchor, value, pack, target):
+    row = DirectAction.model_validate(value)
+    _validate_event_evidence(row, pack['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+    action = {**row.model_dump(), 'observation': _text(row.observation, 1000)}
+    validate_range_evidence([{'start': action['eventStartSeconds'], 'end': action['eventEndSeconds']}], *target)
+    validate_target_event(action, anchor, {**pack, 'evidenceRoles': {'target': [ref['id'] for ref in pack['evidence']]}})
+    return action
+
+
+def _validate_action_cache(store, plan, source_sha256, anchor, saved, target, guard):
+    if (saved['anchorId'] != anchor['eventId'] or saved['lineage'] != anchor['_lineage']
+            or saved['targetRange'] != list(target) or saved['decision'] not in {'direct', 'non_match'}
+            or (saved['decision'] == 'direct') != (saved['action'] is not None)):
+        raise ValueError('Direct action checkpoint changed')
+    proof_ids = validate_media_proof(plan['source'], saved['evidence'], saved['proof'], *target)
+    if len(saved['evidence']) != len(proof_ids) or any(ref['id'] not in proof_ids for ref in saved['observations']):
+        raise ValueError('Direct action checkpoint contains contextual evidence')
+    require_video_coverage(*target, saved['evidence'], proof_ids)
+    if len(saved['media']) != len(proof_ids) or {row['id'] for row in saved['media']} != proof_ids:
+        raise ValueError('Direct action lost its actual target media')
+    pack = {'parts': [{'id': row['id'], 'mimeType': row['mimeType'], 'data': load_media(store, plan, source_sha256, row, guard)}
+                      for row in saved['media']], 'evidence': saved['evidence'], 'observations': saved['observations']}
+    if media_proof(pack) != saved['proof']:
+        raise ValueError('Direct action media bytes changed')
+    pack['mediaProof'] = saved['proof']
+    if saved['action'] is not None:
+        action = _validated_action(plan, anchor, saved['action'], pack, target)
+        if saved['actionId'] != 'action-' + digest({'sourceSha256': source_sha256, 'action': action}):
+            raise ValueError('Direct action identity changed')
+    elif saved['actionId'] is not None:
+        raise ValueError('Negative action cannot assert an identity')
+    return pack
+
+
+def _direct_action(store, plan, source_sha256, anchor, target, path, identity, guard, acquire, release, model_request, audio_metadata):
+    saved = _read(store, path, identity)
+    if saved is None:
+        pack = media_only(_collect(store, plan, split_interval(*target), guard, acquire, release, audio_metadata))
+        pack['mediaProof'] = media_proof(pack)
+        validate_media_proof(plan['source'], pack['evidence'], pack['mediaProof'], *target)
+        require_video_coverage(*target, pack['evidence'], [ref['id'] for ref in pack['evidence']])
+        response = None
+        try:
+            response = model_request(store, plan, pack, ActionGateResponse, ACTION_GATE_INSTRUCTION,
+                                     {'anchorRange': {'start': anchor['eventStartSeconds'], 'end': anchor['eventEndSeconds']},
+                                      'sourceRange': {'start': target[0], 'end': target[1]}}, 3, guard)
+            if response.status == 'unknown':
+                raise TrackingFailure('MODEL_RESPONSE_INVALID', '타깃의 핵심 행동을 확정하지 못했습니다.')
+            action = _validated_action(plan, anchor, response.action.model_dump(), pack, target) if response.action else None
+            saved = {'anchorId': anchor['eventId'], 'lineage': anchor['_lineage'], 'targetRange': list(target),
+                     'decision': response.status, 'action': action,
+                     'actionId': 'action-' + digest({'sourceSha256': source_sha256, 'action': action}) if action else None,
+                     'reason': _text(response.reason, 1000), 'evidence': pack['evidence'], 'observations': pack['observations'],
+                     'proof': pack['mediaProof'], 'media': preserve_media(store, plan, source_sha256, pack, [{'evidence': pack['evidence']}], guard)}
+            _validate_action_cache(store, plan, source_sha256, anchor, saved, target, guard)
+            _save(store, path, identity, saved, guard)
+        except (ValueError, TrackingFailure) as error:
+            record_failure(store, plan, 'direct_action.validation', error, raw_response=raw_response(response),
+                           context={'targetRange': {'start': target[0], 'end': target[1]}})
+            raise
+    return saved, _validate_action_cache(store, plan, source_sha256, anchor, saved, target, guard)
+
+
+def _context_event(plan, response, gate, pack):
+    if response.status == 'unknown':
+        raise TrackingFailure('MODEL_RESPONSE_INVALID', '같은 직접 행동의 신원·조건을 확정하지 못했습니다.')
+    ids = response.evidenceIds
+    if len(ids) != len(set(ids)) or not set(ids) <= {ref['id'] for ref in pack['evidence']}:
+        raise ValueError('Context resolver invented or duplicated evidence')
+    if response.status == 'non_match':
+        return None
+    action = gate['action']
+    require_video_coverage(action['eventStartSeconds'], action['eventEndSeconds'], pack['evidence'],
+                           set(ids) & set(pack['evidenceRoles']['target']) & {row['id'] for row in pack['mediaProof']})
+    return _event({**action, 'title': response.title, 'reason': response.reason,
+                   'evidenceIds': sorted(set(ids) | set(action['evidenceIds']))},
+                  pack['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+
+
+def _validate_saved_target(plan, event, saved, candidate, target, *, store=None, source_sha256=None, guard=None,
+                           action_path=None, action_identity=None):
     if (saved['anchorId'] != event['eventId'] or saved['lineage'] != event['_lineage']
             or saved['candidateRange'] != list(candidate) or saved['targetRange'] != list(target)):
         raise ValueError('Target verification lineage changed')
@@ -553,9 +653,19 @@ def _validate_saved_target(plan, event, saved, candidate, target):
             raise ValueError('Context evidence was relabelled as target evidence')
     require_video_coverage(*target, saved['evidence'], set(roles['target']) & proof_ids)
     require_video_coverage(*candidate, saved['evidence'], set(roles['context']) & proof_ids)
+    direct = plan['configuration']['refinementPolicy'].get('actionGateVersion') == 'direct-action-v1'
+    if direct:
+        gate = _read(store, action_path, action_identity)
+        if gate is None or gate['action'] is None:
+            raise ValueError('Context checkpoint has no proven direct action')
+        _validate_action_cache(store, plan, source_sha256, event, gate, target, guard)
+        if saved['directAction'] != gate['action'] or saved['actionId'] != gate['actionId']:
+            raise ValueError('Context checkpoint changed the proven direct action')
     if saved['verifiedEvent'] is not None:
         verified = _event(saved['verifiedEvent'], saved['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
         validate_target_event(verified, event, {'evidence': saved['evidence'], 'evidenceRoles': roles, 'mediaProof': saved['proof']})
+        if direct and any(verified[field] != gate['action'][field] for field in ('eventStartSeconds', 'eventEndSeconds', 'observation')):
+            raise ValueError('Context checkpoint retimed or rewrote the direct action')
         public = saved['candidate']
         expected_ids = set(verified['evidenceIds']) | {ref['id'] for ref in saved['evidence']
                         if ref['id'] in roles['context'] and ref['id'].startswith(('video-', 'audio-'))}
@@ -570,7 +680,8 @@ def _validate_saved_target(plan, event, saved, candidate, target):
 def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire, release, model_request=None):
     model_request = model_request or request
     fresh = plan['configuration'].get('refinementPolicy')
-    verification_prompt = TARGET_INSTRUCTION if fresh else verification_instruction(plan['configuration'])
+    direct = fresh and fresh.get('actionGateVersion') == 'direct-action-v1'
+    verification_prompt = CONTEXT_INSTRUCTION if direct else TARGET_INSTRUCTION if fresh else verification_instruction(plan['configuration'])
     fingerprint = digest({'inputHash': plan['inputHash'], 'sourceSha256': source_sha256, 'start': start, 'end': end,
                           'policy': plan['configuration']['coverage'], 'scanPrompt': SCAN_INSTRUCTION,
                           'verificationPrompt': verification_prompt, 'matchPrompt': MATCH_INSTRUCTION,
@@ -579,6 +690,8 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                           **({'refinementPolicy': fresh, 'localInstruction': LOCAL_INSTRUCTION,
                               'localSchema': LocalDiscoveryResponse.model_json_schema(),
                               'targetSchema': TargetVerificationResponse.model_json_schema()} if fresh else {}),
+                          **({'actionInstruction': ACTION_GATE_INSTRUCTION, 'actionSchema': ActionGateResponse.model_json_schema(),
+                              'contextSchema': ContextResponse.model_json_schema()} if direct else {}),
                           **({'selectedMediaVersion': SELECTED_MEDIA_VERSION} if 'analysisRange' in plan['input'] else {})})
     neutral_fingerprint = source_fingerprint(plan, source_sha256)
     selected = plan['input'].get('analysisRange')
@@ -650,6 +763,9 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
         target = target_bounds(event, (left, right), fresh['targetPaddingSeconds']) if fresh else None
         identity = digest({'fingerprint': fingerprint, 'event': event, 'candidate': [left, right]})
         path = _cache_path(plan, index, 'target-verified' if fresh else 'verified', identity)
+        action_path = _cache_path(plan, index, 'action-verified', identity) if direct else None
+        validation = {'store': store, 'source_sha256': source_sha256, 'guard': guard,
+                      'action_path': action_path, 'action_identity': identity} if direct else {}
         saved = _read(store, path, identity)
         if saved is None:
             middle = float((Decimal(str(left)) + Decimal(str(right))) / 2) if selected is not None else left + 15
@@ -658,20 +774,32 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             response = None
             try:
                 if fresh:
+                    if direct:
+                        gate, target_pack = _direct_action(store, plan, source_sha256, event, target, action_path, identity,
+                                                          guard, acquire, release, model_request, audio_metadata)
+                        if gate['action'] is None:
+                            provider_failures.success()
+                            continue
                     context_pack = _collect(store, plan, ranges, guard, acquire, release, audio_metadata)
-                    target_pack = _collect(store, plan, split_interval(*target), guard, acquire, release, audio_metadata)
+                    if not direct:
+                        target_pack = _collect(store, plan, split_interval(*target), guard, acquire, release, audio_metadata)
                     pack = combine_packs(plan['source'], target_pack, context_pack, target, (left, right))
                 extra = {'candidateRange': {'start': left, 'end': right},
                          'eventRange': {'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']}}
                 if fresh:
                     extra = {'candidateRange': extra['candidateRange'], 'anchorRange': extra['eventRange'],
                              'targetRange': {'start': target[0], 'end': target[1]}, 'evidenceRoles': pack['evidenceRoles']}
-                response = model_request(store, plan, pack, TargetVerificationResponse if fresh else VerificationResponse,
+                if direct:
+                    extra = {'candidateRange': extra['candidateRange'], 'actionId': gate['actionId'],
+                             'actionRange': {'start': gate['action']['eventStartSeconds'], 'end': gate['action']['eventEndSeconds']},
+                             'evidenceRoles': pack['evidenceRoles']}
+                response = model_request(store, plan, pack, ContextResponse if direct else TargetVerificationResponse if fresh else VerificationResponse,
                                          verification_prompt, extra, 3, guard)
                 if fresh and response.status == 'unknown':
                     raise TrackingFailure('MODEL_RESPONSE_INVALID', '타깃 사건과 목적의 연결을 확정하지 못했습니다.')
                 confirmed = response.status == 'match' if fresh else response.matchesPurpose
-                verified = _event(response.event.model_dump(), pack['evidence'], plan['source']['duration'], selected) if confirmed and response.event else None
+                verified = (_context_event(plan, response, gate, pack) if direct else
+                            _event(response.event.model_dump(), pack['evidence'], plan['source']['duration'], selected) if confirmed and response.event else None)
                 if verified and (verified['eventStartSeconds'] < left or verified['eventEndSeconds'] > right
                         or min(verified['eventEndSeconds'], event['eventEndSeconds']) <= max(verified['eventStartSeconds'], event['eventStartSeconds'])):
                     raise ValueError('Verified purpose event changed')
@@ -710,10 +838,12 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                 saved.update(anchorId=event['eventId'], lineage=event['_lineage'], candidateRange=[left, right], targetRange=list(target),
                              evidence=pack['evidence'], proof=pack['mediaProof'], evidenceRoles=pack['evidenceRoles'], verifiedEvent=verified,
                              decision=response.status)
-                _validate_saved_target(plan, event, saved, (left, right), target)
+                if direct:
+                    saved.update(directAction=gate['action'], actionId=gate['actionId'])
+                _validate_saved_target(plan, event, saved, (left, right), target, **validation)
             _save(store, path, identity, saved, guard)
         if fresh:
-            _validate_saved_target(plan, event, saved, (left, right), target)
+            _validate_saved_target(plan, event, saved, (left, right), target, **validation)
         if selected is not None and saved['candidate']:
             candidate = saved['candidate']
             lower, upper = analysis_bounds(plan['source'], plan['input'])

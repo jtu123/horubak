@@ -8,7 +8,7 @@ from recommendation_range import ANALYSIS_RANGE_VERSION
 
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
-REFINEMENT_POLICY_VERSION = 'fresh-local-v1'
+REFINEMENT_POLICY_VERSION = 'fresh-local-v2'
 
 
 def analysis_range_enabled():
@@ -74,7 +74,8 @@ def configuration():
         config['verificationPolicyVersion'] = VERIFICATION_POLICY_VERSION
         if os.getenv('RECOMMENDATION_REFINEMENT_ENABLED', '').lower() == 'true':
             config['refinementPolicy'] = {'version': REFINEMENT_POLICY_VERSION, 'maxSeeds': 8, 'maxProposalsPerSeed': 4,
-                                          'maxDepth': 1, 'maxVerificationEvents': 8, 'targetPaddingSeconds': 1}
+                                          'maxDepth': 1, 'maxVerificationEvents': 8, 'targetPaddingSeconds': 1,
+                                          'actionGateVersion': 'direct-action-v1'}
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
         if thinking_level:
             if thinking_level not in {'low', 'medium', 'high'}:
@@ -92,6 +93,8 @@ def configuration():
         config['evaluation'] = {'policyVersion': 'purpose-evidence-v1', 'providerSchemaVersion': 'compact-rules-v1', 'maxCalls': calls,
                                 'maxBatches': calls // 2, 'maxCandidates': 50, 'maxPairs': 120,
                                 'maxRequestBytes': 64 * 1024, 'maxSeconds': 300}
+        if config.get('refinementPolicy'):
+            config['evaluation']['mediaProjectionVersion'] = 'continuous-cover-v1'
     return config
 
 

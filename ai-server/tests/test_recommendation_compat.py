@@ -68,13 +68,14 @@ def test_numeric_booleans_are_not_an_exact_configuration(current):
     assert not compatible_configuration(saved, current)
 
 
-@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version', 'verification-without-policy-version', 'without-refinement-policy'])
+@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version', 'verification-without-policy-version', 'without-refinement-policy', 'refinement-v1'])
 def test_compact_provider_policy_rejects_old_queued_execution_before_any_collection(current, monkeypatch, previous):
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'true')
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_MAX_CALLS', '4')
     current = configuration()
     assert current['promptVersion'] == 'neutral-source-events-v5'
     assert current['evaluation']['providerSchemaVersion'] == 'compact-rules-v1'
+    assert current['evaluation']['mediaProjectionVersion'] == 'continuous-cover-v1'
     saved = copy.deepcopy(current)
     if previous == 'video-v4':
         saved['promptVersion'] = 'neutral-source-events-v4'
@@ -82,8 +83,11 @@ def test_compact_provider_policy_rejects_old_queued_execution_before_any_collect
         saved['evaluation'].pop('providerSchemaVersion')
     elif previous == 'verification-without-policy-version':
         saved.pop('verificationPolicyVersion')
-    else:
+    elif previous == 'without-refinement-policy':
         saved.pop('refinementPolicy')
+    else:
+        saved['refinementPolicy']['version'] = 'fresh-local-v1'
+        saved['refinementPolicy'].pop('actionGateVersion')
     store, identity = MemoryStore(), str(uuid.uuid4())
     monkeypatch.setattr(jobs, 'configuration', lambda: saved)
     jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})

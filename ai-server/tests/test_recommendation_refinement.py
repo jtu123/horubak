@@ -73,6 +73,19 @@ def program(calls, parents, children, decide=None):
             for row in rows:
                 row['action'] = 'FRESH-OBSERVATION-WORDS'
             return schema(status='observed', events=rows, reason='실제 원본 관측')
+        if schema is refinement.ActionGateResponse:
+            assert set(extra) == {'anchorRange', 'sourceRange'}
+            assert {ref['id'] for ref in pack['evidence']} == {part['id'] for part in pack['parts']}
+            return schema(status='direct', action={'eventStartSeconds': extra['anchorRange']['start'],
+                'eventEndSeconds': extra['anchorRange']['end'], 'observation': '실제로 관측한 직접 행동',
+                'evidenceIds': [ref['id'] for ref in pack['evidence'] if ref['id'].startswith('video-')]}, reason='실제 행동 확인')
+        if schema is refinement.ContextResponse:
+            assert set(extra) == {'candidateRange', 'actionId', 'actionRange', 'evidenceRoles'}
+            assert 'FRESH-OBSERVATION-WORDS' not in json.dumps(extra)
+            if decide:
+                return decide(pack, extra)
+            return schema(status='match', title='문맥으로 확인한 같은 행동', reason='실제 문맥으로 조건 확인',
+                          evidenceIds=[identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')])
         assert schema is refinement.TargetVerificationResponse
         assert 'COARSE-SEED-WORDS' not in json.dumps(extra)
         assert 'FRESH-OBSERVATION-WORDS' not in json.dumps(extra)
@@ -115,8 +128,9 @@ def test_new_nonoverlapping_child_has_parent_lineage_and_full_candidate_evaluati
     ((298, 299), (302, 303), 0, 0, 300),
     ((302, 303), (297, 298), 1, 300, 600),
 ])
-def test_fresh_children_cross_outer_boundaries_both_directions_without_disappearing(monkeypatch, parent, child, index, start, end):
-    store, plan, _, acquire, release = setup(monkeypatch)
+@pytest.mark.parametrize('gated', [False, True])
+def test_fresh_children_cross_outer_boundaries_both_directions_without_disappearing(monkeypatch, parent, child, index, start, end, gated):
+    store, plan, _, acquire, release = (gated_setup if gated else setup)(monkeypatch)
     result = run(store, plan, acquire, release, program([], [parent], [child]), index, start, end)
     assert result['errorCode'] is None and len(result['candidates']) == 1
     assert result['candidates'][0]['startSeconds'] <= child[0] < child[1] <= result['candidates'][0]['endSeconds']
@@ -129,8 +143,9 @@ def test_fresh_children_cross_outer_boundaries_both_directions_without_disappear
     ({'startSeconds': 299.99999999999994, 'endSeconds': 330.00000000000006}, (302, 303), (300, 300.01)),
     ({'startSeconds': 14.0010000000004, 'endSeconds': 44.0010000000004}, (20, 21), (14.0010000000004, 14.002)),
 ])
-def test_fresh_flag_path_keeps_selected_fractional_boundaries(monkeypatch, selected, parent, child):
-    store, plan, locks, acquire, release = setup(monkeypatch, selected=selected)
+@pytest.mark.parametrize('gated', [False, True])
+def test_fresh_flag_path_keeps_selected_fractional_boundaries(monkeypatch, selected, parent, child, gated):
+    store, plan, locks, acquire, release = (gated_setup if gated else setup)(monkeypatch, selected=selected)
     left, right = selected.values()
     index = int(parent[0] // 300)
     start, end = max(left, index * 300), min(right, (index + 1) * 300)
@@ -286,7 +301,7 @@ def test_actual_sdk_neutral_discovery_and_target_have_separate_roles_without_gen
 
 def test_operator_opt_in_is_a_deployment_boundary_and_does_not_change_neutral_fingerprint(operator_configuration, monkeypatch):
     from recommendation_config import configuration
-    assert operator_configuration['refinementPolicy'] == policy()
+    assert operator_configuration['refinementPolicy'] == {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
     monkeypatch.delenv('RECOMMENDATION_REFINEMENT_ENABLED')
     original = configuration()
     assert 'refinementPolicy' not in original
@@ -400,7 +415,8 @@ def test_native_fresh_path_keeps_selected_microtime_and_excludes_outside_audio(m
                                   lambda: None, acquire, release, program(calls, [(20, 21)], [(10, 11)]))
     assert result['errorCode'] is None and result['candidates'] and not held
     assert any(row['schema'] is refinement.LocalDiscoveryResponse for row in calls)
-    assert any(row['schema'] is refinement.TargetVerificationResponse for row in calls)
+    assert any(row['schema'] is refinement.ActionGateResponse for row in calls)
+    assert any(row['schema'] is refinement.ContextResponse for row in calls)
 
 
 def test_target_tracking_uses_real_clipped_dependency_refs_without_conflicting_with_context(monkeypatch):
@@ -576,3 +592,286 @@ def test_canonical_child_uses_an_original_observed_variant_in_either_parent_orde
     saved = next(value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key)
     assert {row['observation']['outcomeObserved'] for row in saved['lineage']} == {False, True}
     assert {digest(row['observation']) for row in saved['lineage']} == {digest(row) for row in originals}
+
+
+def gated_setup(monkeypatch, **kwargs):
+    values = setup(monkeypatch, **kwargs)
+    values[1]['configuration']['refinementPolicy'] = {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
+    return values
+
+
+def contextual_refs(monkeypatch):
+    collect = scan.collect_event_media
+    def enriched(*args):
+        pack = collect(*args)
+        left, right = args[2][0][0], args[2][-1][1]
+        pack['evidence'].extend([
+            {'id': 'speech-original-name', 'kind': 'speech', 'start': left + .1, 'end': left + .2,
+             'description': '원본 발화에만 있는 참가자 이름'},
+            {'id': 'track-original', 'kind': 'track', 'start': left, 'end': right,
+             'description': '표본 추적이며 신원/사건 인식이 아닙니다.'},
+        ])
+        return pack
+    monkeypatch.setattr(scan, 'collect_event_media', enriched)
+
+
+@pytest.mark.parametrize('purpose,target_kind,direct', [
+    ('버튼을 눌러 장치가 켜지는 시연', 'demonstration', True),
+    ('버튼을 눌러 장치가 켜지는 시연', 'applause', False),
+    ('버튼을 눌러 장치가 켜지는 시연', 'report', False),
+    ('박수로 반응하는 장면', 'applause', True),
+    ('원리를 설명하는 발화', 'report', True),
+])
+def test_direct_gate_uses_target_only_and_rejects_aftermath_or_mentions_of_another_requested_action(monkeypatch, purpose, target_kind, direct):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    plan['input']['purpose'] = purpose
+    contextual_refs(monkeypatch)
+    calls = []
+    base = program(calls, [(180, 184)], [(174, 177)])
+    saw_context = []
+    def request(*args):
+        if args[3] is refinement.ActionGateResponse:
+            pack, extra = args[2], args[5]
+            assert set(extra) == {'anchorRange', 'sourceRange'} and extra['sourceRange'] == {'start': 173, 'end': 178}
+            assert all(ref['kind'] in {'scene', 'sound'} for ref in pack['evidence'])
+            assert all(173 <= ref['start'] < ref['end'] <= 178 for ref in pack['evidence'])
+            assert 'speech-original-name' not in json.dumps(pack['evidence']) and 'track-original' not in json.dumps(pack['evidence'])
+            if not direct:
+                calls.append({'schema': args[3], 'targetKind': target_kind})
+                return refinement.ActionGateResponse(status='non_match', action=None, reason='실제 타깃은 요청 행동의 사후 반응 또는 언급뿐')
+        if args[3] is refinement.ContextResponse:
+            saw_context.append(args[5])
+            assert 'speech-original-name' in args[5]['evidenceRoles']['context']
+        return base(*args)
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] is None and bool(result['candidates']) is direct
+    assert bool(saw_context) is direct
+    before = len(calls)
+    assert run(store, plan, acquire, release, request)['errorCode'] is None and len(calls) == before
+    saved = next(value[0]['value'] for key, value in store.objects.items() if '/action-verified-' in key)
+    assert saved['decision'] == ('direct' if direct else 'non_match')
+
+
+def test_context_cannot_retime_the_direct_action_and_retry_reuses_its_actual_bytes(monkeypatch):
+    store, plan, locks, acquire, release = gated_setup(monkeypatch)
+    contextual_refs(monkeypatch)
+    calls, attempts = [], 0
+    base = program(calls, [(180, 184)], [(174, 177)])
+    def request(*args):
+        nonlocal attempts
+        if args[3] is refinement.ActionGateResponse:
+            response = base(*args)
+            response.action.eventStartSeconds = 174.25
+            response.action.eventEndSeconds = 176.5
+            response.action.observation = '직접 확인한 버튼 누름과 점등'
+            return response
+        if args[3] is refinement.ContextResponse:
+            attempts += 1
+            calls.append({'schema': args[3]})
+            pack, extra = args[2], args[5]
+            assert extra['actionRange'] == {'start': 174.25, 'end': 176.5}
+            assert set(extra) == {'candidateRange', 'actionId', 'actionRange', 'evidenceRoles'}
+            assert '직접 확인한 버튼 누름과 점등' not in json.dumps(extra)
+            ids = [identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]
+            value = {'status': 'match', 'title': '원본 이름과 같은 시연자', 'reason': '실제 발화와 타깃 인물의 연결 확인',
+                     'evidenceIds': [*ids, 'speech-original-name']}
+            if attempts == 1:
+                value['eventStartSeconds'] = 169  # A context model is forbidden to return new geometry.
+            return refinement.ContextResponse.model_validate(value)
+        return base(*args)
+    first = run(store, plan, acquire, release, request)
+    assert first['errorCode'] == 'MODEL_RESPONSE_INVALID' and not first['candidates']
+    assert any('/action-verified-' in key for key in store.objects) and not any('/target-verified-' in key for key in store.objects)
+    before, collections = len(calls), len(locks['collections'])
+    second = run(store, plan, acquire, release, request)
+    assert second['errorCode'] is None and second['candidates']
+    assert [row['schema'] for row in calls[before:]] == [refinement.ContextResponse]
+    assert len(locks['collections']) == collections + 1  # Only context is decoded; direct AV is loaded by its byte hash.
+    saved = next(value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key)
+    assert saved['verifiedEvent']['eventStartSeconds'] == 174.25 and saved['verifiedEvent']['eventEndSeconds'] == 176.5
+    assert saved['verifiedEvent']['observation'] == '직접 확인한 버튼 누름과 점등'
+    assert 'speech-original-name' in saved['verifiedEvent']['evidenceIds']
+
+
+@pytest.mark.parametrize('phase', ['action', 'context'])
+def test_gated_unknown_is_partial_and_never_completes_that_stage(monkeypatch, phase):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    base = program([], [(180, 184)], [(174, 177)])
+    def request(*args):
+        if phase == 'action' and args[3] is refinement.ActionGateResponse:
+            return refinement.ActionGateResponse(status='unknown', action=None, reason='행동이 직접 보이는지 불확실')
+        if phase == 'context' and args[3] is refinement.ContextResponse:
+            return refinement.ContextResponse(status='unknown', title=None, reason='문맥에서 신원 연결 불확실')
+        return base(*args)
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID' and not result['candidates']
+    assert not any('/target-verified-' in key for key in store.objects)
+    assert any('/action-verified-' in key for key in store.objects) is (phase == 'context')
+
+
+@pytest.mark.parametrize('mutation', ['action_proof', 'action_bytes', 'context_geometry'])
+def test_gated_cached_context_requires_unchanged_direct_proof_and_geometry(monkeypatch, mutation):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    calls = []
+    request = program(calls, [(180, 184)], [(174, 177)])
+    assert run(store, plan, acquire, release, request)['errorCode'] is None
+    prefix = '/target-verified-' if mutation == 'context_geometry' else '/action-verified-'
+    key = next(key for key in store.objects if prefix in key)
+    row, version = store.read_json(key)
+    if mutation == 'action_proof':
+        row['value']['proof'] = []
+    elif mutation == 'action_bytes':
+        row['value']['media'][0]['payloadSha256'] = '0' * 64
+    else:
+        row['value']['verifiedEvent']['eventStartSeconds'] = 173.5
+    row['sha256'] = digest(row['value'])
+    store.write_json(key, row, expected=version)
+    before = len(calls)
+    with pytest.raises(ValueError):
+        run(store, plan, acquire, release, request)
+    assert len(calls) == before
+
+
+@pytest.mark.parametrize('phase', ['action', 'context'])
+@pytest.mark.parametrize('control', ['cancel', 'lease'])
+def test_gated_stages_propagate_control_changes_with_released_cpu(monkeypatch, phase, control):
+    from full_tracking_job import JobCancelled, LeaseLost
+    store, plan, locks, acquire, release = gated_setup(monkeypatch)
+    base = program([], [(180, 184)], [(174, 177)])
+    error_type = JobCancelled if control == 'cancel' else LeaseLost
+    def request(*args):
+        if args[3] is (refinement.ActionGateResponse if phase == 'action' else refinement.ContextResponse):
+            raise error_type('원래 작업 제어 중단')
+        return base(*args)
+    with pytest.raises(error_type):
+        run(store, plan, acquire, release, request)
+    assert not locks['held'] and not any('/target-verified-' in key for key in store.objects)
+
+
+def test_new_action_policy_reuses_unchanged_neutral_local_facts_without_rewriting_legacy_cache(monkeypatch):
+    store, legacy, _, acquire, release = setup(monkeypatch)
+    calls = []
+    request = program(calls, [(180, 184)], [(174, 177)])
+    assert run(store, legacy, acquire, release, request)['candidates']
+    old_records = {key: copy.deepcopy(value) for key, value in store.objects.items()}
+    new = copy.deepcopy(legacy)
+    new.update(id=str(uuid.uuid4()), inputHash='c' * 64)
+    new['configuration']['refinementPolicy'] = {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
+    before = len(calls)
+    assert run(store, new, acquire, release, request)['candidates']
+    assert all(row['schema'] not in {scan.ScanResponse, refinement.LocalDiscoveryResponse} for row in calls[before:])
+    assert any(row['schema'] is refinement.ActionGateResponse for row in calls[before:])
+    assert any(row['schema'] is refinement.ContextResponse for row in calls[before:])
+    assert all(store.objects[key] == value for key, value in old_records.items())
+
+
+def test_action_and_context_limits_remain_eight_anchors_per_outer(monkeypatch):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    calls = []
+    children = lambda left, right: [(left + offset, left + offset + 1) for offset in (1, 4, 7, 10)]
+    parents = [(10 + index * 25 + outer * 300, 12 + index * 25 + outer * 300) for outer in range(2) for index in range(11)]
+    request = program(calls, parents, children)
+    for outer in range(2):
+        before = len(calls)
+        result = run(store, plan, acquire, release, request, outer, outer * 300, (outer + 1) * 300)
+        assert result['errorCode'] is None and len(result['candidates']) == 5
+        assert sum(row['schema'] is refinement.ActionGateResponse for row in calls[before:]) == 8
+        assert sum(row['schema'] is refinement.ContextResponse for row in calls[before:]) == 8
+
+
+@pytest.mark.parametrize('stage', ['action', 'context'])
+def test_installed_sdk_direct_media_and_timeless_context_wire_are_separate_and_counted_exactly(monkeypatch, stage):
+    import httpx
+    from google import genai
+    from test_recommendation_contract import config as budget_config
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    plan['configuration'].update(budget_config(), model='offline-action-model')
+    contextual_refs(monkeypatch)
+    requests = []
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if request.url.path.endswith(':countTokens'):
+            return httpx.Response(200, json={'totalTokens': 100})
+        response = {'status': 'non_match', 'reason': '직접 자료의 판정', **({'action': None} if stage == 'action' else {'title': None, 'evidenceIds': []})}
+        return httpx.Response(200, json={'candidates': [{'content': {'role': 'model', 'parts': [{'text': json.dumps(response)}]}, 'finishReason': 'STOP'}],
+            'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 20}})
+    real = genai.Client
+    monkeypatch.setattr(scan.genai, 'Client', lambda *, api_key, http_options: real(api_key=api_key, vertexai=False,
+        http_options=http_options.model_copy(update={'httpx_client': httpx.Client(transport=httpx.MockTransport(respond))})))
+    monkeypatch.setattr(scan, 'gemini_settings', lambda: ('offline-test-key', 'offline-action-model'))
+    target = refinement.media_only(scan._collect(store, plan, [(10, 12)], lambda: None, acquire, release))
+    if stage == 'action':
+        pack, schema, instruction = target, refinement.ActionGateResponse, refinement.ACTION_GATE_INSTRUCTION
+        extra = {'anchorRange': {'start': 10, 'end': 12}, 'sourceRange': {'start': 10, 'end': 12}}
+    else:
+        context = scan._collect(store, plan, [(0, 15), (15, 30)], lambda: None, acquire, release)
+        pack = refinement.combine_packs(plan['source'], target, context, (10, 12), (0, 30))
+        schema, instruction = refinement.ContextResponse, refinement.CONTEXT_INSTRUCTION
+        extra = {'candidateRange': {'start': 0, 'end': 30}, 'actionId': 'action-' + 'f' * 64,
+                 'actionRange': {'start': 10.25, 'end': 11.75}, 'evidenceRoles': pack['evidenceRoles']}
+    assert scan.request(store, plan, pack, schema, instruction, extra, 3, lambda: None).status == 'non_match'
+    counted, generated = requests
+    payload = json.loads(generated['contents'][0]['parts'][0]['text'])
+    assert json.loads(counted['contents'][0]['parts'][1]['text']) == generated['generationConfig']['responseJsonSchema']
+    assert set(payload) == {'sourceDuration', 'evidence', 'purpose', *extra, *(['focus'] if stage == 'context' else [])}
+    if stage == 'action':
+        assert all(ref['kind'] in {'scene', 'sound'} for ref in payload['evidence'])
+        assert 'speech-original-name' not in json.dumps(requests) and 'track-original' not in json.dumps(requests)
+    else:
+        assert 'actionRange' in payload and 'speech-original-name' in json.dumps(requests)
+        assert set(refinement.ContextResponse.model_json_schema()['properties']) == {'status', 'title', 'reason', 'evidenceIds'}
+
+
+def test_direct_request_rejects_contextual_input_before_sdk_or_budget(monkeypatch):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    contextual_refs(monkeypatch)
+    contaminated = scan._collect(store, plan, [(10, 12)], lambda: None, acquire, release)
+    monkeypatch.setattr(scan, 'gemini_settings', lambda: pytest.fail('Direct role violation reached provider configuration'))
+    with pytest.raises(ValueError, match='contextual evidence'):
+        scan.request(store, plan, contaminated, refinement.ActionGateResponse, refinement.ACTION_GATE_INSTRUCTION,
+                     {'anchorRange': {'start': 10, 'end': 12}, 'sourceRange': {'start': 10, 'end': 12}}, 3, lambda: None)
+    assert not any(key.endswith('/budget.json') for key in store.objects)
+
+
+@pytest.mark.parametrize('phase', ['action', 'context'])
+@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+def test_gated_budget_stops_keep_prior_direct_and_context_verified_candidate(monkeypatch, phase, code):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    calls, attempts = [], 0
+    base = program(calls, [(180, 184)], [(174, 177), (184, 186)])
+    def request(*args):
+        nonlocal attempts
+        if args[3] is (refinement.ActionGateResponse if phase == 'action' else refinement.ContextResponse):
+            attempts += 1
+            if attempts == 2:
+                raise TrackingFailure(code, '유한 예산으로 다음 행동 검증을 중단')
+        return base(*args)
+    result = run(store, plan, acquire, release, request)
+    assert result['stopReason'] == code and result['errorCode'] == code
+    assert len(result['candidates']) == 1 and attempts == 2
+
+
+def test_repeated_person_actions_keep_separate_times_and_context_cannot_cite_the_other_action(monkeypatch):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    calls, previous_ids, failed = [], [], False
+    base = program(calls, [(180, 184)], [(174, 177), (184, 186)])
+    def request(*args):
+        nonlocal failed
+        if args[3] is refinement.ContextResponse:
+            ids = [identity for identity in args[2]['evidenceRoles']['target'] if identity.startswith('video-')]
+            if previous_ids and not failed:
+                failed = True
+                calls.append({'schema': args[3]})
+                return refinement.ContextResponse(status='match', title='같은 사람의 반복 동작', reason='다른 시각 근거는 거부돼야 함',
+                                                    evidenceIds=previous_ids)
+            previous_ids[:] = ids
+        return base(*args)
+    first = run(store, plan, acquire, release, request)
+    assert first['errorCode'] == 'MODEL_RESPONSE_INVALID' and len(first['candidates']) == 1
+    before = len(calls)
+    second = run(store, plan, acquire, release, request)
+    assert second['errorCode'] is None and len(second['candidates']) == 2
+    assert [row['schema'] for row in calls[before:]] == [refinement.ContextResponse]
+    events = [value[0]['value']['verifiedEvent'] for key, value in store.objects.items() if '/target-verified-' in key]
+    assert {(row['eventStartSeconds'], row['eventEndSeconds']) for row in events} == {(174, 177), (184, 186)}
