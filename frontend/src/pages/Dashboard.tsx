@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, AudioLines, Clapperboard, Clock3, Film, Grid2X2, Image, Link2, List, Plus, Search, SlidersHorizontal, Star, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Clapperboard, Clock3, Grid2X2, Image, Link2, List, Plus, Scissors, Search, SlidersHorizontal, Star, Upload, X } from 'lucide-react';
 import { Modal } from '../components/Modal';
-import { Poster } from '../components/Poster';
+import { SourcePoster } from '../components/SourcePoster';
 import { ProjectMenu } from '../components/lucian/ProjectMenu';
 import { SearchRecovery } from '../components/lucian/SearchRecovery';
 import { useProjectView } from '../components/lucian/useProjectView';
@@ -89,6 +89,15 @@ export function Dashboard() {
         <Link className="btn primary" to="/projects/new"><Plus size={17} />새 영상</Link>
       </div>
     </header>
+    {view === 'all' && !query && <section className="opus-create-strip" aria-labelledby="create-strip-title">
+      <div className="opus-create-intro"><h2 id="create-strip-title">어떤 영상을 만들까요?</h2><p>원본을 가져오고, 원하는 작업을 선택하세요.</p></div>
+      <div className="opus-recipe-links">
+        <Link to="/projects/new?purpose=highlight"><span className="opus-recipe-icon"><Clapperboard size={19} /></span><span><b>하이라이트 클립</b></span><ArrowRight size={16} /></Link>
+        <Link to="/projects/new?purpose=summary"><span className="opus-recipe-icon"><AudioLines size={19} /></span><span><b>핵심 요약</b></span><ArrowRight size={16} /></Link>
+        <Link to="/projects/new?purpose=manual"><span className="opus-recipe-icon"><Scissors size={19} /></span><span><b>직접 편집</b></span><ArrowRight size={16} /></Link>
+      </div>
+      <div className="opus-import-actions"><Link to="/projects/new?method=file"><Upload size={15} />파일 업로드</Link><span /><Link to="/projects/new?method=url"><Link2 size={15} />영상 링크 가져오기</Link></div>
+    </section>}
     {recent && !query && signal === 'all' && view === 'all' && <section className="dashboard-recent" aria-label="최근 작업">
       <div className="dashboard-recent-copy">
         <span><Clock3 size={14} aria-hidden="true" />최근 작업</span>
@@ -121,7 +130,7 @@ export function Dashboard() {
         return <ProjectMenu key={project.id} project={project} index={index} onOpen={() => open(project)} onRename={() => { setRenaming(project); setName(project.title); }} onFavorite={() => updateProject(project.id, { favorite: !project.favorite })} onDelete={() => setDeleting(project)}>{trigger => <>
           <button className="project-open" onClick={() => open(project)} aria-label={project.title + ' 열기'}>
             <div className={'project-cover project-cover-' + project.genre}>
-              {isSample ? <Poster project={project} /> : <span className="dashboard-source-icon" aria-hidden="true">{project.source === 'url' ? <Link2 size={22} /> : <Film size={22} />}</span>}
+              <SourcePoster project={project} />
               <span className="cover-source">{info.sourceLabel}</span><span className="cover-play" aria-hidden="true"><Clapperboard size={19} /></span><span className="cover-duration">{project.duration ? formatTime(project.duration) : '길이 미확인'}</span>
             </div>
             <div className="project-card-body">

@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, AudioLines, Check, Image, Info, Link2, Monitor, Music2 } from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, AudioLines, Check, Clapperboard, Image, Info, Link2, Monitor, Music2, Scissors } from 'lucide-react';
 import { UploadZone } from '../components/lucian/UploadZone';
 import { PillTabs } from '../components/lucian/PillTabs';
-import { ProductionStory } from '../components/stageshow/ProductionStory';
 import { useWorkspace } from '../store';
 import { createSportsSample, SPORTS_SAMPLES } from '../sports-samples';
 import { formatTime, MAX_SOURCE_URL_LENGTH, validateSourceUrl, validateVideo } from '../lib';
@@ -16,17 +15,23 @@ const SIGNALS: Array<{ key: ContentSignal; label: string; Icon: typeof Image }> 
   { key: 'music', label: '음악·소리', Icon: Music2 }, { key: 'screen', label: '화면·자료', Icon: Monitor },
 ];
 const titleFromFile = (file?: File) => file?.name.replace(/\.[^.]+$/, '').slice(0, 80) ?? '';
+const RECIPES = [
+  { key: 'highlight', purpose: '하이라이트', label: '하이라이트 클립', description: '남기고 싶은 순간을 짧은 클립으로', Icon: Clapperboard },
+  { key: 'summary', purpose: '짧은 요약', label: '핵심 요약', description: '긴 이야기에서 중요한 내용만', Icon: AudioLines },
+  { key: 'manual', purpose: '직접 편집', label: '직접 편집', description: '원하는 구간과 구도를 직접 지정', Icon: Scissors },
+];
 
 export function NewProject() {
   const { addProject, notify, registerProjectFile } = useWorkspace();
   const navigate = useNavigate();
-  const [method, setMethod] = useState<'file' | 'url' | 'sample'>('file');
+  const [params] = useSearchParams();
+  const [method, setMethod] = useState<'file' | 'url' | 'sample'>(params.get('method') === 'url' ? 'url' : 'file');
   const [file, setFile] = useState<File>();
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [sampleMatch, setSampleMatch] = useState(SPORTS_SAMPLES[0]);
   const [sampleTitle, setSampleTitle] = useState<string>();
-  const [purpose, setPurpose] = useState('하이라이트');
+  const [purpose, setPurpose] = useState(RECIPES.find(recipe => recipe.key === params.get('purpose'))?.purpose ?? '하이라이트');
   const [focus, setFocus] = useState('');
   const [signals, setSignals] = useState<ContentSignal[]>([]);
   const [error, setError] = useState('');
@@ -87,14 +92,15 @@ export function NewProject() {
     }
   }
 
-  return <div className="new-project new-project-v3">
+  return <div className="new-project new-project-v3 opus-registration">
     <Link to="/projects" className="back-link"><ArrowLeft size={15} />프로젝트</Link>
-    <div className="page-heading"><div><div className="page-eyebrow">새 프로젝트</div><h1>영상으로 시작하기</h1><p>최대 4GB·10시간의 원본을 등록할 수 있어요.</p></div></div>
+    <div className="page-heading"><div><h1>새 영상 만들기</h1><p>작업을 선택하고 원본을 가져오세요. 최대 4GB·10시간까지 등록할 수 있어요.</p></div></div>
+    <div className="opus-recipe-picker" role="group" aria-label="제작 작업 선택">{RECIPES.map(({ key, purpose: recipePurpose, label, description, Icon }) => <button type="button" key={key} className={purpose === recipePurpose ? 'is-selected' : ''} aria-pressed={purpose === recipePurpose} disabled={registering} onClick={() => { cancelProbe(); setPurpose(recipePurpose); }}><Icon size={21} /><span><b>{label}</b><small>{description}</small></span>{purpose === recipePurpose && <Check size={16} />}</button>)}</div>
     <div className="registration-layout">
-      <form className="registration-card" aria-busy={busy} onSubmit={submit} onChangeCapture={() => { if (phase === 'probing') cancelProbe(); }}>
-        <section className="form-section" inert={registering}><div className="form-section-title"><span>01</span><h2>원본 영상</h2></div>
+      <form id="new-project-form" className="registration-card" aria-busy={busy} onSubmit={submit} onChangeCapture={() => { if (phase === 'probing') cancelProbe(); }}>
+        <section className="form-section" inert={registering}><div className="form-section-title"><h2>원본 영상</h2><small>MP4 · MOV · 최대 4GB·10시간</small></div>
           <PillTabs label="영상 등록 방식" value={method} onChange={chooseMethod} options={[{ value: 'file', label: '파일 업로드' }, { value: 'url', label: '영상 URL' }, { value: 'sample', label: '샘플' }]} />
-          {method === 'file' ? <><UploadZone file={file} onFile={selectFile} onRemove={() => { cancelProbe(); changeFile(undefined); }} /><p className="form-hint"><Info size={13} />파일 업로드가 활성화된 환경에서는 서버에 저장해요. 데모에서는 이 창에서만 미리 볼 수 있어요.</p></> : method === 'url' ? <div className="url-entry"><label className="field-label" htmlFor="source-url">영상 주소</label><div className="input-with-icon"><Link2 size={17} /><input id="source-url" type="url" placeholder="https://..." maxLength={MAX_SOURCE_URL_LENGTH} value={url} onChange={event => { setUrl(event.target.value); setError(''); }} /></div><p className="form-hint">주소만 저장합니다. 원본 가져오기는 연결 전입니다.</p></div> : <div className="sports-sample-field">
+          {method === 'file' ? <><UploadZone file={file} onFile={selectFile} onRemove={() => { cancelProbe(); changeFile(undefined); }} /><p className="form-hint"><Info size={13} />서버 업로드가 지원되지 않는 환경에서는 이 창에서만 원본을 재생할 수 있어요.</p></> : method === 'url' ? <div className="url-entry"><label className="field-label" htmlFor="source-url">영상 주소</label><div className="input-with-icon"><Link2 size={17} /><input id="source-url" type="url" placeholder="https://..." maxLength={MAX_SOURCE_URL_LENGTH} value={url} onChange={event => { setUrl(event.target.value); setError(''); }} /></div><p className="form-hint">주소를 저장합니다. 링크에서 원본 가져오기는 아직 지원하지 않아요.</p></div> : <div className="sports-sample-field">
             <img src={sampleMatch.thumbnail} alt="" />
             <div><label className="field-label" htmlFor="sample-match">경기 선택</label>
               <select id="sample-match" className="text-input" value={sampleMatch.id} onChange={event => {
@@ -105,16 +111,17 @@ export function NewProject() {
             <p className="form-hint"><Info size={13} />{formatTime(sampleMatch.duration)} · 실제 경기 현장 영상 · 무음</p>
           </div>}
         </section>
-        <section className="form-section" inert={registering}><div className="form-section-title"><span>02</span><h2>어떤 클립을 만들까요?</h2><small>선택 사항</small></div>
+        <section className="form-section" inert={registering}><div className="form-section-title"><h2>클립 설정</h2><small>선택 사항</small></div>
+          <label className="field-label" htmlFor="clip-focus">남기고 싶은 순간</label><input className="text-input" id="clip-focus" maxLength={160} placeholder="예: 결정적인 플레이, 제품을 소개하는 장면" value={focus} onChange={event => setFocus(event.target.value)} />
+          <details className="opus-advanced-settings"><summary>영상 특성·제작 목적</summary>
           <div className="project-purpose-row"><label><span className="field-label">제작 목적</span><select className="text-input" aria-label="제작 목적" value={purpose} onChange={event => setPurpose(event.target.value)}><option>하이라이트</option><option>짧은 요약</option><option>SNS 콘텐츠</option><option>직접 편집</option></select></label></div>
-          <label className="field-label" htmlFor="clip-focus">남기고 싶은 순간</label><input className="text-input" id="clip-focus" maxLength={160} placeholder="예: 결정적인 플레이, 제품의 움직임" value={focus} onChange={event => setFocus(event.target.value)} />
-          <fieldset className="content-signals"><legend>영상 특성 <span>여러 개 선택 가능</span></legend><div>{SIGNALS.map(({ key, label, Icon }) => <label key={key} className={signals.includes(key) ? 'selected' : ''}><input type="checkbox" checked={signals.includes(key)} onChange={() => setSignals(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key])} /><Icon size={15} /><span>{label}</span>{signals.includes(key) && <Check size={13} />}</label>)}</div><small>직접 지정하는 정보이며 자동 분석은 연결 전입니다.</small></fieldset>
+          <fieldset className="content-signals"><legend>영상 특성 <span>여러 개 선택 가능</span></legend><div>{SIGNALS.map(({ key, label, Icon }) => <label key={key} className={signals.includes(key) ? 'selected' : ''}><input type="checkbox" checked={signals.includes(key)} onChange={() => setSignals(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key])} /><Icon size={15} /><span>{label}</span>{signals.includes(key) && <Check size={13} />}</label>)}</div><small>직접 지정한 정보입니다. 자동 장면 추출을 실행하지는 않아요.</small></fieldset>
+          </details>
         </section>
-        <section className="form-section" inert={registering}><div className="form-section-title"><span>03</span><h2>프로젝트 이름</h2></div><label className="sr-only" htmlFor="project-name">프로젝트 이름</label><input className="text-input" id="project-name" required maxLength={80} placeholder="예: 주말의 기록" value={projectTitle} onChange={event => { if (method === 'sample') setSampleTitle(event.target.value); else setTitle(event.target.value); setError(''); }} /></section>
+        <section className="form-section" inert={registering}><div className="form-section-title"><h2>프로젝트 이름</h2></div><label className="sr-only" htmlFor="project-name">프로젝트 이름</label><input className="text-input" id="project-name" required maxLength={80} placeholder="프로젝트 이름" value={projectTitle} onChange={event => { if (method === 'sample') setSampleTitle(event.target.value); else setTitle(event.target.value); setError(''); }} /></section>
         {error && <p className="field-error" role="alert">{error}</p>}
-        <div className="form-footer"><Link to="/projects" className="btn secondary">{registering ? '프로젝트 목록' : '취소'}</Link><button className="btn primary" type="submit" disabled={busy}>{registering ? '프로젝트 등록 중…' : busy ? '원본 확인 중…' : '프로젝트 만들기'}<ArrowRight size={16} /></button></div>
       </form>
-      <aside className="registration-story"><div className="story-heading"><span className="page-eyebrow">원본 하나, 여러 클립</span><h2>좋은 순간에 집중하세요.</h2><p>후보를 골라 각각 편집하고,<br />원본 근거와 함께 확인하세요.</p></div><ProductionStory sample={method === 'sample' ? sampleMatch : undefined} /><div className="registration-story-foot"><span><Image size={15} />장면</span><span><AudioLines size={15} />발화</span><span><Music2 size={15} />소리</span></div></aside>
+      <aside className="opus-registration-summary" aria-label="프로젝트 설정 요약"><span className="opus-summary-label">제작 설정</span><h2>{RECIPES.find(recipe => recipe.purpose === purpose)?.label ?? purpose}</h2><dl><div><dt>원본</dt><dd>{method === 'sample' ? sampleMatch.title : method === 'file' ? file?.name ?? '파일 선택 전' : url.trim() || '링크 입력 전'}</dd></div><div><dt>프로젝트</dt><dd>{projectTitle.trim() || '이름 입력 전'}</dd></div><div><dt>요청</dt><dd>{focus.trim() || '직접 구간 선택'}</dd></div></dl><div className="opus-summary-note"><Info size={15} /><p>{method === 'sample' ? '준비된 샘플 후보로 편집 흐름을 확인할 수 있어요.' : '프로젝트에서 전사·피사체 추적·목적 기반 추천의 연결 상태를 확인할 수 있어요. MP4 출력은 아직 연결 전입니다.'}</p></div><button className="btn primary full" form="new-project-form" type="submit" disabled={busy}>{registering ? '프로젝트 등록 중…' : busy ? '원본 확인 중…' : '프로젝트 만들기'}<ArrowRight size={16} /></button><Link className="text-link opus-summary-cancel" to="/projects">{registering ? '프로젝트 목록' : '취소'}</Link></aside>
     </div>
   </div>;
 }
