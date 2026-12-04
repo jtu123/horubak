@@ -45,6 +45,7 @@
 .v3-hub-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;min-height:320px;padding:40px 24px;border:1px dashed var(--border);border-radius:12px;background:var(--card);text-align:center}
 .v3-hub-empty>svg{color:var(--muted)}.v3-hub-empty p{color:var(--muted);max-width:440px;font-size:13px;line-height:22px}.v3-hub-empty .btn{margin-top:4px}.v3-empty-actions{display:flex;align-items:center;gap:10px}
 .v3-clip-list{display:grid;gap:12px}
+.saved-clip-search{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:18px}.saved-clip-search .candidate-explorer-search{flex:1;max-width:480px}.saved-clip-count,.saved-clip-order-help{font-size:12px;line-height:20px;color:var(--muted)}.saved-clip-order-help{flex-basis:100%}
 .v3-clip-row{display:flex;align-items:center;gap:18px;padding:14px 16px;background:var(--card);border:1px solid var(--border);border-radius:12px;min-width:0}
 .v3-clip-thumb{position:relative;width:105px;aspect-ratio:16/9;flex:none;padding:0;border:0;background:var(--soft);border-radius:7px;overflow:hidden}
 .v3-clip-thumb>span{position:absolute;inset:0;display:grid;place-items:center;color:#fff;background:rgb(10 20 35 / 12%)}
