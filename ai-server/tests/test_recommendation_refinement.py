@@ -145,8 +145,10 @@ def test_canonical_child_identity_ignores_parent_and_evidence_ids_but_keeps_repe
     different_evidence = {**observation, 'evidenceIds': ['video-another-parent']}
     first = refinement.anchor_id(original, 'a' * 64, observation)
     assert refinement.anchor_id(original, 'a' * 64, different_evidence) == first
+    assert refinement.anchor_id(original, 'a' * 64, {**observation, 'uncertainty': '추가 문맥 불명확', 'outcomeObserved': False}) == first
     assert refinement.anchor_id(original, 'a' * 64, {**observation, 'eventStartSeconds': 20, 'eventEndSeconds': 22}) != first
     assert refinement.anchor_id(original, 'a' * 64, {**observation, 'subject': '다른 대상'}) != first
+    assert refinement.anchor_id(original, 'a' * 64, {**observation, 'action': '다른 행동'}) != first
 
 
 @pytest.mark.parametrize('phase', ['local', 'target'])
@@ -399,3 +401,147 @@ def test_native_fresh_path_keeps_selected_microtime_and_excludes_outside_audio(m
     assert result['errorCode'] is None and result['candidates'] and not held
     assert any(row['schema'] is refinement.LocalDiscoveryResponse for row in calls)
     assert any(row['schema'] is refinement.TargetVerificationResponse for row in calls)
+
+
+def test_target_tracking_uses_real_clipped_dependency_refs_without_conflicting_with_context(monkeypatch):
+    from test_recommendation_dependencies import dependency
+    windows = [{'tracks': []} for _ in range(10)]
+    windows[2]['tracks'] = [{'id': 'long-lived', 'label': '피사체',
+                           'observations': [{'time': stamp} for stamp in (172, 173.2, 176, 179.5)]}]
+    _, original, reference = dependency(monkeypatch, windows, duration=600)
+    store, plan, _, acquire, release = setup(monkeypatch, selected={'startSeconds': 150, 'endSeconds': 200})
+    plan.update(source=original, tracking=reference)
+    calls = []
+    result = run(store, plan, acquire, release, program(calls, [(180, 184)], [(174, 177)]), 0, 150, 200)
+    assert result['errorCode'] is None and result['candidates']
+    verified = next(row for row in calls if row['schema'] is refinement.TargetVerificationResponse)
+    track_refs = [ref for ref in verified['pack']['evidence'] if ref['kind'] == 'track']
+    assert track_refs and all(ref['id'].startswith('track-' + reference['jobId']) for ref in track_refs)
+    assert all(ref['id'] in verified['pack']['evidenceRoles']['context'] for ref in track_refs)
+    assert all(ref['id'] not in verified['pack']['evidenceRoles']['target'] for ref in track_refs)
+    assert all(150 <= ref['start'] < ref['end'] <= 200 for ref in track_refs)
+    assert all('신원/사건 인식이 아닙니다' in ref['description'] for ref in track_refs)
+
+
+def test_shared_local_discovery_cas_reuses_a_different_valid_concurrent_winner(monkeypatch):
+    from full_tracking_store import Conflict
+    store, plan, _, acquire, release = setup(monkeypatch)
+    write = store.write_json
+    def racing_write(key, value, expected=None):
+        if key.startswith('local-source-events/') and key not in store.objects:
+            winner = copy.deepcopy(value)
+            winner['value']['events'][0]['subject'] = '동시 실행의 유효한 관찰'
+            winner['sha256'] = digest(winner['value'])
+            write(key, winner, expected)
+            raise Conflict('Concurrent valid first winner')
+        return write(key, value, expected)
+    monkeypatch.setattr(store, 'write_json', racing_write)
+    calls = []
+    result = run(store, plan, acquire, release, program(calls, [(180, 184)], [(174, 177)]))
+    assert result['errorCode'] is None and result['candidates']
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) == 1
+    fresh_match = [row for row in calls if row['schema'] is scan.MatchResponse][-1]
+    assert fresh_match['extra']['observations'][0]['subject'] == '동시 실행의 유효한 관찰'
+
+
+@pytest.mark.parametrize('mutation', ['proof', 'event'])
+def test_shared_local_discovery_revalidates_a_concurrent_winner(monkeypatch, mutation):
+    from full_tracking_store import Conflict
+    store, plan, _, acquire, release = setup(monkeypatch)
+    write = store.write_json
+    def racing_write(key, value, expected=None):
+        if key.startswith('local-source-events/') and key not in store.objects:
+            winner = copy.deepcopy(value)
+            if mutation == 'proof':
+                winner['value']['proof'] = []
+            else:
+                winner['value']['events'][0]['eventEndSeconds'] = 210
+            winner['sha256'] = digest(winner['value'])
+            write(key, winner, expected)
+            raise Conflict('Invalid competing record must not be reused')
+        return write(key, value, expected)
+    monkeypatch.setattr(store, 'write_json', racing_write)
+    result = run(store, plan, acquire, release, program([], [(171, 174)], [(174, 177)]))
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID' and not result['candidates']
+    assert not any('/target-verified-' in key for key in store.objects)
+
+
+@pytest.mark.parametrize('mutation', ['empty', 'missing_target', 'missing_context'])
+def test_cached_target_requires_actual_media_proof_for_each_role(monkeypatch, mutation):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls = []
+    request = program(calls, [(180, 184)], [(174, 177)])
+    assert run(store, plan, acquire, release, request)['errorCode'] is None
+    key = next(key for key in store.objects if '/target-verified-' in key)
+    row, version = store.read_json(key)
+    if mutation == 'empty':
+        row['value']['proof'] = []
+    else:
+        role = 'target' if mutation == 'missing_target' else 'context'
+        missing = next(identity for identity in row['value']['evidenceRoles'][role] if identity.startswith('video-'))
+        row['value']['proof'] = [proof for proof in row['value']['proof'] if proof['id'] != missing]
+    row['sha256'] = digest(row['value'])
+    store.write_json(key, row, expected=version)
+    before = len(calls)
+    with pytest.raises(ValueError):
+        run(store, plan, acquire, release, request)
+    assert len(calls) == before
+
+
+def test_live_missing_target_proof_is_not_checkpointed_and_normal_retry_reuses_discovery(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    real_combine = scan.combine_packs
+    attempts = 0
+    def combine(*args):
+        nonlocal attempts
+        attempts += 1
+        pack = real_combine(*args)
+        if attempts == 1:
+            pack['mediaProof'] = []
+        return pack
+    monkeypatch.setattr(scan, 'combine_packs', combine)
+    calls = []
+    request = program(calls, [(180, 184)], [(174, 177)])
+    failed = run(store, plan, acquire, release, request)
+    assert failed['errorCode'] == 'MODEL_RESPONSE_INVALID' and not failed['candidates']
+    assert not any('/target-verified-' in key for key in store.objects)
+    before = len(calls)
+    restored = run(store, plan, acquire, release, request)
+    assert restored['errorCode'] is None and restored['candidates']
+    assert [row['schema'] for row in calls[before:]] == [refinement.TargetVerificationResponse]
+
+
+def test_local_discovery_checks_full_media_coverage_before_shared_publication(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    collect = scan.collect_event_media
+    def incomplete(*args):
+        pack = collect(*args)
+        if len(args[2]) == 2:
+            removed = pack['parts'].pop()
+            pack['evidence'] = [ref for ref in pack['evidence'] if ref['id'] != removed['id']]
+        return pack
+    monkeypatch.setattr(scan, 'collect_event_media', incomplete)
+    request = program([], [(180, 184)], [])
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID' and not result['candidates']
+    assert not any(key.startswith('local-source-events/') for key in store.objects)
+
+
+def test_same_child_uncertainty_variants_deduplicate_before_quota_and_keep_both_observations(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls = []
+    base = program(calls, [(180, 184), (188, 192)], [(179, 181)])
+    def request(*args):
+        response = base(*args)
+        if args[3] is refinement.LocalDiscoveryResponse:
+            for observation in response.events:
+                observation.uncertainty = '문맥 ' + str(args[5]['scanRange']['start'])
+        return response
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) == 2
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 1
+    saved = next(value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key)
+    assert {tuple(row['parentRange']) for row in saved['lineage']} == {(180, 184), (188, 192)}
+    assert len({row['observation']['uncertainty'] for row in saved['lineage']}) == 2
+    assert len({tuple(row['observation']['evidenceIds']) for row in saved['lineage']}) == 2

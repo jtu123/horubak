@@ -451,6 +451,20 @@ def _match_events(store, plan, index, events, fingerprint, guard, model_request)
     return ranked[:plan['configuration']['coverage'].get('maxVerificationEvents', 8)], failures
 
 
+def _validate_local_discovery(plan, saved, left, right):
+    if saved['range'] != {'start': left, 'end': right} or len(saved['events']) > 4:
+        raise ValueError('Local observation scope changed')
+    proof_ids = validate_media_proof(plan['source'], saved['evidence'], saved['proof'], left, right)
+    require_video_coverage(left, right, saved['evidence'], proof_ids)
+    events = [_observation(value, saved['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+              for value in saved['events']]
+    validate_range_evidence([{'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']} for event in events], left, right)
+    for event in events:
+        require_video_coverage(event['eventStartSeconds'], event['eventEndSeconds'], saved['evidence'],
+                               set(event['evidenceIds']) & proof_ids)
+    return events
+
+
 def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint, guard, acquire, release, model_request, audio_metadata):
     policy = plan['configuration']['refinementPolicy']
     if (policy['version'] != REFINEMENT_POLICY_VERSION or policy['maxDepth'] != 1
@@ -482,9 +496,10 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
                 events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration'], selected) for row in response.events]
                 validate_range_evidence([{'start': row['eventStartSeconds'], 'end': row['eventEndSeconds']} for row in events], left, right)
                 proof = media_proof(pack)
-                validate_media_proof(plan['source'], pack['evidence'], proof, left, right)
                 saved = {'range': {'start': left, 'end': right}, 'evidence': pack['evidence'], 'proof': proof, 'events': events}
-                _save(store, path, identity, saved, guard)
+                _validate_local_discovery(plan, saved, left, right)
+                saved = _save_source(store, path, identity, saved, guard)
+                _validate_local_discovery(plan, saved, left, right)
             except TrackingFailure as error:
                 record_failure(store, plan, 'local_discovery.request', error, raw_response=raw_response(response),
                                context={'scanRange': {'start': left, 'end': right}})
@@ -496,22 +511,18 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
                                context={'scanRange': {'start': left, 'end': right}})
                 failures.append('MODEL_RESPONSE_INVALID')
                 continue
-        if saved['range'] != {'start': left, 'end': right} or len(saved['events']) > 4:
-            raise ValueError('Local observation scope changed')
-        validate_media_proof(plan['source'], saved['evidence'], saved['proof'], left, right)
-        require_video_coverage(left, right, saved['evidence'], [row['id'] for row in saved['proof']])
+        events = _validate_local_discovery(plan, saved, left, right)
         lineage = {'parentId': seed['eventId'], 'parentRange': [seed['eventStartSeconds'], seed['eventEndSeconds']],
                    'range': [left, right], 'discoveryKey': path, 'avHash': digest(saved['proof']), 'depth': 1, 'outer': index}
         ids = []
-        for value in saved['events']:
-            event = _observation(value, saved['evidence'], plan['source']['duration'], selected)
-            validate_range_evidence([{'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']}], left, right)
+        for event in events:
             identity_child = anchor_id(plan['source'], source_sha256, event)
             ids.append(identity_child)
             if identity_child not in children:
                 children[identity_child] = {'eventId': identity_child, **event, '_lineage': []}
-            if lineage not in children[identity_child]['_lineage']:
-                children[identity_child]['_lineage'].append(lineage)
+            child_lineage = {**lineage, 'observation': event}
+            if child_lineage not in children[identity_child]['_lineage']:
+                children[identity_child]['_lineage'].append(child_lineage)
         lineage_identity = digest({'input': plan['inputHash'], 'lineage': lineage})
         _save(store, _cache_path(plan, index, 'lineage', lineage_identity), lineage_identity,
               {'lineage': lineage, 'children': sorted(set(ids))}, guard)
@@ -527,7 +538,7 @@ def _validate_saved_target(plan, event, saved, candidate, target):
             or (saved['decision'] == 'match') != (saved['verifiedEvent'] is not None)
             or (saved['decision'] == 'match') != (saved['candidate'] is not None)):
         raise ValueError('Unknown target decision cannot be a completed checkpoint')
-    validate_media_proof(plan['source'], saved['evidence'], saved['proof'], *candidate)
+    proof_ids = validate_media_proof(plan['source'], saved['evidence'], saved['proof'], *candidate)
     allowed = {ref['id'] for ref in saved['evidence']}
     roles = saved['evidenceRoles']
     if set(roles) != {'target', 'context'} or any(len(ids) != len(set(ids)) or not set(ids) <= allowed for ids in roles.values()):
@@ -536,11 +547,11 @@ def _validate_saved_target(plan, event, saved, candidate, target):
         ref = next(row for row in saved['evidence'] if row['id'] == identity)
         if not target[0] <= ref['start'] < ref['end'] <= target[1]:
             raise ValueError('Context evidence was relabelled as target evidence')
-    require_video_coverage(*target, saved['evidence'], roles['target'])
-    require_video_coverage(*candidate, saved['evidence'], roles['context'])
+    require_video_coverage(*target, saved['evidence'], set(roles['target']) & proof_ids)
+    require_video_coverage(*candidate, saved['evidence'], set(roles['context']) & proof_ids)
     if saved['verifiedEvent'] is not None:
         verified = _event(saved['verifiedEvent'], saved['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
-        validate_target_event(verified, event, {'evidence': saved['evidence'], 'evidenceRoles': roles})
+        validate_target_event(verified, event, {'evidence': saved['evidence'], 'evidenceRoles': roles, 'mediaProof': saved['proof']})
         public = saved['candidate']
         expected_ids = set(verified['evidenceIds']) | {ref['id'] for ref in saved['evidence']
                         if ref['id'] in roles['context'] and ref['id'].startswith(('video-', 'audio-'))}
@@ -695,6 +706,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                 saved.update(anchorId=event['eventId'], lineage=event['_lineage'], candidateRange=[left, right], targetRange=list(target),
                              evidence=pack['evidence'], proof=pack['mediaProof'], evidenceRoles=pack['evidenceRoles'], verifiedEvent=verified,
                              decision=response.status)
+                _validate_saved_target(plan, event, saved, (left, right), target)
             _save(store, path, identity, saved, guard)
         if fresh:
             _validate_saved_target(plan, event, saved, (left, right), target)
