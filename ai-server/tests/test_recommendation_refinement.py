@@ -1,0 +1,401 @@
+"""Fresh neutral children retain lineage and must be proven by actual target AV."""
+import copy
+import hashlib
+import json
+from types import SimpleNamespace
+import uuid
+
+import pytest
+
+import recommendation_scan as scan
+import recommendation_refinement as refinement
+from full_tracking_job import digest
+from recommendation_evaluation_media import load_media
+from test_full_tracking_job import MemoryStore, source
+from test_recommendation_scan import event_payload, matched_response, observation_payload
+from tracking_worker import TrackingFailure
+from test_recommendation_compat import current as operator_configuration
+
+
+def policy():
+    return {'version': 'fresh-local-v1', 'maxSeeds': 8, 'maxProposalsPerSeed': 4,
+            'maxDepth': 1, 'maxVerificationEvents': 8, 'targetPaddingSeconds': 1}
+
+
+def setup(monkeypatch, duration=600, selected=None):
+    store = MemoryStore()
+    plan = {'id': str(uuid.uuid4()), 'inputHash': 'b' * 64, 'source': source(duration),
+            'input': {'purpose': 'PURPOSE-MUST-NOT-PRIME-DISCOVERY', 'focus': 'FOCUS-MUST-NOT-PRIME-DISCOVERY',
+                      'signals': ['visual'], 'targetCount': 2}, 'transcript': None, 'tracking': None,
+            'configuration': {'capabilities': ['video'], 'coverage': {'version': 'continuous-facts-v2',
+                              'maxVerificationEvents': 8}, 'refinementPolicy': policy(), 'maxCalls': 300}}
+    if selected is not None:
+        plan['input']['analysisRange'] = selected
+    locks = {'held': False, 'collections': []}
+    def acquire():
+        assert not locks['held']
+        locks['held'] = True
+    def release():
+        assert locks['held']
+        locks['held'] = False
+    def collect(store, original, ranges, config, guard):
+        assert locks['held']
+        locks['collections'].append(ranges)
+        refs, parts = [], []
+        for left, right in ranges:
+            payload = json.dumps([left, right]).encode()
+            identity = 'video-' + digest({'source': original, 'start': left, 'end': right,
+                                         'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+            refs.append({'id': identity, 'kind': 'scene', 'start': left, 'end': right, 'description': '실제 시험 AV'})
+            parts.append({'id': identity, 'mimeType': 'video/mp4', 'data': payload})
+        return {'parts': parts, 'evidence': refs, 'observations': copy.deepcopy(refs)}
+    monkeypatch.setattr(scan, 'collect_event_media', collect)
+    return store, plan, locks, acquire, release
+
+
+def program(calls, parents, children, decide=None):
+    def request(store, plan, pack, schema, instruction, extra, fps, guard):
+        calls.append({'schema': schema, 'pack': pack, 'extra': copy.deepcopy(extra), 'instruction': instruction})
+        if schema is scan.ScanResponse:
+            left, right = extra['scanRange'].values()
+            rows = [observation_payload(pack, start, end) for start, end in parents if left <= start < end <= right]
+            for row in rows:
+                row['action'] = 'COARSE-SEED-WORDS'
+            return schema(events=rows)
+        if schema is scan.MatchResponse:
+            return matched_response(scan, extra)
+        if schema is refinement.LocalDiscoveryResponse:
+            assert set(extra) == {'scanRange'}
+            assert 'COARSE-SEED-WORDS' not in json.dumps(extra)
+            left, right = extra['scanRange'].values()
+            selected = children(left, right) if callable(children) else children
+            rows = [observation_payload(pack, start, end) for start, end in selected if left <= start < end <= right]
+            for row in rows:
+                row['action'] = 'FRESH-OBSERVATION-WORDS'
+            return schema(status='observed', events=rows, reason='실제 원본 관측')
+        assert schema is refinement.TargetVerificationResponse
+        assert 'COARSE-SEED-WORDS' not in json.dumps(extra)
+        assert 'FRESH-OBSERVATION-WORDS' not in json.dumps(extra)
+        if decide:
+            return decide(pack, extra)
+        event = event_payload(pack, extra['anchorRange']['start'], extra['anchorRange']['end'])
+        event['evidenceIds'] = [identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]
+        return schema(status='match', event=event, reason='실제 타깃 관측')
+    return request
+
+
+def run(store, plan, acquire, release, request, index=0, start=0, end=300):
+    return scan.generate_chunk(store, plan, 'a' * 64, index, start, end, lambda: None, acquire, release, request)
+
+
+def test_new_nonoverlapping_child_has_parent_lineage_and_full_candidate_evaluation_media(monkeypatch):
+    store, plan, locks, acquire, release = setup(monkeypatch)
+    plan['configuration']['evaluation'] = {'enabled': True}
+    calls = []
+    result = run(store, plan, acquire, release, program(calls, [(180, 184), (181, 183)], [(174, 177)]))
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) == 1
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 1
+    target = next(row for row in calls if row['schema'] is refinement.TargetVerificationResponse)
+    assert target['extra']['anchorRange'] == {'start': 174, 'end': 177}
+    saved = [value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key][0]
+    assert len(saved['lineage']) >= 2 and all(row['depth'] == 1 for row in saved['lineage'])
+    assert all(row['parentRange'][0] >= 180 for row in saved['lineage'])
+    assert saved['targetRange'] == [173, 178]
+    context_video = {ref['id'] for ref in saved['evidence'] if ref['id'].startswith('video-')
+                     and ref['id'] in saved['evidenceRoles']['context']}
+    assert context_video <= {row['id'] for row in result['evaluationMedia']}
+    assert context_video <= {row['id'] for row in result['candidates'][0]['evidence']}
+    for descriptor in result['evaluationMedia']:
+        assert load_media(store, plan, 'a' * 64, descriptor, lambda: None)
+    assert not locks['held']
+
+
+@pytest.mark.parametrize('parent,child,index,start,end', [
+    ((298, 299), (302, 303), 0, 0, 300),
+    ((302, 303), (297, 298), 1, 300, 600),
+])
+def test_fresh_children_cross_outer_boundaries_both_directions_without_disappearing(monkeypatch, parent, child, index, start, end):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    result = run(store, plan, acquire, release, program([], [parent], [child]), index, start, end)
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert result['candidates'][0]['startSeconds'] <= child[0] < child[1] <= result['candidates'][0]['endSeconds']
+    saved = [value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key][0]
+    assert all(row['outer'] == index for row in saved['lineage'])
+
+
+@pytest.mark.parametrize('selected,parent,child', [
+    ({'startSeconds': 150, 'endSeconds': 200}, (183, 187), (178, 180)),
+    ({'startSeconds': 299.99999999999994, 'endSeconds': 330.00000000000006}, (302, 303), (300, 300.01)),
+    ({'startSeconds': 14.0010000000004, 'endSeconds': 44.0010000000004}, (20, 21), (14.0010000000004, 14.002)),
+])
+def test_fresh_flag_path_keeps_selected_fractional_boundaries(monkeypatch, selected, parent, child):
+    store, plan, locks, acquire, release = setup(monkeypatch, selected=selected)
+    left, right = selected.values()
+    index = int(parent[0] // 300)
+    start, end = max(left, index * 300), min(right, (index + 1) * 300)
+    result = run(store, plan, acquire, release, program([], [parent], [child]), index, start, end)
+    assert result['errorCode'] is None and result['candidates']
+    assert all(left <= first < last <= right for ranges in locks['collections'] for first, last in ranges)
+
+
+def test_canonical_child_identity_ignores_parent_and_evidence_ids_but_keeps_repeated_times():
+    original = source(100)
+    observation = observation_payload({'evidence': [{'id': 'video-first'}]}, 10, 12)
+    different_evidence = {**observation, 'evidenceIds': ['video-another-parent']}
+    first = refinement.anchor_id(original, 'a' * 64, observation)
+    assert refinement.anchor_id(original, 'a' * 64, different_evidence) == first
+    assert refinement.anchor_id(original, 'a' * 64, {**observation, 'eventStartSeconds': 20, 'eventEndSeconds': 22}) != first
+    assert refinement.anchor_id(original, 'a' * 64, {**observation, 'subject': '다른 대상'}) != first
+
+
+@pytest.mark.parametrize('phase', ['local', 'target'])
+def test_unknown_is_partial_and_has_no_completed_stage_cache(monkeypatch, phase):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    base = program([], [(180, 184)], [(174, 177)])
+    def request(*args):
+        schema = args[3]
+        if phase == 'local' and schema is refinement.LocalDiscoveryResponse:
+            return schema(status='unknown', events=[], reason='관측을 확정하지 못함')
+        if phase == 'target' and schema is refinement.TargetVerificationResponse:
+            return schema(status='unknown', event=None, reason='문맥과 타깃 연결 불확실')
+        return base(*args)
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID' and not result['candidates']
+    assert not any('/target-verified-' in key for key in store.objects)
+    if phase == 'local':
+        assert not any(key.startswith('local-source-events/') for key in store.objects)
+
+
+def test_target_failure_resume_reuses_neutral_discovery_and_requires_target_not_context_video(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls, attempts = [], 0
+    def decide(pack, extra):
+        nonlocal attempts
+        attempts += 1
+        event = event_payload(pack, extra['anchorRange']['start'], extra['anchorRange']['end'])
+        role = 'context' if attempts == 1 else 'target'
+        event['evidenceIds'] = [identity for identity in pack['evidenceRoles'][role] if identity.startswith('video-')]
+        return refinement.TargetVerificationResponse(status='match', event=event, reason='실제 관측')
+    request = program(calls, [(180, 184)], [(174, 177)], decide)
+    first = run(store, plan, acquire, release, request)
+    assert first['errorCode'] == 'MODEL_RESPONSE_INVALID' and not first['candidates']
+    before = len(calls)
+    second = run(store, plan, acquire, release, request)
+    assert second['errorCode'] is None and second['candidates']
+    assert [row['schema'] for row in calls[before:]] == [refinement.TargetVerificationResponse]
+
+
+def test_each_outer_has_seed_and_final_limits_and_fresh_discovery_has_one_depth(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls = []
+    children = lambda left, right: [(left + offset, left + offset + 1) for offset in (1, 4, 7, 10)]
+    parents = [(10 + index * 25 + outer * 300, 12 + index * 25 + outer * 300) for outer in range(2) for index in range(11)]
+    request = program(calls, parents, children)
+    result = run(store, plan, acquire, release, request)
+    assert result['errorCode'] is None and len(result['candidates']) == 5
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) <= 8
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 8
+    before = len(calls)
+    other = run(store, plan, acquire, release, request, 1, 300, 600)
+    assert other['errorCode'] is None and len(other['candidates']) == 5
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls[before:]) <= 8
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls[before:]) == 8
+    lineage = [value[0]['value']['lineage'] for key, value in store.objects.items() if '/lineage-' in key]
+    assert lineage and all(row['depth'] == 1 for row in lineage)
+
+
+@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+def test_fresh_final_budget_stop_preserves_already_verified_candidates(monkeypatch, code):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls, attempts = [], 0
+    def decide(pack, extra):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise TrackingFailure(code, '유한 예산 종료')
+        event = event_payload(pack, extra['anchorRange']['start'], extra['anchorRange']['end'])
+        event['evidenceIds'] = [identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]
+        return refinement.TargetVerificationResponse(status='match', event=event, reason='실제 타깃')
+    result = run(store, plan, acquire, release, program(calls, [(180, 184)], [(174, 177), (184, 186)], decide))
+    assert result['stopReason'] == code and result['errorCode'] == code
+    assert attempts == 2 and len(result['candidates']) == 1
+
+
+def test_target_context_combined_bytes_and_conflicting_roles_are_rejected(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    target = scan._collect(store, plan, [(10, 12)], lambda: None, acquire, release)
+    context = scan._collect(store, plan, [(0, 15), (15, 30)], lambda: None, acquire, release)
+    broken = copy.deepcopy(context)
+    broken['parts'][0]['data'] = b'x' * refinement.MAX_PACK_BYTES
+    with pytest.raises(TrackingFailure) as caught:
+        refinement.combine_packs(plan['source'], target, broken, (10, 12), (0, 30))
+    assert caught.value.code == 'RESULT_LIMIT'
+    same = copy.deepcopy(target)
+    same['parts'][0]['data'] += b'changed'
+    with pytest.raises(ValueError):
+        refinement.combine_packs(plan['source'], target, same, (10, 12), (10, 12))
+
+
+@pytest.mark.parametrize('stage', ['neutral', 'target'])
+def test_actual_sdk_neutral_discovery_and_target_have_separate_roles_without_generated_answers(monkeypatch, stage):
+    import httpx
+    from google import genai
+    from test_recommendation_contract import config as budget_config
+    store, plan, _, acquire, release = setup(monkeypatch)
+    plan['configuration'].update(budget_config(), model='offline-refinement-model')
+    requests = []
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if request.url.path.endswith(':countTokens'):
+            return httpx.Response(200, json={'totalTokens': 100})
+        response = ({'status': 'observed', 'events': [], 'reason': '실제 관측'} if stage == 'neutral'
+                    else {'status': 'non_match', 'event': None, 'reason': '실제 타깃 불일치'})
+        return httpx.Response(200, json={'candidates': [{'content': {'role': 'model', 'parts': [
+            {'text': json.dumps(response)}]}, 'finishReason': 'STOP'}],
+            'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 10}})
+    real = genai.Client
+    monkeypatch.setattr(scan.genai, 'Client', lambda *, api_key, http_options: real(api_key=api_key, vertexai=False,
+        http_options=http_options.model_copy(update={'httpx_client': httpx.Client(transport=httpx.MockTransport(respond))})))
+    monkeypatch.setattr(scan, 'gemini_settings', lambda: ('offline-test-key', 'offline-refinement-model'))
+    pack = scan._collect(store, plan, [(0, 15), (15, 30)], lambda: None, acquire, release)
+    schema, instruction = refinement.LocalDiscoveryResponse, refinement.LOCAL_INSTRUCTION
+    extra = {'scanRange': {'start': 0, 'end': 30}}
+    if stage == 'target':
+        target = scan._collect(store, plan, [(10, 12)], lambda: None, acquire, release)
+        pack = refinement.combine_packs(plan['source'], target, pack, (10, 12), (0, 30))
+        schema, instruction = refinement.TargetVerificationResponse, refinement.TARGET_INSTRUCTION
+        extra = {'candidateRange': {'start': 0, 'end': 30}, 'anchorRange': {'start': 10, 'end': 12},
+                 'targetRange': {'start': 10, 'end': 12}, 'evidenceRoles': pack['evidenceRoles']}
+    response = scan.request(store, plan, pack, schema, instruction, extra, 4, lambda: None)
+    assert response.status == ('observed' if stage == 'neutral' else 'non_match')
+    counted, generated = requests
+    payload = json.loads(generated['contents'][0]['parts'][0]['text'])
+    assert set(payload) == {'sourceDuration', 'evidence', *extra, *(['purpose', 'focus'] if stage == 'target' else [])}
+    encoded = json.dumps(requests, ensure_ascii=False)
+    if stage == 'neutral':
+        assert plan['input']['purpose'] not in encoded and plan['input']['focus'] not in encoded
+    else:
+        assert payload['purpose'] == plan['input']['purpose'] and payload['evidenceRoles'] == pack['evidenceRoles']
+        assert {'eventRange', 'observations', 'proposedObservation', 'title', 'action', 'outcome'}.isdisjoint(payload)
+    assert json.loads(counted['contents'][0]['parts'][1]['text']) == generated['generationConfig']['responseJsonSchema']
+
+
+def test_operator_opt_in_is_a_deployment_boundary_and_does_not_change_neutral_fingerprint(operator_configuration, monkeypatch):
+    from recommendation_config import configuration
+    assert operator_configuration['refinementPolicy'] == policy()
+    monkeypatch.delenv('RECOMMENDATION_REFINEMENT_ENABLED')
+    original = configuration()
+    assert 'refinementPolicy' not in original
+    plan = {'source': source(600), 'input': {'signals': ['visual']}, 'transcript': None, 'tracking': None,
+            'configuration': original}
+    before = scan.source_fingerprint(plan, 'a' * 64)
+    plan['configuration'] = operator_configuration
+    assert scan.source_fingerprint(plan, 'a' * 64) == before
+
+
+def test_actual_context_identity_evidence_can_supplement_target_without_replacing_its_video(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    collect = scan.collect_event_media
+    def with_speech(store, original, ranges, config, guard):
+        pack = collect(store, original, ranges, config, guard)
+        if ranges[0][0] <= 161 < 162 <= ranges[-1][1]:
+            pack['evidence'].append({'id': 'speech-name', 'kind': 'speech', 'start': 161, 'end': 162,
+                                     'description': '문맥에만 있는 실제 대상 이름'})
+        return pack
+    monkeypatch.setattr(scan, 'collect_event_media', with_speech)
+    def decide(pack, extra):
+        assert 'speech-name' in pack['evidenceRoles']['context'] and 'speech-name' not in pack['evidenceRoles']['target']
+        event = event_payload(pack, 174, 177)
+        event['evidenceIds'] = ['speech-name', *[identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]]
+        return refinement.TargetVerificationResponse(status='match', event=event, reason='문맥으로 신원 연결, 타깃으로 행동 확인')
+    result = run(store, plan, acquire, release, program([], [(180, 184)], [(174, 177)], decide))
+    assert result['errorCode'] is None and result['candidates']
+    assert 'speech-name' in {ref['id'] for ref in result['candidates'][0]['evidence']}
+
+
+@pytest.mark.parametrize('failure', ['invalid_id', 'outside_target', 'shifted_anchor'])
+def test_final_target_invalid_evidence_or_time_remains_error_not_false(monkeypatch, failure):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    def decide(pack, extra):
+        event = event_payload(pack, 174, 177)
+        event['evidenceIds'] = [identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]
+        if failure == 'invalid_id':
+            event['evidenceIds'] = ['video-invented']
+        elif failure == 'outside_target':
+            event['eventEndSeconds'] = 179  # Still overlaps anchor, but target ends at178.
+        else:
+            event.update(eventStartSeconds=181, eventEndSeconds=183)  # Context-only other event.
+        return refinement.TargetVerificationResponse(status='match', event=event, reason='거부되어야 하는 응답')
+    result = run(store, plan, acquire, release, program([], [(180, 184)], [(174, 177)], decide))
+    assert result['errorCode'] == 'MODEL_RESPONSE_INVALID' and not result['candidates']
+    assert not any('/target-verified-' in key for key in store.objects)
+
+
+def test_normal_non_match_is_cached_and_bad_cached_roles_are_rejected(monkeypatch):
+    store, plan, _, acquire, release = setup(monkeypatch)
+    calls = []
+    request = program(calls, [(180, 184)], [(174, 177)], lambda *_: refinement.TargetVerificationResponse(
+        status='non_match', event=None, reason='실제 타깃의 불일치를 확인'))
+    assert run(store, plan, acquire, release, request)['errorCode'] is None
+    before = len(calls)
+    assert run(store, plan, acquire, release, request)['errorCode'] is None and len(calls) == before
+    key = next(key for key in store.objects if '/target-verified-' in key)
+    row, version = store.read_json(key)
+    row['value']['decision'] = 'unknown'
+    row['sha256'] = digest(row['value'])
+    store.write_json(key, row, expected=version)
+    with pytest.raises(ValueError, match='Unknown target decision'):
+        run(store, plan, acquire, release, request)
+
+
+@pytest.mark.parametrize('failure', ['cancel', 'lease'])
+def test_refinement_does_not_swallow_cancellation_or_lease_loss(monkeypatch, failure):
+    from full_tracking_job import JobCancelled, LeaseLost
+    store, plan, locks, acquire, release = setup(monkeypatch)
+    base = program([], [(180, 184)], [(174, 177)])
+    error_type = JobCancelled if failure == 'cancel' else LeaseLost
+    def request(*args):
+        if args[3] is refinement.LocalDiscoveryResponse:
+            raise error_type('작업 제어 중단')
+        return base(*args)
+    with pytest.raises(error_type):
+        run(store, plan, acquire, release, request)
+    assert not locks['held'] and not any(key.startswith('local-source-events/') for key in store.objects)
+
+
+def test_native_fresh_path_keeps_selected_microtime_and_excludes_outside_audio(monkeypatch, tmp_path, operator_configuration):
+    import recommendation_media as media
+    from test_recommendation_audio_clock import mixed_source, pcm
+    store, original = mixed_source(tmp_path, tone=30.06)
+    selected = {'startSeconds': .00005, 'endSeconds': 30.00005}
+    plan = {'id': str(uuid.uuid4()), 'inputHash': 'b' * 64, 'source': original,
+            'input': {'purpose': '실제 화면', 'signals': ['music', 'visual'], 'analysisRange': selected},
+            'transcript': None, 'tracking': None,
+            'configuration': {**operator_configuration, 'capabilities': ['images', 'audio', 'video']}}
+    calls = []
+    held = False
+    def acquire():
+        nonlocal held
+        assert not held
+        held = True
+    def release():
+        nonlocal held
+        assert held
+        held = False
+    real_collect = media.collect_event_media
+    def collect(*args):
+        assert held
+        pack = real_collect(*args)
+        assert all(selected['startSeconds'] <= ref['start'] < ref['end'] <= selected['endSeconds'] for ref in pack['evidence'])
+        for part in [part for part in pack['parts'] if part['mimeType'] == 'audio/wav']:
+            single = {**pack, 'parts': [part]}
+            assert pcm(single)[0] < 20
+        return pack
+    monkeypatch.setattr(scan, 'collect_event_media', collect)
+    result = scan.generate_chunk(store, plan, 'a' * 64, 0, selected['startSeconds'], selected['endSeconds'],
+                                  lambda: None, acquire, release, program(calls, [(20, 21)], [(10, 11)]))
+    assert result['errorCode'] is None and result['candidates'] and not held
+    assert any(row['schema'] is refinement.LocalDiscoveryResponse for row in calls)
+    assert any(row['schema'] is refinement.TargetVerificationResponse for row in calls)

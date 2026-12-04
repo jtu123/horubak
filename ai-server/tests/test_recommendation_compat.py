@@ -21,6 +21,7 @@ def current(monkeypatch):
         'RECOMMENDATION_MAX_OUTPUT_TOKENS': '128', 'RECOMMENDATION_MAX_COST_USD': '1',
         'RECOMMENDATION_OWNER_DAILY_COST_USD': '2', 'RECOMMENDATION_SERVICE_DAILY_COST_USD': '3',
         'RECOMMENDATION_INPUT_USD_PER_MILLION': '1', 'RECOMMENDATION_OUTPUT_USD_PER_MILLION': '2',
+        'RECOMMENDATION_REFINEMENT_ENABLED': 'true',
     }
     for name, value in values.items():
         monkeypatch.setenv(name, value)
@@ -33,7 +34,7 @@ def current(monkeypatch):
 def legacy(current, bounded=False):
     saved = {name: value for name, value in current.items()
              if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit',
-                             'verificationPolicyVersion'}}
+                             'verificationPolicyVersion', 'refinementPolicy'}}
     saved['promptVersion'] = 'purpose-evidence-v2'
     if bounded:
         saved.update(evidenceVersion='bounded-tracks-v1', trackEvidenceLimit=24)
@@ -67,7 +68,7 @@ def test_numeric_booleans_are_not_an_exact_configuration(current):
     assert not compatible_configuration(saved, current)
 
 
-@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version', 'verification-without-policy-version'])
+@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version', 'verification-without-policy-version', 'without-refinement-policy'])
 def test_compact_provider_policy_rejects_old_queued_execution_before_any_collection(current, monkeypatch, previous):
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'true')
     monkeypatch.setenv('RECOMMENDATION_EVALUATION_MAX_CALLS', '4')
@@ -79,8 +80,10 @@ def test_compact_provider_policy_rejects_old_queued_execution_before_any_collect
         saved['promptVersion'] = 'neutral-source-events-v4'
     elif previous == 'evaluation-without-provider-version':
         saved['evaluation'].pop('providerSchemaVersion')
-    else:
+    elif previous == 'verification-without-policy-version':
         saved.pop('verificationPolicyVersion')
+    else:
+        saved.pop('refinementPolicy')
     store, identity = MemoryStore(), str(uuid.uuid4())
     monkeypatch.setattr(jobs, 'configuration', lambda: saved)
     jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})

@@ -8,6 +8,7 @@ from recommendation_range import ANALYSIS_RANGE_VERSION
 
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
+REFINEMENT_POLICY_VERSION = 'fresh-local-v1'
 
 
 def analysis_range_enabled():
@@ -24,7 +25,7 @@ def compatible_configuration(saved, current):
             return False
         expected = {name: value for name, value in current.items()
                     if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit',
-                                    'verificationPolicyVersion'}}
+                                    'verificationPolicyVersion', 'refinementPolicy'}}
         expected['promptVersion'] = 'purpose-evidence-v2'
         if 'evidenceVersion' in saved or 'trackEvidenceLimit' in saved:
             expected.update(evidenceVersion='bounded-tracks-v1', trackEvidenceLimit=TRACK_EVIDENCE_LIMIT)
@@ -71,6 +72,9 @@ def configuration():
     if 'video' in capabilities:
         config['promptVersion'] = 'neutral-source-events-v5'
         config['verificationPolicyVersion'] = VERIFICATION_POLICY_VERSION
+        if os.getenv('RECOMMENDATION_REFINEMENT_ENABLED', '').lower() == 'true':
+            config['refinementPolicy'] = {'version': REFINEMENT_POLICY_VERSION, 'maxSeeds': 8, 'maxProposalsPerSeed': 4,
+                                          'maxDepth': 1, 'maxVerificationEvents': 8, 'targetPaddingSeconds': 1}
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
         if thinking_level:
             if thinking_level not in {'low', 'medium', 'high'}:
