@@ -875,3 +875,67 @@ def test_repeated_person_actions_keep_separate_times_and_context_cannot_cite_the
     assert [row['schema'] for row in calls[before:]] == [refinement.ContextResponse]
     events = [value[0]['value']['verifiedEvent'] for key, value in store.objects.items() if '/target-verified-' in key]
     assert {(row['eventStartSeconds'], row['eventEndSeconds']) for row in events} == {(174, 177), (184, 186)}
+
+
+@pytest.mark.parametrize('mutation', ['replaced_target', 'extra_target', 'missing_action_audio'])
+def test_cached_context_is_bound_to_the_exact_gate_media_and_keeps_every_action_citation(monkeypatch, mutation):
+    store, plan, _, acquire, release = gated_setup(monkeypatch)
+    if mutation == 'missing_action_audio':
+        collect = scan.collect_event_media
+        def audio_pack(store, original, ranges, config, guard):
+            pack = collect(store, original, ranges, config, guard)
+            for left, right in ranges:
+                payload = b'original-action-audio-' + json.dumps([left, right]).encode()
+                identity = 'audio-' + digest({'source': original, 'start': left, 'end': right,
+                                              'sha256': hashlib.sha256(payload).hexdigest()})[:24]
+                ref = {'id': identity, 'kind': 'sound', 'start': left, 'end': right, 'description': '원래 타깃의 오디오 근거'}
+                pack['evidence'].append(ref)
+                pack['observations'].append(copy.deepcopy(ref))
+                pack['parts'].append({'id': identity, 'mimeType': 'audio/wav', 'data': payload})
+            return pack
+        monkeypatch.setattr(scan, 'collect_event_media', audio_pack)
+    calls = []
+    base = program(calls, [(180, 184)], [(174, 177)])
+    def request(*args):
+        response = base(*args)
+        if mutation == 'missing_action_audio' and args[3] is refinement.ActionGateResponse:
+            response.action.evidenceIds.extend(ref['id'] for ref in args[2]['evidence'] if ref['id'].startswith('audio-'))
+        return response
+    assert run(store, plan, acquire, release, request)['candidates']
+    gate_key = next(key for key in store.objects if '/action-verified-' in key)
+    gate_snapshot = copy.deepcopy(store.objects[gate_key])
+    gate = gate_snapshot[0]['value']
+    block_snapshots = {row['key']: copy.deepcopy(store.objects[row['key']]) for media in gate['media'] for row in media['blocks']}
+    key = next(key for key in store.objects if '/target-verified-' in key)
+    row, version = store.read_json(key)
+    saved = row['value']
+    if mutation == 'missing_action_audio':
+        omitted = next(identity for identity in gate['action']['evidenceIds'] if identity.startswith('audio-'))
+        saved['verifiedEvent']['evidenceIds'].remove(omitted)
+        saved['candidate']['evidence'] = [ref for ref in saved['candidate']['evidence'] if ref['id'] != omitted]
+    else:
+        old = next(proof for proof in saved['proof'] if proof['id'] in saved['evidenceRoles']['target'] and proof['id'].startswith('video-'))
+        payload = b'a different payload with the same claimed original range'
+        replacement = {**old, 'sha256': hashlib.sha256(payload).hexdigest(), 'bytes': len(payload)}
+        replacement['id'] = 'video-' + digest({'source': plan['source'], 'start': old['start'], 'end': old['end'],
+                                               'sha256': replacement['sha256']})[:24]
+        new_ref = {**next(ref for ref in saved['evidence'] if ref['id'] == old['id']), 'id': replacement['id']}
+        if mutation == 'replaced_target':
+            saved['proof'] = [proof for proof in saved['proof'] if proof['id'] != old['id']]
+            saved['evidence'] = [ref for ref in saved['evidence'] if ref['id'] != old['id']]
+            saved['candidate']['evidence'] = [ref for ref in saved['candidate']['evidence'] if ref['id'] != old['id']]
+            saved['evidenceRoles']['target'].remove(old['id'])
+            saved['verifiedEvent']['evidenceIds'].remove(old['id'])
+        saved['proof'].append(replacement)
+        saved['evidence'].append(new_ref)
+        saved['candidate']['evidence'].append(copy.deepcopy(new_ref))
+        saved['evidenceRoles']['target'].append(replacement['id'])
+        saved['verifiedEvent']['evidenceIds'].append(replacement['id'])
+    row['sha256'] = digest(saved)
+    store.write_json(key, row, expected=version)
+    before = len(calls)
+    with pytest.raises(ValueError):
+        run(store, plan, acquire, release, request)
+    assert len(calls) == before
+    assert store.objects[gate_key] == gate_snapshot
+    assert all(store.objects[key] == snapshot for key, snapshot in block_snapshots.items())

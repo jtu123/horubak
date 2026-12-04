@@ -658,7 +658,13 @@ def _validate_saved_target(plan, event, saved, candidate, target, *, store=None,
         gate = _read(store, action_path, action_identity)
         if gate is None or gate['action'] is None:
             raise ValueError('Context checkpoint has no proven direct action')
-        _validate_action_cache(store, plan, source_sha256, event, gate, target, guard)
+        gate_pack = _validate_action_cache(store, plan, source_sha256, event, gate, target, guard)
+        target_ids = set(roles['target'])
+        if ({ref['id']: ref for ref in saved['evidence'] if ref['id'] in target_ids}
+                != {ref['id']: ref for ref in gate_pack['evidence']}
+                or {row['id']: row for row in saved['proof'] if row['id'] in target_ids}
+                != {row['id']: row for row in gate_pack['mediaProof']}):
+            raise ValueError('Context target media differs from the proven direct action bytes')
         if saved['directAction'] != gate['action'] or saved['actionId'] != gate['actionId']:
             raise ValueError('Context checkpoint changed the proven direct action')
     if saved['verifiedEvent'] is not None:
@@ -666,6 +672,8 @@ def _validate_saved_target(plan, event, saved, candidate, target, *, store=None,
         validate_target_event(verified, event, {'evidence': saved['evidence'], 'evidenceRoles': roles, 'mediaProof': saved['proof']})
         if direct and any(verified[field] != gate['action'][field] for field in ('eventStartSeconds', 'eventEndSeconds', 'observation')):
             raise ValueError('Context checkpoint retimed or rewrote the direct action')
+        if direct and not set(gate['action']['evidenceIds']) <= set(verified['evidenceIds']):
+            raise ValueError('Context checkpoint omitted a direct action citation')
         public = saved['candidate']
         expected_ids = set(verified['evidenceIds']) | {ref['id'] for ref in saved['evidence']
                         if ref['id'] in roles['context'] and ref['id'].startswith(('video-', 'audio-'))}

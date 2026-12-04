@@ -284,3 +284,92 @@ def test_dropped_target_blocks_are_validated_before_any_provider_call(monkeypatc
     with pytest.raises(TrackingFailure) as error:
         evaluation.request_evaluation(store, snapshot, [item], [], lambda: None)
     assert error.value.code == 'MODEL_RESPONSE_INVALID' and usage(store, snapshot['id'])['calls'] == 0
+
+
+@pytest.mark.parametrize('field', ['mimeType', 'bytes', 'payloadSha256', 'blocks', 'extra'])
+def test_identical_descriptor_ids_are_coalesced_but_conflicting_proof_fails_closed(field):
+    store, snapshot = MemoryStore(), projected_plan()
+    item = media_candidate(store, snapshot)
+    duplicate = copy.deepcopy(item['_evaluationMedia'][0])
+    item['_evaluationMedia'].append(duplicate)
+    original = copy.deepcopy(item)
+    wire = project_candidates(snapshot, [item])[0]
+    assert len({row['id'] for row in wire['_evaluationMedia']}) == len(wire['_evaluationMedia'])
+    assert item == original
+    if field == 'mimeType':
+        duplicate[field] = 'audio/wav'
+    elif field == 'bytes':
+        duplicate[field] += 1
+    elif field == 'payloadSha256':
+        duplicate[field] = 'c' * 64
+    elif field == 'blocks':
+        duplicate[field] = []
+    else:
+        duplicate[field] = 'conflicting-extra-metadata'
+    with pytest.raises(ValueError, match='Conflicting evaluation media identity'):
+        project_candidates(snapshot, [item])
+    assert not evaluation._fits_request(snapshot, [item], [])
+    snapshot['configuration']['evaluation'].pop('mediaProjectionVersion')
+    assert project_candidates(snapshot, [item])[0] is item
+
+
+def test_two_generated_actions_sharing_context_pass_chunk_pool_wire_and_ledger(monkeypatch):
+    import recommendation_job as jobs
+    import test_recommendation_refinement as refinement_fixture
+
+    store, snapshot, locks, acquire, release = refinement_fixture.gated_setup(monkeypatch)
+    snapshot['configuration']['evaluation'] = projected_plan()['configuration']['evaluation']
+    snapshot['configuration'].update(budget_config(), model='unit-test', maxCalls=100,
+                                     ownerDailyCalls=100, serviceDailyCalls=100)
+    generated = refinement_fixture.run(store, snapshot, acquire, release,
+        refinement_fixture.program([], [(4, 6), (12, 14)], [(4, 6), (12, 14)]))
+    assert not locks['held'] and generated['errorCode'] is None
+    assert len(generated['candidates']) == 2
+    assert {(row['startSeconds'], row['endSeconds']) for row in generated['candidates']} == {(0, 30)}
+    assert len(generated['evaluationMedia']) == 6
+    assert len({row['id'] for row in generated['evaluationMedia']}) == 4
+    chunk = {'index': 0, 'inputHash': snapshot['inputHash'], 'sourceSha256': SOURCE_SHA, 'start': 0, 'end': 300,
+             'observations': generated['observations'], 'errorCode': None, 'candidates': generated['candidates'],
+             'evaluationMedia': generated['evaluationMedia']}
+    checksum = digest(chunk)
+    path = f'recommendation-jobs/{snapshot["id"]}/chunks/0-{checksum}.json'
+    store.write_json(path, chunk, expected='0')
+    checkpoint = {'sourceSha256': SOURCE_SHA, 'manifest': [
+        {'index': 0, 'key': path, 'start': 0, 'end': 300, 'sha256': checksum, 'errorCode': None}]}
+    pool = jobs.candidate_pool(store, snapshot, checkpoint)
+    original = copy.deepcopy(pool)
+    assert all(len(row['_evaluationMedia']) == 5 for row in pool)
+    assert all(len({ref['id'] for ref in row['_evaluationMedia']}) == 3 for row in pool)
+    identity, pairs, _ = evaluation.evaluation_input(snapshot, SOURCE_SHA, pool)
+    wire = project_candidates(snapshot, pool)
+    assert all(len(row['_evaluationMedia']) == 2 for row in wire)
+    calls = []
+    class Client:
+        def __init__(self, **kwargs): self.models = self
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def count_tokens(self, **kwargs):
+            calls.append('count')
+            return SimpleNamespace(total_tokens=200)
+        def generate_content(self, **kwargs):
+            calls.append('generate')
+            contents = kwargs['contents']
+            payload = json.loads(contents[0].text)
+            assert len([part for part in contents if part.inline_data]) == 2
+            assert {row['id'] for row in payload['candidates']} == {row['id'] for row in pool}
+            assert all(len(row['evidence']) == 2 for row in payload['candidates'])
+            return SimpleNamespace(text=json.dumps(rate(wire, payload['pairs'])), usage_metadata=SimpleNamespace(
+                prompt_token_count=200, candidates_token_count=50, thoughts_token_count=0))
+    monkeypatch.setattr(evaluation.genai, 'Client', Client)
+    monkeypatch.setattr(evaluation, 'gemini_settings', lambda: ('offline-only', 'unit-test'))
+    evaluation.run_evaluation(store, snapshot, SOURCE_SHA, pool, lambda: None)
+    ledger, _ = store.read_json(evaluation._path(snapshot, identity))
+    assert len(ledger['evaluation']['assessments']) == 2 and len(ledger['evaluation']['judgments']) == len(pairs) == 1
+    selected, result = evaluation.evaluated_result(store, snapshot, SOURCE_SHA, pool)
+    assert result['state'] == 'completed' and len(selected) == 2
+    assert calls == ['count', 'generate', 'count', 'generate']
+    assert pool == original and store.read_json(path)[0] == chunk
+    monkeypatch.setattr(evaluation.genai, 'Client', lambda **_: pytest.fail('Restoration called provider'))
+    assert evaluation.evaluated_result(store, snapshot, SOURCE_SHA, pool) == (selected, result)
+    evaluation.run_evaluation(store, snapshot, SOURCE_SHA, pool, lambda: None)
+    assert not evaluation.retryable_work(store, snapshot, SOURCE_SHA, pool)

@@ -44,9 +44,18 @@ def project_candidates(plan, candidates):
         validate_range_evidence([{'start': start, 'end': end}], left, right)
         validate_range_evidence(candidate['evidence'], start, end)
         refs = {ref['id']: ref for ref in candidate['evidence']}
-        descriptors = candidate.get('_evaluationMedia', [])
-        if len(refs) != len(candidate['evidence']) or len({row['id'] for row in descriptors}) != len(descriptors):
+        by_id = {}
+        for row in candidate.get('_evaluationMedia', []):
+            if row['id'] in by_id and digest(row) != digest(by_id[row['id']]):
+                raise ValueError('Conflicting evaluation media identity')
+            by_id.setdefault(row['id'], row)
+        descriptors = list(by_id.values())
+        if len(refs) != len(candidate['evidence']):
             raise ValueError('Duplicate evaluation evidence identity')
+        # Independent actions can share the same retained context tiles. Keep
+        # their immutable chunk records while canonicalizing identical wire proof.
+        if len(descriptors) != len(candidate.get('_evaluationMedia', [])):
+            candidate = {**candidate, '_evaluationMedia': descriptors}
         modalities = {'video/mp4': [], 'audio/wav': []}
         for row in descriptors:
             ref = refs.get(row['id'])
