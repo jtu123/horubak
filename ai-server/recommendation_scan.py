@@ -17,6 +17,7 @@ from recommendation_evaluation_media import preserve_media
 from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
 from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
 from recommendation_range import analysis_bounds, validate_range_evidence
+from recommendation_schema import describe_choices, provider_schema
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
@@ -212,12 +213,12 @@ def response_schema(schema, extra, evidence=None):
         definition['eventEndSeconds'].update(exclusiveMinimum=left, maximum=right)
         ids = sorted({item['id'] for item in evidence or []})
         if ids:
-            definition['evidenceIds']['items']['enum'] = ids
+            describe_choices(definition['evidenceIds']['items'], ids)
     elif schema is MatchResponse:
         ids = sorted({item['eventId'] for item in extra.get('observations', [])})
         if ids:
-            wire['$defs']['MatchedEvent']['properties']['eventId']['enum'] = ids
-    return wire
+            describe_choices(wire['$defs']['MatchedEvent']['properties']['eventId'], ids)
+    return provider_schema(wire)
 
 
 def request(store, plan, pack, schema, instruction, extra, fps, guard):

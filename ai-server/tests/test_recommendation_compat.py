@@ -66,6 +66,60 @@ def test_numeric_booleans_are_not_an_exact_configuration(current):
     assert not compatible_configuration(saved, current)
 
 
+@pytest.mark.parametrize('previous', ['video-v4', 'evaluation-without-provider-version'])
+def test_compact_provider_policy_rejects_old_queued_execution_before_any_collection(current, monkeypatch, previous):
+    monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'true')
+    monkeypatch.setenv('RECOMMENDATION_EVALUATION_MAX_CALLS', '4')
+    current = configuration()
+    assert current['promptVersion'] == 'neutral-source-events-v5'
+    assert current['evaluation']['providerSchemaVersion'] == 'compact-rules-v1'
+    saved = copy.deepcopy(current)
+    if previous == 'video-v4':
+        saved['promptVersion'] = 'neutral-source-events-v4'
+    else:
+        saved['evaluation'].pop('providerSchemaVersion')
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    monkeypatch.setattr(jobs, 'configuration', lambda: saved)
+    jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})
+    original = jobs.plan_for(store, identity)
+    monkeypatch.setattr(jobs, 'configuration', lambda: current)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('Changed provider grammar reached collection or model execution')
+    monkeypatch.setattr(jobs, 'generate_chunk', forbidden)
+    result = jobs.run_job(store, identity, collect=forbidden, recommend=forbidden)
+    assert result['state'] == 'failed' and result['error']['code'] == 'CONFIG_CHANGED'
+    assert not result['resumeAllowed']
+    assert jobs.plan_for(store, identity) == original
+    assert not any(key.endswith('/budget.json') for key in store.objects)
+
+
+def test_new_provider_policy_separates_source_cache_but_keeps_old_published_result_bytes(current, monkeypatch):
+    from full_tracking_job import digest
+    from recommendation_scan import source_fingerprint
+    saved = {**current, 'promptVersion': 'neutral-source-events-v4'}
+    store, identity = MemoryStore(), str(uuid.uuid4())
+    monkeypatch.setattr(jobs, 'configuration', lambda: saved)
+    jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})
+    original_plan = jobs.plan_for(store, identity)
+    old_fingerprint = source_fingerprint(original_plan, 'a' * 64)
+    def generated(store, plan, source_sha, index, start, end, guard, acquire, release):
+        pack = collect(store, plan['source'], start, end, plan['configuration'], guard)
+        return {'candidates': recommend(store, plan, pack, start, end, guard), 'observations': pack['observations'],
+                'evaluationMedia': [], 'errorCode': None, 'stopReason': None}
+    monkeypatch.setattr(jobs, 'generate_chunk', generated)
+    assert jobs.run_job(store, identity)['state'] == 'completed'
+    snapshot = jobs.read_result(store, identity, 1)
+    envelope, version = store.read_json(jobs.key(identity, 'results/1.json'))
+    adoption_snapshot_hash = digest(snapshot['candidates'][0])
+    monkeypatch.setattr(jobs, 'configuration', lambda: current)
+    new_plan = {**original_plan, 'configuration': current}
+    assert source_fingerprint(new_plan, 'a' * 64) != old_fingerprint
+    assert source_fingerprint(original_plan, 'a' * 64) == old_fingerprint
+    assert jobs.read_result(store, identity, 1) == snapshot
+    assert store.read_json(jobs.key(identity, 'results/1.json')) == (envelope, version)
+    assert digest(jobs.read_result(store, identity, 1)['candidates'][0]) == adoption_snapshot_hash
+
+
 @pytest.mark.parametrize('bounded', [False, True])
 def test_queued_legacy_job_executes_legacy_path_without_rewriting_plan(current, monkeypatch, bounded):
     store = MemoryStore()

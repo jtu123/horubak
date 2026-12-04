@@ -475,9 +475,10 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
             assert counted == contents
             assert config.response_json_schema == self.counted_schema
             bounds = self.counted_schema['$defs']['Observation']['properties']
-            assert bounds['eventStartSeconds']['minimum'] == 0 and bounds['eventStartSeconds']['maximum'] == 20
-            assert bounds['eventEndSeconds']['exclusiveMinimum'] == 0 and bounds['eventEndSeconds']['maximum'] == 20
-            assert bounds['evidenceIds']['items']['enum'] == ['video-one']
+            assert json.loads(bounds['eventStartSeconds']['description'].split(': ', 1)[1]) == {'minimum': 0, 'maximum': 20}
+            assert json.loads(bounds['eventEndSeconds']['description'].split(': ', 1)[1]) == {'exclusiveMinimum': 0, 'maximum': 20}
+            assert json.loads(bounds['evidenceIds']['items']['description'].split(': ', 1)[1]) == ['video-one']
+            assert 'minimum' not in bounds['eventStartSeconds'] and 'enum' not in bounds['evidenceIds']['items']
             assert config.automatic_continuation is False
             return SimpleNamespace(text=json.dumps({'events': []}),
                                    usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=20))
@@ -497,19 +498,20 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
 
 
 def test_wire_time_bounds_do_not_mutate_stable_source_schema_or_fingerprint(monkeypatch):
+    import json
     scan, _, plan, _, _, _ = scan_fixture(monkeypatch)
     original_schema = scan.ScanResponse.model_json_schema()
     fingerprint = scan.source_fingerprint(plan, 'a' * 64)
     wire = scan.response_schema(scan.ScanResponse, {'scanRange': {'start': 45, 'end': 65}})
-    assert wire['$defs']['Observation']['properties']['eventStartSeconds']['minimum'] == 45
-    assert wire['$defs']['Observation']['properties']['eventEndSeconds']['maximum'] == 65
+    assert json.loads(wire['$defs']['Observation']['properties']['eventStartSeconds']['description'].split(': ', 1)[1])['minimum'] == 45
+    assert json.loads(wire['$defs']['Observation']['properties']['eventEndSeconds']['description'].split(': ', 1)[1])['maximum'] == 65
     verified = scan.response_schema(scan.VerificationResponse, {'candidateRange': {'start': 100.25, 'end': 130.25}})
-    assert verified['$defs']['Event']['properties']['eventStartSeconds']['minimum'] == 100.25
-    assert verified['$defs']['Event']['properties']['eventEndSeconds']['maximum'] == 130.25
+    assert json.loads(verified['$defs']['Event']['properties']['eventStartSeconds']['description'].split(': ', 1)[1])['minimum'] == 100.25
+    assert json.loads(verified['$defs']['Event']['properties']['eventEndSeconds']['description'].split(': ', 1)[1])['maximum'] == 130.25
     assert scan.ScanResponse.model_json_schema() == original_schema
     assert scan.source_fingerprint(plan, 'a' * 64) == fingerprint
     match = scan.response_schema(scan.MatchResponse, {'observations': [{'eventId': 'event-a'}, {'eventId': 'event-b'}]})
-    assert match['$defs']['MatchedEvent']['properties']['eventId']['enum'] == ['event-a', 'event-b']
+    assert json.loads(match['$defs']['MatchedEvent']['properties']['eventId']['description'].splitlines()[0].split(': ', 1)[1]) == ['event-a', 'event-b']
 
 
 def test_mixed_valid_and_outside_observations_record_raw_failure_without_clamping_or_completion(monkeypatch):

@@ -67,7 +67,7 @@ def configuration():
         'framesPerWindow': 12, 'audioSeconds': 20, 'deadlineSeconds': 86400,
     }
     if 'video' in capabilities:
-        config['promptVersion'] = 'neutral-source-events-v4'
+        config['promptVersion'] = 'neutral-source-events-v5'
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
         if thinking_level:
             if thinking_level not in {'low', 'medium', 'high'}:
@@ -82,7 +82,7 @@ def configuration():
         request_cost = (config['maxInputTokens'] * config['inputUsdPerMillion'] + config['maxOutputTokens'] * config['outputUsdPerMillion']) / 1000000
         if calls > config['maxCalls'] - 2 or (calls + 2) * request_cost > config['maxCostUsd'] + 1e-12:
             raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '생성과 평가의 호출 예산을 함께 설정해 주세요.')
-        config['evaluation'] = {'policyVersion': 'purpose-evidence-v1', 'maxCalls': calls,
+        config['evaluation'] = {'policyVersion': 'purpose-evidence-v1', 'providerSchemaVersion': 'compact-rules-v1', 'maxCalls': calls,
                                 'maxBatches': calls // 2, 'maxCandidates': 50, 'maxPairs': 120,
                                 'maxRequestBytes': 64 * 1024, 'maxSeconds': 300}
     return config

@@ -15,6 +15,7 @@ from recommendation_diagnostics import record_failure
 from recommendation_dedup import discover_pairs, grounded_evidence, orient_pair, select_representatives
 from recommendation_evaluation_media import MAX_MEDIA_BYTES, load_media
 from recommendation_model import _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
+from recommendation_schema import describe_choices, provider_schema
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
@@ -112,15 +113,17 @@ def response_schema(candidates, pairs):
     evidence_ids = sorted({ref['id'] for item in candidates for ref in grounded_evidence(item)})
     definitions = wire['$defs']
     if candidate_ids:
-        definitions['Assessment']['properties']['candidateId']['enum'] = candidate_ids
-        definitions['Judgment']['properties']['candidateId']['enum'] = candidate_ids
-        definitions['Judgment']['properties']['representativeId']['enum'] = candidate_ids
+        describe_choices(definitions['Assessment']['properties']['candidateId'], candidate_ids)
+        describe_choices(definitions['Judgment']['properties']['candidateId'], candidate_ids)
+        describe_choices(definitions['Judgment']['properties']['representativeId'], candidate_ids)
     if evidence_ids:
-        definitions['Assessment']['properties']['evidenceIds']['items']['enum'] = evidence_ids
-        definitions['Judgment']['properties']['candidateEvidenceIds']['items']['enum'] = evidence_ids
-        definitions['Judgment']['properties']['representativeEvidenceIds']['items']['enum'] = evidence_ids
+        describe_choices(definitions['Assessment']['properties']['evidenceIds']['items'], evidence_ids)
+        describe_choices(definitions['Judgment']['properties']['candidateEvidenceIds']['items'], evidence_ids)
+        describe_choices(definitions['Judgment']['properties']['representativeEvidenceIds']['items'], evidence_ids)
+    for name in ('purpose', 'evidence', 'clarity'):
+        definitions['Ratings']['properties'][name]['enum'] = list(range(5))
     wire['properties']['assessments' if pairs else 'judgments']['maxItems'] = 0
-    return wire
+    return provider_schema(wire)
 
 
 def _media_bytes(candidate):
