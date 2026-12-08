@@ -1,4 +1,7 @@
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import express from 'express';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Request } from 'express';
 import env from './config/env.js';
@@ -8,10 +11,14 @@ import { HttpError } from './security.js';
 import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
+const execFileAsync = promisify(execFile);
+
 export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
+  const rendered = join(uploadDir, 'rendered');
   mkdirSync(originals, { recursive: true, mode: 0o700 });
+  mkdirSync(rendered, { recursive: true, mode: 0o700 });
 
   return (app, security) => {
     function expectedOwner(req: Request) {
@@ -88,6 +95,77 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         if (status === 416) return next(new HttpError(416, 'INVALID_RANGE', '영상의 요청 구간을 확인해 주세요.'));
         next(error);
       });
+    });
+    app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
+      try {
+        const user = security.user(req);
+        security.verifyMutation(req);
+        const id = String(req.params.id);
+        const row = db.prepare(`SELECT p.document, s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { document: string; filename: string } | undefined;
+        if (!row || !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(row.filename)) throw new HttpError(404, 'NOT_FOUND', '원본 영상을 찾을 수 없습니다.');
+        const body = req.body as Record<string, unknown>;
+        const start = Number(body.startSeconds); const end = Number(body.endSeconds);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start < 1 || end - start > 60) throw new HttpError(400, 'INVALID_RANGE', '영상 구간은 1초 이상 60초 이하로 설정해 주세요.');
+        const ratio = body.aspectRatio === '1:1' ? '1:1' : body.aspectRatio === '16:9' ? '16:9' : body.aspectRatio === '4:5' ? '4:5' : '9:16';
+        const dimensions = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
+        const outputName = `${id}-${Date.now()}.mp4`;
+const subtitleName = `${id}-${Date.now()}.srt`;
+
+const output = join(rendered, outputName);
+const subtitlePath = join(rendered, subtitleName);
+
+const subtitle =
+  typeof body.subtitleSrt === 'string'
+    ? body.subtitleSrt.slice(0, 200_000)
+    : '';
+
+if (subtitle) {
+  writeFileSync(subtitlePath, subtitle, 'utf8');
+}
+
+const sourcePath = join(originals, row.filename);
+
+const vf =
+  `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,` +
+  `pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
+
+const subtitleFilter = `subtitles='${subtitleName}'`;
+
+const args = [
+  '-y',
+  '-ss',
+  String(start),
+  '-i',
+  sourcePath,
+  '-t',
+  String(end - start),
+  '-vf',
+  subtitle ? `${vf},${subtitleFilter}` : vf,
+  '-c:v',
+  'libx264',
+  '-preset',
+  'veryfast',
+  '-crf',
+  '23',
+  '-c:a',
+  'aac',
+  '-movflags',
+  '+faststart',
+  outputName,
+];
+        try {
+          //await execFileAsync('ffmpeg', args, { maxBuffer: 4 * 1024 * 1024 });
+          await execFileAsync('ffmpeg', args, {
+          cwd: rendered,maxBuffer: 4 * 1024 * 1024,});
+        } catch (error) {
+          if (subtitle) rmSync(subtitlePath, { force: true });
+          const detail = error as NodeJS.ErrnoException & { stderr?: string };
+          console.error('MP4 render failed:', detail.stderr?.slice(-2000) ?? detail.message ?? 'unknown');
+          throw new HttpError(500, 'RENDER_FAILED', 'FFmpeg가 영상을 만들지 못했습니다. 백엔드 콘솔의 렌더링 오류를 확인해 주세요.');
+        }
+        if (subtitle) rmSync(subtitlePath, { force: true });
+        res.download(output, `${id}.mp4`, error => { rmSync(output, { force: true }); if (error && !res.headersSent) next(error); });
+      } catch (error) { next(error); }
     });
   };
 }

@@ -1,0 +1,13 @@
+diff --git a/frontend/src/pages/Results.tsx b/frontend/src/pages/Results.tsx
+--- a/frontend/src/pages/Results.tsx
++++ b/frontend/src/pages/Results.tsx
+@@ -102,1 +102,1 @@
+-      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content }) });
++      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content, subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold, subtitleHighlightColor: edit.subtitleHighlightColor, cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout }) });
+diff --git a/backend/src/project-sources.ts b/backend/src/project-sources.ts
+--- a/backend/src/project-sources.ts
++++ b/backend/src/project-sources.ts
+@@ -116,2 +116,2 @@
+-        const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
++        const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=increase,crop=${dimensions[0]}:${dimensions[1]}:(iw-ow)/2:(ih-oh)/2`;
+

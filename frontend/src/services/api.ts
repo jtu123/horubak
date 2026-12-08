@@ -41,6 +41,15 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
   if (typeof body.csrfToken === 'string') csrf = body.csrfToken;
   return body as T;
 }
+export async function requestBlob(path: string, options: RequestInit = {}, timeoutMs = 10 * 60 * 1000) {
+  const mutating = !!options.method && !['GET', 'HEAD'].includes(options.method);
+  if (mutating) await csrfToken();
+  const headers = new Headers(options.headers);
+  if (mutating) { headers.set('X-CSRF-Token', csrf); if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json'); }
+  const response = await fetch(path, { ...options, credentials: 'same-origin', headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) throw new ApiError(response.status, 'RENDER_FAILED', 'MP4 영상을 만들지 못했어요. 서버와 FFmpeg 상태를 확인해 주세요.');
+  return response.blob();
+}
 export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number }
 export type SocialProvider = 'naver' | 'google' | 'apple';
 export const authApi = {

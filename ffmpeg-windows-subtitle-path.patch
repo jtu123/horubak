@@ -1,0 +1,9 @@
+diff --git a/backend/src/project-sources.ts b/backend/src/project-sources.ts
+--- a/backend/src/project-sources.ts
++++ b/backend/src/project-sources.ts
+@@ -117,2 +117,3 @@
+-        const ffmpegSubtitlePath = subtitlePath.split('\\').join('/').replace(':', '\\:');
+-        const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},subtitles=${ffmpegSubtitlePath}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
++        const ffmpegSubtitlePath = subtitlePath.split('\\').join('/').replace(':', '\\\\:');
++        const subtitleFilter = `subtitles='${ffmpegSubtitlePath}'`;
++        const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},${subtitleFilter}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
