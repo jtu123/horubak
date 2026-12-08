@@ -1,0 +1,311 @@
+"""The real scan gateway composes repair, reference AV, and temporal proof."""
+import copy
+import hashlib
+
+import pytest
+
+import recommendation_scan as scan
+import recommendation_refinement as refinement
+import recommendation_relations as relations
+from full_tracking_job import digest
+from test_recommendation_refinement import setup
+from test_recommendation_scan import observation_payload
+from tracking_worker import TrackingFailure
+
+
+def e4_setup(monkeypatch, duration=300, selected=None, purpose='prepare before reveal'):
+    store, plan, locks, acquire, release = setup(monkeypatch, duration, selected)
+    plan['input'].update(purpose=purpose, focus='MUST-NOT-LEAK-INTO-CLAUSES')
+    plan['configuration']['refinementPolicy'].update(version='fresh-local-v3', actionGateVersion='direct-action-v1',
+        citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1')
+    plan['configuration']['evaluation'] = {'enabled': True}
+    return store, plan, locks, acquire, release
+
+
+def model(calls, target=(60., 65.), reference=(70., 72.), *, derive=False, repair=False, relation_status='match'):
+    first_local = None
+    repaired = False
+    def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=None):
+        nonlocal first_local, repaired
+        calls.append({'schema': schema, 'extra': copy.deepcopy(extra), 'query': query, 'pack': copy.deepcopy(pack), 'instruction': instruction})
+        if query:
+            assert query.validate(plan['input']['purpose']) == ('reveal' if query.role == 'reference' else 'prepare')
+        def row(interval, action):
+            value = observation_payload(pack, *interval)
+            value['action'] = action
+            return value
+        if schema is scan.ScanResponse:
+            left, right = extra['scanRange'].values()
+            return schema(events=[row(reference, 'reveal')] if left <= reference[0] < reference[1] <= right else [])
+        if schema is relations.TemporalIntentResponse:
+            assert not pack['parts'] and not query
+            return schema(status='relational', relation='after' if 'after' in plan['input']['purpose'] else 'before',
+                targetAction='prepare', referenceQuery='reveal', adjacent=True, reason='원문 구절')
+        if schema is scan.MatchResponse:
+            assert query is not None
+            action = 'reveal' if query.role == 'reference' else 'prepare'
+            return schema(matches=[{'eventId': event['eventId'], 'relevance': 90} for event in extra['observations'] if event['action'] == action])
+        if schema is refinement.LocalDiscoveryResponse:
+            assert query is None and set(extra) <= {'scanRange', 'citationCorrection'}
+            assert plan['input']['purpose'] not in str(extra)
+            left, right = extra['scanRange'].values()
+            if first_local is None:
+                first_local = (left, right)
+            rows = [row(reference, 'reveal')] if left <= reference[0] < reference[1] <= right else []
+            if left <= target[0] < target[1] <= right and (not derive or (left, right) != first_local):
+                rows.append(row(target, 'prepare'))
+            if repair and (left, right) == first_local and not repaired:
+                if 'citationCorrection' not in extra:
+                    assert rows
+                    rows[0]['evidenceIds'] = [ref['id'] for ref in pack['evidence'] if ref['id'].startswith('audio-')][:1]
+                else:
+                    repaired = True
+                    assert '동일한 실제 입력' in instruction
+            return schema(status='observed', events=rows, reason='실제 중립 관찰')
+        if schema is refinement.ActionGateResponse:
+            assert query is not None and set(extra) == {'anchorRange', 'sourceRange'}
+            return schema(status='direct', action={'eventStartSeconds': extra['anchorRange']['start'],
+                'eventEndSeconds': extra['anchorRange']['end'], 'observation': '실제 ' + query.clause,
+                'evidenceIds': [ref['id'] for ref in pack['evidence'] if ref['id'].startswith('video-')]}, reason='직접 확인')
+        if schema is refinement.ContextResponse:
+            assert query is not None and 'observation' not in extra
+            return schema(status='match', title=query.clause, reason='같은 실제 행동의 신원 확인',
+                evidenceIds=[identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')])
+        assert schema is relations.TemporalContextResponse and query is None
+        assert extra['relation'] in {'before', 'after'}
+        assert 'observation' not in extra and 'title' not in extra['reference']
+        return schema(status=relation_status, title='원본의 같은 인접 시퀀스' if relation_status == 'match' else None,
+            reason='실제 타깃과 기준 사이 영상 확인', referenceId=extra['reference']['id'],
+            referenceEvidenceIds=extra['reference']['evidenceIds'],
+            evidenceIds=[ref['id'] for ref in pack['evidence'] if ref['id'].startswith('video-')],
+            sameSequence=relation_status == 'match', causalLink=relation_status == 'match')
+    return request
+
+
+def run(values, request, *, index=0, start=0, end=300):
+    store, plan, _, acquire, release = values
+    return scan.generate_chunk(store, plan, 'a' * 64, index, start, end, lambda: None, acquire, release, request)
+
+
+def test_actual_reference_and_core_target_are_verified_before_full_relation_and_resume_reuses_caches(monkeypatch):
+    values=e4_setup(monkeypatch)
+    original=copy.deepcopy(values[1]);calls=[]
+    result=run(values,model(calls))
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert result['candidates'][0]['startSeconds'] <= 60 and result['candidates'][0]['endSeconds'] >= 72
+    assert result['evaluationMedia'] and not values[2]['held'] and values[1] == original
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) == 1
+    assert all(row['query'].clause in {'prepare','reveal'} for row in calls if row['schema'] is refinement.ActionGateResponse)
+    count=len(calls);again=run(values,model(calls))
+    assert again == result and len(calls) == count
+
+
+def test_reference_automatically_opens_one_real_before_window_when_initial_observations_miss_target(monkeypatch):
+    values=e4_setup(monkeypatch);calls=[]
+    result=run(values,model(calls,derive=True))
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    local=[row['extra']['scanRange'] for row in calls if row['schema'] is refinement.LocalDiscoveryResponse]
+    assert local == [{'start':56.,'end':86.},{'start':40.,'end':70.}]
+
+
+def test_late_action_cannot_be_accepted_as_before_reference_even_when_model_would_match(monkeypatch):
+    values=e4_setup(monkeypatch);calls=[]
+    result=run(values,model(calls,target=(248.,250.),reference=(178.,180.)))
+    assert result['candidates'] == []
+    assert not any(row['schema'] is relations.TemporalContextResponse for row in calls)
+
+
+@pytest.mark.parametrize('status',['unknown','non_match'])
+def test_unknown_or_negative_relation_is_never_a_positive_candidate(monkeypatch,status):
+    values=e4_setup(monkeypatch);result=run(values,model([],relation_status=status))
+    assert result['candidates'] == []
+    assert (result['errorCode'] == 'MODEL_RESPONSE_INVALID') if status == 'unknown' else result['errorCode'] is None
+
+
+@pytest.mark.parametrize('target,reference,index,start,end,purpose',[
+    ((294.,296.),(301.,303.),1,300,600,'prepare before reveal'),
+    ((305.,307.),(298.,299.),0,0,300,'prepare after reveal')])
+def test_both_outer_boundaries_keep_the_reference_owned_child_in_its_processing_unit(monkeypatch,target,reference,index,start,end,purpose):
+    values=e4_setup(monkeypatch,600,purpose=purpose);calls=[]
+    result=run(values,model(calls,target,reference,derive=True),index=index,start=start,end=end)
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert result['candidates'][0]['startSeconds'] <= min(target[0],reference[0])
+    assert result['candidates'][0]['endSeconds'] >= max(target[1],reference[1])
+
+
+def test_selected_fractional_bounds_apply_to_all_actual_reference_target_and_context_inputs(monkeypatch):
+    selected={'startSeconds':150.00005,'endSeconds':200.00005}
+    values=e4_setup(monkeypatch,262.757007,selected);calls=[]
+    result=run(values,model(calls,(163.,167.),(178.,180.)),start=selected['startSeconds'],end=selected['endSeconds'])
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    for row in calls:
+        for ref in row['pack']['evidence']:
+            assert selected['startSeconds'] <= ref['start'] < ref['end'] <= selected['endSeconds']
+
+
+def test_audio_only_actual_local_reply_gets_one_purpose_blind_same_av_correction(monkeypatch):
+    values=e4_setup(monkeypatch); original_collect=scan.collect_event_media
+    def audio_collect(store,source,ranges,config,guard):
+        pack=original_collect(store,source,ranges,config,guard)
+        for ref in list(pack['evidence']):
+            payload=('audio'+ref['id']).encode(); identity='audio-'+digest({'source':source,'start':ref['start'],'end':ref['end'],'sha256':hashlib.sha256(payload).hexdigest()})[:24]
+            sound={**ref,'id':identity,'kind':'sound'}
+            pack['evidence'].append(sound);pack['observations'].append(sound);pack['parts'].append({'id':identity,'mimeType':'audio/wav','data':payload})
+        return pack
+    monkeypatch.setattr(scan,'collect_event_media',audio_collect);calls=[]
+    result=run(values,model(calls,repair=True))
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    retries=[row for row in calls if 'citationCorrection' in row['extra']]
+    assert len(retries) == 1 and retries[0]['query'] is None
+    originals=[row for row in calls if row['schema'] is refinement.LocalDiscoveryResponse and 'citationCorrection' not in row['extra']]
+    assert retries[0]['pack'] == originals[0]['pack']
+    assert any('/citation-recovery/' in path for path in values[0].objects)
+
+
+def test_unvisited_reference_is_incomplete_then_valid_global_reference_reuses_without_another_reference_call(monkeypatch):
+    values=e4_setup(monkeypatch,600);calls=[]
+    request=model(calls,target=(305.,309.),reference=(320.,322.))
+    first=run(values,request,index=0,start=0,end=300)
+    assert first['errorCode']=='MODEL_RESPONSE_INVALID' and not first['candidates']
+    assert not any('/temporal-reference-'in path for path in values[0].objects)
+    second=run(values,request,index=1,start=300,end=600)
+    assert second['errorCode'] is None and len(second['candidates'])==1
+    count=sum(row['schema'] is refinement.ActionGateResponse and row['query'].role=='reference'for row in calls)
+    resumed=run(values,request,index=0,start=0,end=300)
+    assert resumed['errorCode'] is None and len(resumed['candidates'])==1
+    assert sum(row['schema'] is refinement.ActionGateResponse and row['query'].role=='reference'for row in calls)==count
+
+
+def test_all_initial_nonmatches_still_visit_one_adjacent_window_and_find_a_new_target(monkeypatch):
+    values=e4_setup(monkeypatch);calls=[];base=model(calls)
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        response=base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+        if schema is refinement.LocalDiscoveryResponse and extra['scanRange']['start']==40.:
+            for item in response.events:
+                if item.action=='prepare':item.eventStartSeconds=50.;item.eventEndSeconds=55.
+        if schema is refinement.ActionGateResponse and query.role=='action'and extra['anchorRange']['start']==60.:
+            return schema(status='non_match',reason='해당 동작이 아님')
+        return response
+    result=run(values,request)
+    assert result['errorCode'] is None and len(result['candidates'])==1
+    assert any(row['schema'] is refinement.LocalDiscoveryResponse and row['extra']['scanRange']=={'start':40.,'end':70.}for row in calls)
+
+
+def test_late_relation_budget_stop_preserves_the_already_verified_candidate(monkeypatch):
+    values=e4_setup(monkeypatch);calls=[];base=model(calls);relations_seen=0
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        nonlocal relations_seen
+        if schema is relations.TemporalContextResponse:
+            relations_seen+=1
+            if relations_seen==2:raise TrackingFailure('GENERATION_BUDGET_EXHAUSTED','시험예산상한')
+        response=base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+        if schema is refinement.LocalDiscoveryResponse:
+            row=observation_payload(pack,66.,68.);row['action']='prepare';response.events.append(refinement.LocalObservation.model_validate(row))
+        return response
+    result=run(values,request)
+    assert result['stopReason']=='GENERATION_BUDGET_EXHAUSTED' and result['errorCode']==result['stopReason']
+    assert len(result['candidates'])==1 and result['evaluationMedia']
+
+
+def test_ordinary_purpose_keeps_original_stage_payload_and_has_no_intent_model_call(monkeypatch):
+    from test_recommendation_refinement import program
+    values=e4_setup(monkeypatch,purpose='일반 동작');calls=[]
+    result=run(values,program(calls,[(70.,72.)],[(60.,65.)]))
+    assert result['errorCode'] is None and len(result['candidates'])==1
+    assert not any(row['schema'] in {relations.TemporalIntentResponse,relations.TemporalContextResponse}for row in calls)
+
+
+def test_eight_local_windows_are_shared_with_references_derived_and_cache_hits():
+    from recommendation_temporal import WindowBudget
+    quota=WindowBudget()
+    assert all(quota.visit(float(index),float(index+20))for index in range(8))
+    assert not quota.visit(9.,29.) and quota.visit(0.,20.) and len(quota.ranges)==8
+
+
+def test_successful_relation_does_not_complete_an_unobserved_outer_scan_range(monkeypatch):
+    values=e4_setup(monkeypatch);base=model([])
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,**kwargs):
+        if schema is scan.ScanResponse and extra['scanRange']['start']==0:
+            raise TrackingFailure('PROVIDER_RETRYABLE','실제 외부 호출 없는 실패')
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,**kwargs)
+    result=run(values,request)
+    assert len(result['candidates'])==1 and result['errorCode']=='PROVIDER_RETRYABLE'
+
+
+@pytest.mark.parametrize('kind',['intent','reference_match','action_gate','reference_context','relation_context'])
+def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generation_schema(monkeypatch,kind):
+    import json
+    from types import SimpleNamespace
+    from recommendation_budget import usage
+    from test_recommendation_contract import config as budget_config
+    values=e4_setup(monkeypatch);store,plan=values[:2]
+    plan['configuration']={**budget_config(),'model':'unit-model'}
+    original=copy.deepcopy(plan)
+    intent=relations.TemporalIntentResponse(status='relational',relation='before',targetAction='prepare',referenceQuery='reveal',adjacent=True,reason='원문')
+    scope=None;extra={};pack={'parts':[],'evidence':[]}
+    if kind=='intent':
+        schema=relations.TemporalIntentResponse;response=intent.model_dump()
+    elif kind=='reference_match':
+        schema=scan.MatchResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'reference')
+        extra={'observations':[]};response={'matches':[]}
+    elif kind=='action_gate':
+        schema=refinement.ActionGateResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'action')
+        extra={'anchorRange':{'start':60.,'end':65.},'sourceRange':{'start':59.,'end':66.}}
+        pack={'parts':[{'id':'video-unit','mimeType':'video/mp4','data':b'unit'}],
+              'evidence':[{'id':'video-unit','kind':'scene','start':59.,'end':66.,'description':'unit'}]}
+        response={'status':'non_match','action':None,'reason':'없음'}
+    elif kind=='reference_context':
+        schema=refinement.ContextResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'reference')
+        extra={'candidateRange':{'start':50.,'end':80.},'actionId':'action-unit','actionRange':{'start':60.,'end':65.},'evidenceRoles':{'target':[],'context':[]}}
+        response={'status':'non_match','title':None,'reason':'없음','evidenceIds':[]}
+    else:
+        schema=relations.TemporalContextResponse
+        extra={'candidateRange':{'start':50.,'end':80.},'actionId':'action-unit','actionRange':{'start':60.,'end':65.},
+               'reference':{'id':'ref-unit','start':70.,'end':72.,'evidenceIds':['video-reference']},
+               'relation':'before','intentDigest':'a'*64,'evidenceRoles':{'target':[],'reference':[],'context':[]}}
+        response={'status':'unknown','title':None,'reason':'미확인','evidenceIds':[],'referenceId':None,'referenceEvidenceIds':[],'sameSequence':False,'causalLink':False}
+    captured={}
+    class Models:
+        def count_tokens(self,*,model,contents):
+            captured['contents']=contents[2:];captured['schema']=json.loads(contents[1].text)
+            payload=json.loads(contents[2].text)
+            assert payload['purpose']==(scope.clause if scope else plan['input']['purpose'])
+            if scope or kind=='intent':assert 'focus'not in payload
+            if scope:
+                assert payload['queryScope']=={'role':scope.role,'intentDigest':scope.intentDigest}
+                assert plan['input']['purpose'] not in json.dumps(payload)
+            return SimpleNamespace(total_tokens=100)
+        def generate_content(self,*,model,contents,config):
+            assert contents==captured['contents'] and config.response_json_schema==captured['schema']
+            return SimpleNamespace(text=json.dumps(response),usage_metadata=SimpleNamespace(prompt_token_count=100,candidates_token_count=20))
+    class Client:
+        models=Models()
+        def __enter__(self):return self
+        def __exit__(self,*args):return False
+    monkeypatch.setattr(scan,'gemini_settings',lambda:('unit-key-only','unit-model'))
+    monkeypatch.setattr(scan.genai,'Client',lambda **kwargs:Client())
+    parsed=scan.request(store,plan,pack,schema,'unit instruction',extra,3,lambda:None,query=scope)
+    assert isinstance(parsed,schema) and usage(store,plan['id'])['calls']==2 and plan==original
+
+
+def test_forged_scoped_clause_is_rejected_before_any_sdk_or_budget(monkeypatch):
+    from dataclasses import replace
+    values=e4_setup(monkeypatch);store,plan=values[:2]
+    intent=relations.TemporalIntentResponse(status='relational',relation='before',targetAction='prepare',referenceQuery='reveal',adjacent=True,reason='원문')
+    scope=replace(relations.QueryScope.from_intent(plan['input']['purpose'],intent,'action'),clause='invented')
+    def forbidden():raise AssertionError('Invalid query reached provider settings')
+    monkeypatch.setattr(scan,'gemini_settings',forbidden)
+    with pytest.raises(ValueError,match='grounded'):
+        scan.request(store,plan,{'parts':[],'evidence':[]},scan.MatchResponse,'unit',{'observations':[]},0,lambda:None,query=scope)
+    assert not any(path.endswith('/budget.json')for path in store.objects)
+
+
+@pytest.mark.parametrize('code',['INPUT_TOKEN_LIMIT','CONFIG_CHANGED','PROVIDER_REJECTED'])
+def test_fatal_gateway_limits_propagate_without_visiting_more_temporal_stages(monkeypatch,code):
+    values=e4_setup(monkeypatch);calls=[];base=model(calls)
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,**kwargs):
+        if schema is relations.TemporalIntentResponse:raise TrackingFailure(code,'중단')
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,**kwargs)
+    with pytest.raises(TrackingFailure)as failure:run(values,request)
+    assert failure.value.code==code
+    assert not any(row['schema'] is refinement.LocalDiscoveryResponse for row in calls)

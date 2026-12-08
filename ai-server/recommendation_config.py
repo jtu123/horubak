@@ -9,6 +9,7 @@ from recommendation_range import ANALYSIS_RANGE_VERSION
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
 REFINEMENT_POLICY_VERSION = 'fresh-local-v2'
+E4_POLICY_VERSION = 'fresh-local-v3'
 
 
 def analysis_range_enabled():
@@ -76,6 +77,11 @@ def configuration():
             config['refinementPolicy'] = {'version': REFINEMENT_POLICY_VERSION, 'maxSeeds': 8, 'maxProposalsPerSeed': 4,
                                           'maxDepth': 1, 'maxVerificationEvents': 8, 'targetPaddingSeconds': 1,
                                           'actionGateVersion': 'direct-action-v1'}
+            if os.getenv('RECOMMENDATION_E4_ENABLED', '').lower() == 'true':
+                config['refinementPolicy'].update(version=E4_POLICY_VERSION,
+                    citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1')
+        elif os.getenv('RECOMMENDATION_E4_ENABLED', '').lower() == 'true':
+            raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '관계 검증에는 실제 타깃 재관찰 프로필이 필요합니다.')
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()
         if thinking_level:
             if thinking_level not in {'low', 'medium', 'high'}:
