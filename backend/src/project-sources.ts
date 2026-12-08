@@ -126,8 +126,8 @@ if (subtitle) {
 const sourcePath = join(originals, row.filename);
 
 const vf =
-  `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,` +
-  `pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
+  `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=increase,` +
+  `crop=${dimensions[0]}:${dimensions[1]}:(iw-ow)/2:(ih-oh)/2`;
 
 const subtitleFilter = `subtitles='${subtitleName}'`;
 

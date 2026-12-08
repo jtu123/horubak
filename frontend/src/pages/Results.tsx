@@ -102,7 +102,7 @@ export function Results() {
     if (rendering || info.rangeIssue || previewIssue || !subtitles.available) return;
     setRendering(true);
     try {
-      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content }) });
+      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content, subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold, subtitleHighlightColor: edit.subtitleHighlightColor, cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout }) });
       const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); URL.revokeObjectURL(url); notify('MP4 영상을 만들고 내려받았어요');
     } catch (error) { notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); } finally { setRendering(false); }
   };
