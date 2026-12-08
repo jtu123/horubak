@@ -4,6 +4,9 @@ import json
 import logging
 import math
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 from pathlib import Path
 import secrets
 import subprocess

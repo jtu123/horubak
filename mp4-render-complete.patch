@@ -1,0 +1,127 @@
+diff --git a/backend/src/project-sources.ts b/backend/src/project-sources.ts
+index 1358f30..118ee51 100644
+--- a/backend/src/project-sources.ts
++++ b/backend/src/project-sources.ts
+@@ -1,4 +1,7 @@
+-import { mkdirSync, renameSync, rmSync } from 'node:fs';
++import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
++import { execFile } from 'node:child_process';
++import { promisify } from 'node:util';
++import express from 'express';
+ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+ import type { Request } from 'express';
+ import env from './config/env.js';
+@@ -8,10 +11,14 @@ import { HttpError } from './security.js';
+ import type { ServerOptions } from './server.js';
+ import type { StagedProject } from './types/project.types.js';
+ 
++const execFileAsync = promisify(execFile);
++
+ export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
+   const uploadDir = resolve(directory);
+   const originals = join(uploadDir, 'files');
++  const rendered = join(uploadDir, 'rendered');
+   mkdirSync(originals, { recursive: true, mode: 0o700 });
++  mkdirSync(rendered, { recursive: true, mode: 0o700 });
+ 
+   return (app, security) => {
+     function expectedOwner(req: Request) {
+@@ -89,6 +96,30 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
+         next(error);
+       });
+     });
++    app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
++      try {
++        const user = security.user(req);
++        security.verifyMutation(req);
++        const id = String(req.params.id);
++        const row = db.prepare(`SELECT p.document, s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { document: string; filename: string } | undefined;
++        if (!row || !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(row.filename)) throw new HttpError(404, 'NOT_FOUND', '원본 영상을 찾을 수 없습니다.');
++        const body = req.body as Record<string, unknown>;
++        const start = Number(body.startSeconds); const end = Number(body.endSeconds);
++        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start < 1 || end - start > 60) throw new HttpError(400, 'INVALID_RANGE', '영상 구간은 1초 이상 60초 이하로 설정해 주세요.');
++        const ratio = body.aspectRatio === '1:1' ? '1:1' : body.aspectRatio === '16:9' ? '16:9' : body.aspectRatio === '4:5' ? '4:5' : '9:16';
++        const dimensions = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
++        const output = join(rendered, `${id}-${Date.now()}.mp4`);
++        const subtitlePath = join(rendered, `${id}-${Date.now()}.srt`);
++        const subtitle = typeof body.subtitleSrt === 'string' ? body.subtitleSrt.slice(0, 200_000) : '';
++        if (subtitle) writeFileSync(subtitlePath, subtitle, 'utf8');
++        const sourcePath = join(originals, row.filename);
++        const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
++        const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},subtitles=${subtitlePath.replaceAll('\\\\', '/').replace(':', '\\:')}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
++        await execFileAsync('ffmpeg', args, { maxBuffer: 4 * 1024 * 1024 });
++        if (subtitle) rmSync(subtitlePath, { force: true });
++        res.download(output, `${id}.mp4`, error => { rmSync(output, { force: true }); if (error && !res.headersSent) next(error); });
++      } catch (error) { next(error); }
++    });
+   };
+ }
+ 
+diff --git a/frontend/src/pages/Results.tsx b/frontend/src/pages/Results.tsx
+index c5e2f8f..23fc44e 100644
+--- a/frontend/src/pages/Results.tsx
++++ b/frontend/src/pages/Results.tsx
+@@ -13,6 +13,7 @@ import { fullTrackingApi } from '../services/full-tracking';
+ import { sourceUploadKey } from '../services/source-upload';
+ import { recommendationSourceIssue } from '../recommendation-model';
+ import { useProjectTranscript } from '../services/useProjectTranscript';
++import { requestBlob } from '../services/api';
+ import '../styles/editor-v3.css';
+ 
+ export function Results() {
+@@ -58,6 +59,7 @@ export function Results() {
+   }, [readKey, canReadTranscript]);
+   const [time, setTime] = useState(clip?.edit.start ?? 0);
+   const [playing, setPlaying] = useState(false);
++  const [rendering, setRendering] = useState(false);
+   const onTime = useCallback((value: number) => setTime(value), []);
+   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
+   useEffect(() => { setPlaying(false); setTime(clip?.edit.start ?? 0); }, [id, clip?.id]);
+@@ -94,6 +96,14 @@ export function Results() {
+     downloadText(clip.title + subtitles.suffix, subtitles.content, 'application/x-subrip;charset=utf-8');
+     notify(subtitles.sample ? '클립 구간의 샘플 자막을 내려받았어요' : '클립 구간의 원본 자막을 내려받았어요');
+   };
++  const renderMp4 = async () => {
++    if (rendering || info.rangeIssue || previewIssue || !subtitles.available) return;
++    setRendering(true);
++    try {
++      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content }) });
++      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); URL.revokeObjectURL(url); notify('MP4 영상을 만들고 내려받았어요');
++    } catch (error) { notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); } finally { setRendering(false); }
++  };
+   return <div className="results-page v3-results opus-results">
+     <header className="opus-results-heading">
+       <div><Link to={'/projects/' + project.id + '?tab=clips'} className="back-link"><ArrowLeft size={15} />클립 목록</Link><h1>{clip.title}</h1><p>{project.title}</p></div>
+@@ -110,10 +120,10 @@ export function Results() {
+         <div className="download-list">
+           <button onClick={srt} disabled={!subtitles.available}><span className="download-icon"><FileText size={19} /></span><span><b>{subtitles.sample ? '샘플 자막' : '원본 전사 자막'}</b><small>{subtitles.description}</small></span><Download size={17} /></button>
+           <button onClick={json} disabled={!info.canDownloadJson}><span className="download-icon"><FileJson size={19} /></span><span><b>편집 정보</b><small>JSON · 구간·자막·구도 설정</small></span><Download size={17} /></button>
+-          <div className="download-unavailable"><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>렌더 서버 연결 후 제공</small></span><span className="tiny-tag">미연결</span></div>
++          <button onClick={renderMp4} disabled={rendering || !!info.rangeIssue || !!previewIssue || !subtitles.available}><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>{rendering ? '영상 렌더링 중…' : '자막·구도 설정을 적용한 영상'}</small></span><Download size={17} /></button>
+         </div>
+         {subtitleError && <div className="opus-transcript-error" role="alert"><p>{subtitleError}</p><button type="button" className="text-link" onClick={transcript.reload}>전사 다시 불러오기</button></div>}
+-        <p className="opus-output-note">SRT는 선택한 구간의 발화를 클립 시작 시점에 맞춰 저장합니다. 영상 합성은 아직 제공하지 않습니다.</p>
++        <p className="opus-output-note">MP4는 선택한 구간에 자막과 화면 비율을 적용해 서버에서 생성합니다.</p>
+         <div className="result-actions"><Link className="btn secondary" to={'/projects/' + project.id + '?tab=clips'}>클립 목록</Link><button className="btn primary" disabled={!!info.rangeIssue || !!previewIssue || storageError || project.status === 'completed'} onClick={() => { if (updateProject(project.id, { status: 'completed' })) notify('편집 확인을 완료했어요'); }}><Check size={15} />{project.status === 'completed' ? '편집 확인 완료' : '편집 확인 완료하기'}</button></div>
+       </section>
+     </div>
+diff --git a/frontend/src/services/api.ts b/frontend/src/services/api.ts
+index 3250779..583c0c4 100644
+--- a/frontend/src/services/api.ts
++++ b/frontend/src/services/api.ts
+@@ -41,6 +41,15 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
+   if (typeof body.csrfToken === 'string') csrf = body.csrfToken;
+   return body as T;
+ }
++export async function requestBlob(path: string, options: RequestInit = {}, timeoutMs = 10 * 60 * 1000) {
++  const mutating = !!options.method && !['GET', 'HEAD'].includes(options.method);
++  if (mutating) await csrfToken();
++  const headers = new Headers(options.headers);
++  if (mutating) { headers.set('X-CSRF-Token', csrf); if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json'); }
++  const response = await fetch(path, { ...options, credentials: 'same-origin', headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
++  if (!response.ok) throw new ApiError(response.status, 'RENDER_FAILED', 'MP4 영상을 만들지 못했어요. 서버와 FFmpeg 상태를 확인해 주세요.');
++  return response.blob();
++}
+ export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number }
+ export type SocialProvider = 'naver' | 'google' | 'apple';
+ export const authApi = {
