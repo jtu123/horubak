@@ -1,5 +1,5 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
@@ -9,11 +9,13 @@ import env from './config/env.js';
 import type { Database } from './database-contract.js';
 import { createProjectRouter } from './routes/project.routes.js';
 import { HttpError } from './security.js';
+import { validSpan } from './media-render-contract.js';
 import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 const RENDER_TIMEOUT_MS = 120_000;
+const MAX_RENDER_OUTPUT_BYTES = 128 * 1024 * 1024;
 interface RenderProcessOptions { cwd: string; signal: AbortSignal; timeoutMs: number }
 export interface SourceRenderOptions {
   timeoutMs?: number;
@@ -35,7 +37,7 @@ function renderFilter(input: unknown, duration: number) {
   const body = input as Record<string, unknown>;
   const start = body.startSeconds; const end = body.endSeconds;
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)
-    || !Number.isFinite(duration) || start < 0 || end > duration || end - start < 1 || end - start > 60) {
+    || !Number.isFinite(duration) || start < 0 || end > duration || !validSpan(start, end, 1, 60)) {
     throw new HttpError(400, 'INVALID_RANGE', '원본 안에서 1초 이상 60초 이하 구간을 선택해 주세요.');
   }
   const ratio = body.aspectRatio ?? '9:16';
@@ -79,6 +81,12 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
   mkdirSync(rendered, { recursive: true, mode: 0o700 });
 
   return (app, security) => {
+    app.get('/api/media/config', (req, res) => {
+      security.user(req);
+      res.json({ protocol: 'mp4-v1', enabled: true, mode: 'local', maxClipSeconds: 60,
+        maxOutputBytes: MAX_RENDER_OUTPUT_BYTES, processingTimeoutSeconds: 120, totalTimeoutSeconds: 180,
+        layouts: ['full', 'speaker'] });
+    });
     function expectedOwner(req: Request) {
       const user = security.user(req);
       if (req.get('x-workspace-owner') !== user.id) throw new HttpError(409, 'WORKSPACE_ACCOUNT_CHANGED', '로그인한 계정을 다시 확인해 주세요.');
@@ -187,8 +195,20 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
           '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', 'output.mp4'];
         await run(args, { cwd: temporary, signal: abort.signal, timeoutMs });
         abort.signal.throwIfAborted();
+        const output = await stat(join(temporary, 'output.mp4'));
+        if (!output.isFile() || output.size === 0) throw new HttpError(502, 'RENDER_OUTPUT_INVALID', '생성된 영상이 비어 있거나 올바른 파일이 아닙니다. 다시 시도해 주세요.');
+        if (output.size > MAX_RENDER_OUTPUT_BYTES) throw new HttpError(413, 'RENDER_OUTPUT_TOO_LARGE', '생성된 영상이 128MiB 출력 한도를 초과했습니다. 더 짧은 구간을 선택해 주세요.');
+        abort.signal.throwIfAborted();
         await new Promise<void>((complete, fail) => {
-          res.download(join(temporary!, 'output.mp4'), `${id}.mp4`, error => error ? fail(error) : complete());
+          const stop = () => fail(abort.signal.reason);
+          abort.signal.addEventListener('abort', stop, { once: true });
+          if (abort.signal.aborted) { stop(); return; }
+          res.download('output.mp4', `${id}.mp4`, { root: temporary! }, error => {
+            abort.signal.removeEventListener('abort', stop);
+            if (abort.signal.aborted) fail(abort.signal.reason);
+            else if (error) fail(error);
+            else complete();
+          });
         });
       } catch (error) {
         if (!res.destroyed) {

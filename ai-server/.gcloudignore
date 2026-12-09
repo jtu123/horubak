@@ -3,6 +3,7 @@
 !Dockerfile
 !requirements.txt
 !main.py
+!media_render.py
 !highlight.py
 !settings.py
 !subtitles.py

@@ -19,9 +19,22 @@ export function validateSourceUrl(input: string): string | undefined {
   try { const url = new URL(input); if (url.protocol !== 'https:') return 'https로 시작하는 주소를 입력해 주세요.'; if (url.username || url.password) return '인증 정보가 포함된 주소는 사용할 수 없어요.'; }
   catch { return '올바른 영상 주소를 입력해 주세요.'; }
 }
+/** Compare serialized decimal endpoints exactly; source bounds remain a separate strict check. */
+export function validClipSpan(start: number, end: number): boolean {
+  if (![start, end].every(Number.isFinite)) return false;
+  const decimal = (value: number) => {
+    const [coefficient, exponent = '0'] = String(value).split(/e/i);
+    const [whole, fraction = ''] = coefficient.split('.');
+    return { integer: BigInt(whole + fraction), exponent: Number(exponent) - fraction.length };
+  };
+  const a = decimal(start), b = decimal(end), exponent = Math.min(a.exponent, b.exponent, 0);
+  const span = b.integer * 10n ** BigInt(b.exponent - exponent) - a.integer * 10n ** BigInt(a.exponent - exponent);
+  const unit = 10n ** BigInt(-exponent);
+  return span >= 30n * unit && span <= 60n * unit;
+}
 export function rangeError(start: number, end: number, duration: number): string | undefined {
   if (![start, end, duration].every(Number.isFinite) || start < 0 || end > duration || end <= start) return '원본 영상 안에서 시작과 종료 시간을 확인해 주세요.';
-  if (end - start < 30 || end - start > 60) return '하이라이트 길이는 30~60초로 맞춰 주세요.';
+  if (!validClipSpan(start, end)) return '하이라이트 길이는 30~60초로 맞춰 주세요.';
 }
 function srtTime(sec: number) {
   const ms = Math.max(0, Math.round(sec * 1000));

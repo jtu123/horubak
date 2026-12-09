@@ -41,3 +41,61 @@ describe('explicit MP4 render connection', () => {
   });
 
 });
+
+describe('bounded MP4 download', () => {
+  const headers = { 'content-type': 'video/mp4', 'X-Horubak-Render-Protocol': 'mp4-v1', 'X-Horubak-Render-Bytes': '3' };
+  it('checks the protocol and rejects truncated or excessive stream bytes', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules();
+    const api = await import('./api');
+    for (const body of ['ab', 'abcd']) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { headers })));
+      await expect(api.requestBlob('/render', {}, 180000, { maxBytes: 8, protocol: 'mp4-v1' })).rejects.toMatchObject({ code: 'INVALID_RENDER_RESPONSE' });
+    }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('abc', { headers })));
+    expect(await (await api.requestBlob('/render', {}, 180000, { maxBytes: 8, protocol: 'mp4-v1' })).text()).toBe('abc');
+  });
+  it('cancels a reader when a stream exceeds the declared limit', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules();
+    const cancelled = vi.fn(); const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(9)); }, cancel: cancelled });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, { headers })));
+    const api = await import('./api');
+    await expect(api.requestBlob('/render', {}, 180000, { maxBytes: 8, protocol: 'mp4-v1' })).rejects.toMatchObject({ code: 'INVALID_RENDER_RESPONSE' });
+    expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+  it('does not fetch a render after cancellation during CSRF preparation', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules(); const abort = new AbortController();
+    const fetcher = vi.fn().mockImplementationOnce(async () => { abort.abort(); return new Response(JSON.stringify({ csrfToken: 'test' }), { headers: { 'content-type': 'application/json' } }); });
+    vi.stubGlobal('fetch', fetcher); const api = await import('./api');
+    await expect(api.requestBlob('/render', { method: 'POST', signal: abort.signal }, 180000, { maxBytes: 8 })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MP4 streaming lifetime', () => {
+  it('handles more than 33 MiB through a bounded chunk reader without an HTTP Content-Length', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules();
+    const bytes = 33 * 1024 * 1024 + 1; let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({ pull(controller) {
+      if (sent === bytes) { controller.close(); return; }
+      const size = Math.min(65536, bytes - sent); sent += size; controller.enqueue(new Uint8Array(size));
+    } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, { headers: { 'content-type': 'video/mp4', 'X-Horubak-Render-Protocol': 'mp4-v1', 'X-Horubak-Render-Bytes': String(bytes) } })));
+    const api = await import('./api'); const blob = await api.requestBlob('/render', {}, 180000, { maxBytes: 134217728, protocol: 'mp4-v1' });
+    expect(blob.size).toBe(bytes);
+  });
+  it('cancels a pending body read instead of accepting a partial download after abort', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules(); const abort = new AbortController(); const cancelled = vi.fn();
+    let reading!: () => void; const started = new Promise<void>(resolve => { reading = resolve; });
+    const stream = new ReadableStream<Uint8Array>({ pull() { reading(); }, cancel: cancelled });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, { headers: { 'content-type': 'video/mp4', 'X-Horubak-Render-Protocol': 'mp4-v1', 'X-Horubak-Render-Bytes': '3' } })));
+    const api = await import('./api'); const run = api.requestBlob('/render', { signal: abort.signal }, 180000, { maxBytes: 8, protocol: 'mp4-v1' });
+    await started; await new Promise(resolve => setTimeout(resolve, 0)); abort.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' }); expect(cancelled).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('rejects a pre-cancelled output before CSRF lookup', async () => {
+  vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules(); const abort = new AbortController(); abort.abort(); const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
+  const api = await import('./api'); await expect(api.requestBlob('/render', { method: 'POST', signal: abort.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fetcher).not.toHaveBeenCalled();
+});

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -10,8 +11,9 @@ import { openDatabase } from '../src/database.js';
 import { createApp } from '../src/server.js';
 import { mountProjectSources, runSourceRender, type SourceRenderOptions } from '../src/project-sources.js';
 
-async function fixture(t: TestContext, options: SourceRenderOptions = {}) {
-  const directory = await mkdtemp(join(tmpdir(), 'horubak-render-test-'));
+async function fixture(t: TestContext, options: SourceRenderOptions = {}, hiddenAncestor = false) {
+  const parent = await mkdtemp(join(tmpdir(), 'horubak-render-test-'));
+  const directory = hiddenAncestor ? join(parent, '.cache', 'originals') : parent;
   const db = openDatabase(':memory:');
   const origin = 'http://127.0.0.1:5173';
   const calls: Array<{ args: string[]; cwd: string }> = [];
@@ -25,8 +27,8 @@ async function fixture(t: TestContext, options: SourceRenderOptions = {}) {
     server.closeAllConnections();
     await new Promise<void>(done => server.close(() => done()));
     db.close();
-    assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
-    await rm(directory, { recursive: true, force: true });
+    assert.equal(dirname(resolve(parent)), resolve(tmpdir()));
+    await rm(parent, { recursive: true, force: true });
   });
   const address = server.address(); assert.ok(address && typeof address !== 'string');
   const base = 'http://127.0.0.1:' + address.port;
@@ -44,7 +46,7 @@ async function fixture(t: TestContext, options: SourceRenderOptions = {}) {
   await writeFile(join(directory, 'files', filename), 'synthetic-original');
   const url = base + '/api/projects/' + id + '/render';
   const input = { startSeconds: 10, endSeconds: 40, aspectRatio: '9:16', layout: 'full', cropX: 50, cropY: 50, scale: 1, subtitleVisible: false, subtitleSrt: '1\n00:00:00,000 --> 00:00:01,000\n안녕\n' };
-  return { directory, calls, headers, url, input, send: (body: unknown, signal?: AbortSignal) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal }) };
+  return { directory, calls, headers, url, configUrl: base + '/api/media/config', input, send: (body: unknown, signal?: AbortSignal) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal }) };
 }
 
 async function eventually(check: () => Promise<boolean>) {
@@ -60,6 +62,65 @@ test('렌더는 인증·CSRF와 원본 범위·지원 편집값을 실행 전에
     assert.equal((await f.send({ ...f.input, ...update })).status, 400, JSON.stringify(update));
   }
   assert.equal(f.calls.length, 0);
+});
+
+test('숨김 상위 폴더의 렌더 결과도 고정 파일로 내려받고 임시 파일을 정리한다', async t => {
+  const f = await fixture(t, {}, true);
+  const response = await f.send(f.input);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /^video\/mp4/);
+  assert.match(response.headers.get('content-disposition') ?? '', /^attachment;/);
+  assert.equal(await response.text(), 'synthetic-mp4');
+  assert.equal(f.calls.length, 1);
+  await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
+});
+
+test('로컬 렌더 capability는 로그인한 사용자에게만 기존 모드를 안내한다', async t => {
+  const f = await fixture(t);
+  assert.equal((await fetch(f.configUrl)).status, 401);
+  const response = await fetch(f.configUrl, { headers: { Cookie: f.headers.Cookie } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), {
+    protocol: 'mp4-v1', enabled: true, mode: 'local', maxClipSeconds: 60,
+    maxOutputBytes: 134217728, processingTimeoutSeconds: 120, totalTimeoutSeconds: 180,
+    layouts: ['full', 'speaker'],
+  });
+  assert.equal(f.calls.length, 0);
+});
+
+test('로컬 렌더는 decimal 구간 한계를 정확히 검사하고 기존 1초 계약을 유지한다', async t => {
+  const f = await fixture(t);
+  for (const [startSeconds, endSeconds] of [[14.001, 15.001], [14.001, 44.001], [14.001, 74.001]]) {
+    const response = await f.send({ ...f.input, startSeconds, endSeconds });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
+  }
+  for (const [startSeconds, endSeconds] of [[14.001, 15.00099999999999], [14.001, 74.00100000000002], [90, 120.00000000000001]]) {
+    assert.equal((await f.send({ ...f.input, startSeconds, endSeconds })).status, 400);
+  }
+  assert.equal(f.calls.length, 3);
+});
+
+test('다운로드 헤더 전 deadline은 504로 끝나고 늦은 파일 전송이 성공하지 않는다', async t => {
+  const original = express.response.download;
+  const delayed: Array<Promise<void>> = [];
+  express.response.download = function (...args: Parameters<typeof original>) {
+    delayed.push(new Promise<void>(resolve => setTimeout(() => { original.apply(this, args); resolve(); }, 80)));
+    return this;
+  } as typeof original;
+  t.after(async () => { express.response.download = original; await Promise.all(delayed); });
+  const f = await fixture(t, { timeoutMs: 30 });
+  const response = await f.send(f.input);
+  assert.equal(response.status, 504);
+  assert.equal((await response.json()).code, 'RENDER_TIMEOUT');
+  await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
+  await Promise.all(delayed);
+  express.response.download = original;
+  const recovered = await f.send(f.input);
+  assert.equal(recovered.status, 200);
+  await recovered.arrayBuffer();
 });
 
 test('자막 OFF는 SRT가 있어도 번인하지 않고 원본 전체 레이아웃을 유지한다', async t => {
@@ -81,6 +142,24 @@ test('자막 기본 스타일과 중앙 채움은 안전한 FFmpeg 필터에 반
   assert.match(filter, /subtitles=filename='captions.srt'/); assert.match(filter, /FontSize=30/);
   assert.match(filter, /PrimaryColour=&H0034ab12/); assert.match(filter, /Bold=-1/); assert.match(filter, /Alignment=8/);
   await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
+});
+
+for (const invalid of ['empty', 'oversized'] as const) test(`로컬 렌더는 빈 결과와 128MiB 초과 파일을 거부한다: ${invalid}`, async t => {
+  let valid = false;
+  const f = await fixture(t, { run: async (_args, settings) => {
+    const path = join(settings.cwd, 'output.mp4');
+    await writeFile(path, valid ? 'synthetic-mp4' : '');
+    if (!valid && invalid === 'oversized') await truncate(path, 128 * 1024 * 1024 + 1);
+  } });
+  const response = await f.send(f.input);
+  assert.equal(response.status, invalid === 'empty' ? 502 : 413);
+  assert.equal((await response.json()).code, invalid === 'empty' ? 'RENDER_OUTPUT_INVALID' : 'RENDER_OUTPUT_TOO_LARGE');
+  assert.doesNotMatch(response.headers.get('content-type') ?? '', /video\/mp4/);
+  await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
+  valid = true;
+  const recovered = await f.send(f.input);
+  assert.equal(recovered.status, 200);
+  assert.equal(await recovered.text(), 'synthetic-mp4');
 });
 
 test('실패한 렌더는 부분 MP4와 자막을 모두 정리하고 다음 요청을 허용한다', async t => {
