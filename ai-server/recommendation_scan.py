@@ -16,7 +16,7 @@ from recommendation_config import E4_POLICY_VERSION, REFINEMENT_POLICY_VERSION, 
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
-from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
+from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle_usage, _thinking_options, is_rate_limited
 from recommendation_range import analysis_bounds, validate_range_evidence
 from recommendation_schema import describe_choices, provider_schema
 from recommendation_relations import (QueryScope, TemporalIntentResponse, TemporalContextResponse,
@@ -465,6 +465,8 @@ class _ProviderFailures:
         self.consecutive = 0
 
     def record(self, error):
+        if is_rate_limited(error):
+            raise error
         if error.code in {'BUDGET_EXHAUSTED', 'GENERATION_BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED',
                           'INPUT_TOKEN_LIMIT', 'PROVIDER_REJECTED', 'CONFIG_CHANGED'}:
             raise error
@@ -873,6 +875,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
     candidate_ids = set()
     provider_failures = _ProviderFailures()
     stop_reason = None
+    rate_limited = False
     for event in matched:
         guard()
         left, right = candidate_bounds(event['eventStartSeconds'], event['eventEndSeconds'], plan['source']['duration'], selected)
@@ -924,6 +927,9 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             except TrackingFailure as error:
                 record_failure(store, plan, 'verification.request', error, context={'candidateRange': {'start': left, 'end': right}})
                 errors_found.append(error.code)
+                if is_rate_limited(error):
+                    stop_reason, rate_limited = error.code, True
+                    break
                 if error.code in VERIFICATION_STOP_CODES or error.code == 'PROVIDER_REJECTED' and candidates:
                     stop_reason = error.code
                     break
@@ -971,4 +977,5 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             candidates.append(saved['candidate'])
             media.extend(saved['media'])
     return {'candidates': candidates, 'observations': observations, 'evaluationMedia': media,
-            'stopReason': stop_reason, 'errorCode': stop_reason or (errors_found[0] if errors_found else None)}
+            'stopReason': stop_reason, 'errorCode': stop_reason or (errors_found[0] if errors_found else None),
+            **({'rateLimited': True} if rate_limited else {})}

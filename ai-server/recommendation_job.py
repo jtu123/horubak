@@ -12,7 +12,7 @@ from recommendation_budget import usage
 from recommendation_config import analysis_range_enabled, compatible_configuration, configuration
 from recommendation_contract import RecommendationInput
 from recommendation_media import collect_media, dependency_evidence, speech_clock_offset
-from recommendation_model import generate
+from recommendation_model import generate, is_rate_limited
 from recommendation_evaluation import evaluated_result, run_evaluation, retryable_work
 from recommendation_evaluation_media import preserve_media
 from recommendation_scan import BUDGET_STOP_CODES, generate_chunk
@@ -435,7 +435,9 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                                   if chunk_result['errorCode'] in BUDGET_STOP_CODES | {'INPUT_TOKEN_LIMIT'} else None)
                 error_code = generation_stop or chunk_result['errorCode']
                 observations = chunk_result['observations']
-                if error_code == 'PROVIDER_REJECTED':
+                if chunk_result.get('rateLimited'):
+                    stop_error = TrackingFailure('PROVIDER_RETRYABLE', '공급자 요청 한도에 도달했습니다. 확인한 후보와 처리 지점을 보존했습니다.')
+                elif error_code == 'PROVIDER_REJECTED':
                     stop_error = TrackingFailure(error_code, '공급자가 후속 검증 요청을 거부했습니다. 확인한 후보와 중단 지점을 보존했습니다.')
                 elif generation_stop is not None:
                     if plan['configuration'].get('evaluation'):
@@ -465,6 +467,8 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 try:
                     candidates = recommend(store, plan, pack, start, end, guard)
                 except TrackingFailure as error:
+                    if is_rate_limited(error):
+                        stop_error = error
                     if error.code == 'GENERATION_BUDGET_EXHAUSTED':
                         generation_exhausted = True
                         generation_stop = error.code

@@ -15,7 +15,7 @@ from recommendation_diagnostics import record_failure
 from recommendation_dedup import discover_pairs, grounded_evidence, orient_pair, select_representatives
 from recommendation_evaluation_media import (MAX_MEDIA_BYTES, attachment_key, load_media, project_candidates,
                                              projection_enabled)
-from recommendation_model import _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
+from recommendation_model import _PUBLIC_WHITESPACE, _settle_usage, _thinking_options, is_rate_limited
 from recommendation_schema import describe_choices, provider_schema
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
@@ -419,7 +419,7 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
         except TrackingFailure as error:
             record_failure(store, plan, 'evaluation.batch', error,
                            context={'batchIndex': index, 'candidateIds': [item['id'] for item in batch], 'pairs': batch_pairs})
-            if error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'CONFIG_CHANGED'}:
+            if is_rate_limited(error) or error.code in {'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'CONFIG_CHANGED'}:
                 break
             continue
         except (ValueError, TypeError, KeyError) as error:

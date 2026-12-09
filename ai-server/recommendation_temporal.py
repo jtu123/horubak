@@ -5,6 +5,7 @@ from full_tracking_job import digest
 from recommendation_config import E4_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
+from recommendation_model import is_rate_limited
 from recommendation_range import analysis_bounds, analysis_windows
 from recommendation_refinement import (ACTION_GATE_INSTRUCTION, ActionGateResponse, CONTEXT_INSTRUCTION, ContextResponse, combine_packs, media_proof,
                                        split_interval, target_bounds, validate_media_proof)
@@ -257,6 +258,7 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
     import recommendation_scan as engine
     candidates, media, failures = [], [], []
     stop_reason = None
+    rate_limited = False
     windows = WindowBudget()
     verification_count = 0
     policy = plan['configuration']['refinementPolicy']
@@ -418,7 +420,9 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
                     media.extend(preserve_media(store, plan, source_sha, pack, [candidate], guard))
     except TrackingFailure as error:
         record_failure(store, plan, 'temporal.request', error)
-        if (error.code in engine.BUDGET_STOP_CODES
+        if is_rate_limited(error):
+            stop_reason, rate_limited = error.code, True
+        elif (error.code in engine.BUDGET_STOP_CODES
                 or candidates and error.code in {'INPUT_TOKEN_LIMIT', 'PROVIDER_REJECTED'}):
             stop_reason = error.code
         elif error.code in {'CONFIG_CHANGED', 'PROVIDER_REJECTED', 'INPUT_TOKEN_LIMIT'}:
@@ -428,4 +432,5 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
         record_failure(store, plan, 'temporal.grounding', error)
         failures.append('MODEL_RESPONSE_INVALID')
     return {'candidates': candidates, 'observations': observations, 'evaluationMedia': media,
-            'stopReason': stop_reason, 'errorCode': stop_reason or (failures[0] if failures else None)}
+            'stopReason': stop_reason, 'errorCode': stop_reason or (failures[0] if failures else None),
+            **({'rateLimited': True} if rate_limited else {})}

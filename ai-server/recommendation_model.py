@@ -19,6 +19,19 @@ _PUBLIC_WHITESPACE = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 _FORBIDDEN_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f]')
 
 
+def is_rate_limited(error):
+    """Recognize only a real SDK quota error through a bounded cause chain."""
+    seen = set()
+    for _ in range(16):
+        if error is None or id(error) in seen:
+            return False
+        seen.add(id(error))
+        if isinstance(error, errors.APIError) and error.code == 429:
+            return True
+        error = getattr(error, '__cause__', None)
+    return False
+
+
 def _thinking_options(config):
     if config.get('thinkingLevel') is None:
         return {}
