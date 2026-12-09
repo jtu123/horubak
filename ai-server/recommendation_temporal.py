@@ -6,7 +6,7 @@ from recommendation_config import E4_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_range import analysis_bounds, analysis_windows
-from recommendation_refinement import (CONTEXT_INSTRUCTION, ContextResponse, combine_packs, media_proof,
+from recommendation_refinement import (ACTION_GATE_INSTRUCTION, ActionGateResponse, CONTEXT_INSTRUCTION, ContextResponse, combine_packs, media_proof,
                                        split_interval, target_bounds)
 from recommendation_relations import (INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION, QueryScope,
     TemporalIntentResponse, TemporalContextResponse, has_temporal_cue, validate_intent,
@@ -15,6 +15,17 @@ from recommendation_relations import (INTENT_INSTRUCTION, RELATION_CONTEXT_INSTR
 from recommendation_relations import (ReferenceRankingResponse, REFERENCE_RANKING_INSTRUCTION,
                                       REFERENCE_RANKING_WIRE_VERSION, validate_reference_matches)
 from tracking_worker import TrackingFailure
+
+
+REFERENCE_DIRECT_INSTRUCTION = ACTION_GATE_INSTRUCTION + (
+    ' 이 요청은 기준 사건의 핵심 동작을 관찰하는 direct 단계다. '
+    '요구된 핵심 동작과 그 물리적 성공·실패 결과를 실제 타깃 미디어로 직접 확인한다. '
+    '동작 자체의 결과와 구별되는 신원·역할·비교 상태·차례·순위·자격·이력 조건은 다음 context가 확인한다. '
+    '그런 넓은 문맥 조건을 이 짧은 단계에서 확정하거나, 그 조건 때문에 관측한 핵심 동작을 부정하지 않는다. '
+    '필요한 물리적 결과를 문맥 조건으로 돌려보내지 않는다. 시도·해설·반응만으로 성공을 만들지 않는다. '
+    '실제 핵심 동작이나 결과가 반대면 non_match, 실제 결과를 확인하지 못하면 unknown이다. '
+    'direct는 전체 목적의 일치 판정이 아니다. 다음 context가 같은 동작의 원문 모든 중요 조건을 확인해야 한다.'
+)
 
 
 class WindowBudget:
@@ -50,6 +61,8 @@ def _select_reference_seeds(engine, plan, ranked):
 
 def _scoped(request, scope):
     def call(store, plan, pack, schema, instruction, extra, fps, guard):
+        if isinstance(scope, QueryScope) and scope.role == 'reference' and schema is ActionGateResponse:
+            instruction = REFERENCE_DIRECT_INSTRUCTION
         return request(store, plan, pack, schema, instruction, extra, fps, guard, query=scope)
     return call
 
@@ -243,7 +256,7 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
         reference_base = digest({'intent': intent_key, 'source': source_sha, 'policy': policy,
             'rankingInstruction': REFERENCE_RANKING_INSTRUCTION, 'rankingSchema': ReferenceRankingResponse.model_json_schema(),
             'rankingWireVersion': REFERENCE_RANKING_WIRE_VERSION,
-            'actionInstruction': engine.ACTION_GATE_INSTRUCTION, 'actionSchema': engine.ActionGateResponse.model_json_schema(),
+            'actionInstruction': REFERENCE_DIRECT_INSTRUCTION, 'actionSchema': engine.ActionGateResponse.model_json_schema(),
             'contextInstruction': CONTEXT_INSTRUCTION, 'contextSchema': ContextResponse.model_json_schema()})
         reference_path = f'recommendation-jobs/{plan["id"]}/temporal-reference-{reference_base}.json'
         pointer = engine._read(store, reference_path, reference_base)
