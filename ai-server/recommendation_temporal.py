@@ -52,6 +52,31 @@ def _scoped(request, scope):
     return call
 
 
+def _reference_anchors(engine, plan, seeds, children, matched, *, allow_fallback):
+    """Schedule one original child per observed window; only AV can prove it."""
+    selected, used = [], set()
+    order = {row['eventId']: index for index, row in enumerate(matched)}
+    for seed in seeds[:2]:
+        bounds = engine.candidate_bounds(seed['eventStartSeconds'], seed['eventEndSeconds'],
+                                         plan['source']['duration'], plan['input'].get('analysisRange'))
+        eligible = [row for row in children if row['presentation'] == 'continuous' and row['eventId'] not in used
+                    and (allow_fallback or row['eventId'] in order)
+                    and any(lineage.get('parentId') == seed['eventId']
+                            and lineage.get('parentRange') == [seed['eventStartSeconds'], seed['eventEndSeconds']]
+                            and lineage.get('range') == list(bounds) for lineage in row.get('_lineage', []))]
+        if not eligible:
+            continue
+        left, right = (Decimal(str(value)) for value in (seed['eventStartSeconds'], seed['eventEndSeconds']))
+        def priority(row):
+            start, end = (Decimal(str(value)) for value in (row['eventStartSeconds'], row['eventEndSeconds']))
+            return (order.get(row['eventId'], len(order)), -max(Decimal(0), min(right, end) - max(left, start)),
+                    max(Decimal(0), left - end, start - right), abs(left + right - start - end), row['eventId'])
+        anchor = min(eligible, key=priority)
+        selected.append(anchor)
+        used.add(anchor['eventId'])
+    return selected
+
+
 def _available_reference_events(engine, store, plan, neutral_fingerprint, current, guard, audio_metadata):
     """Read already observed source windows; absent windows are not negatives."""
     found = {row['eventId']: row for row in current}
@@ -226,6 +251,8 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
             ref_matches, errors = engine._match_events(store, plan, index, ref_children, digest({'base': reference_base, 'role': 'reference_children'}),
                                                       guard, _scoped(request, scope_ref))
             failures.extend(errors)
+            ref_matches = _reference_anchors(engine, plan, ref_seeds, ref_children, ref_matches,
+                                             allow_fallback=not errors)
         else:
             ref_matches = [pointer['anchor']]
         reference = None

@@ -451,6 +451,9 @@ def test_actual_overlapping_reference_hints_do_not_hide_rank_three_real_window_o
             calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
             return schema(matches=[{'eventId':row['eventId'],'relevance':95 if row['eventStartSeconds']<100 else 55}
                                    for row in extra['observations']if row['action']=='reveal'])
+        if schema is refinement.ActionGateResponse and query.role=='reference'and extra['anchorRange']['start']<100:
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
+            return schema(status='non_match',reason='Observed motion is not the reference')
         return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
     result=run(values,request,end=262.757007)
     assert result['errorCode']is None and len(result['candidates'])==1
@@ -459,8 +462,149 @@ def test_actual_overlapping_reference_hints_do_not_hide_rank_three_real_window_o
     assert windows[0] in {(63.45,93.45),(63.75,93.75)}
     assert windows[1]==(164.5,194.5)
     reference_gates=[row for row in calls if row['schema']is refinement.ActionGateResponse and row['query'].role=='reference']
-    assert reference_gates and reference_gates[0]['extra']['anchorRange']=={'start':178.,'end':181.}
+    assert [row['extra']['anchorRange']for row in reference_gates]==[{'start':75.45,'end':77.45},{'start':178.,'end':181.}]
     lineages=[store.read_json(path)[0]['value']for path in store.objects if '/lineage-'in path]
     actual=next(value for value in lineages if value['lineage']['range']==[164.5,194.5])
     assert len(actual['children'])==len(set(actual['children']))==3
     assert plan==original and len(windows)<=8
+
+
+@pytest.mark.parametrize('child_matches',['empty','first_window'])
+def test_each_reference_window_reaches_actual_av_even_when_its_child_text_match_is_empty(monkeypatch,child_matches):
+    values=e4_setup(monkeypatch,262.757007);store,plan=values[:2]
+    original=copy.deepcopy(plan);calls=[];base=model(calls,target=(170.,174.),reference=(178.,179.))
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        if schema is scan.ScanResponse:
+            interval={60.:(77.2,79.7),75.:(77.,80.5),165.:(178.,181.)}.get(extra['scanRange']['start'])
+            row=observation_payload(pack,*interval)if interval else None
+            if row:row['action']='reveal'
+            return schema(events=[row]if row else [])
+        if schema is refinement.LocalDiscoveryResponse and extra['scanRange']['end']<100:
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query,'pack':copy.deepcopy(pack)})
+            row=observation_payload(pack,75.45,77.45);row['action']='unrelated commentary'
+            return schema(status='observed',events=[row],reason='Purpose-blind original observation')
+        if schema is scan.MatchResponse and query.role=='reference':
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query,'pack':copy.deepcopy(pack)})
+            coarse=all(row['eventId'].startswith('event-')for row in extra['observations'])
+            return schema(matches=[{'eventId':row['eventId'],'relevance':95 if row['eventStartSeconds']<100 else 55}
+                for row in extra['observations']if coarse or child_matches=='first_window'and row['eventStartSeconds']<100])
+        if schema is refinement.ActionGateResponse and query.role=='reference'and extra['anchorRange']['start']<100:
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query,'pack':copy.deepcopy(pack)})
+            return schema(status='non_match',reason='Actual AV is commentary, not the requested occurrence')
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+    result=run(values,request,end=262.757007)
+    gates=[row for row in calls if row['schema']is refinement.ActionGateResponse and row['query'].role=='reference']
+    assert [row['extra']['anchorRange']for row in gates]==[{'start':75.45,'end':77.45},{'start':178.,'end':179.}]
+    assert result['errorCode']is None and len(result['candidates'])==1
+    assert all(set(row['extra'])=={'anchorRange','sourceRange'}for row in gates)
+    assert plan==original and not values[2]['held']
+    empty=[store.read_json(path)[0]['value']['matches']for path in store.objects if '/matched-'in path]
+    assert ([]in empty)if child_matches=='empty'else any(empty)
+    count=len(calls);snapshot=copy.deepcopy(store.objects)
+    assert run(values,request,end=262.757007)==result and len(calls)==count
+    assert store.objects==snapshot
+
+
+def reference_child(plan,seed,identity,start,end,presentation='continuous'):
+    return {'eventId':identity,'eventStartSeconds':start,'eventEndSeconds':end,'presentation':presentation,
+            '_lineage':[{'parentId':seed['eventId'],'parentRange':[seed['eventStartSeconds'],seed['eventEndSeconds']],
+                         'range':list(scan.candidate_bounds(seed['eventStartSeconds'],seed['eventEndSeconds'],
+                                                           plan['source']['duration'],plan['input'].get('analysisRange')))}]}
+
+
+@pytest.mark.parametrize('allow_fallback',[True,False])
+def test_reference_scheduling_prefers_own_window_matches_without_starving_other_window(allow_fallback):
+    from recommendation_temporal import _reference_anchors
+    plan={'source':{'duration':300},'input':{}}
+    seeds=[{'eventId':str(i),'eventStartSeconds':start,'eventEndSeconds':start+2}for i,start in enumerate([70.,180.,250.])]
+    children=[reference_child(plan,seeds[0],'near',70.,72.),reference_child(plan,seeds[0],'matched',75.,76.),
+              reference_child(plan,seeds[1],'second',180.,182.),reference_child(plan,seeds[2],'third',250.,252.)]
+    original=copy.deepcopy(children);matched=[children[1]]
+    selected=_reference_anchors(scan,plan,seeds,children,matched,allow_fallback=allow_fallback)
+    assert [row['eventId']for row in selected]==(['matched','second']if allow_fallback else ['matched'])
+    assert selected[0]is children[1]and children==original
+
+
+@pytest.mark.parametrize('damage',['parentId','parentRange','range','missing','repeat','uncertain'])
+def test_reference_scheduling_requires_exact_original_continuous_lineage(damage):
+    from recommendation_temporal import _reference_anchors
+    plan={'source':{'duration':300},'input':{}};seed={'eventId':'seed','eventStartSeconds':70.,'eventEndSeconds':72.}
+    child=reference_child(plan,seed,'child',70.,72.)
+    if damage in {'repeat','uncertain'}:child['presentation']=damage
+    elif damage=='missing':child.pop('_lineage')
+    else:child['_lineage'][0][damage]='wrong'if damage=='parentId'else [0.,1.]
+    original=copy.deepcopy(child)
+    assert _reference_anchors(scan,plan,[seed],[child],[child],allow_fallback=True)==[]
+    assert child==original
+
+
+def test_reference_scheduling_skips_selected_id_before_second_window_choice():
+    from recommendation_temporal import _reference_anchors
+    plan={'source':{'duration':300},'input':{}}
+    seeds=[{'eventId':str(i),'eventStartSeconds':start,'eventEndSeconds':start+2}for i,start in enumerate([70.,80.])]
+    shared=reference_child(plan,seeds[0],'shared',75.,76.)
+    shared['_lineage']+=reference_child(plan,seeds[1],'shared',75.,76.)['_lineage']
+    other=reference_child(plan,seeds[1],'other',80.,82.);children=[shared,other];original=copy.deepcopy(children)
+    selected=_reference_anchors(scan,plan,seeds,children,[shared],allow_fallback=True)
+    assert selected==[shared,other]and selected[1]is other and children==original
+
+
+@pytest.mark.parametrize('intervals,expected',[
+    ([(70.,71.),(69.,72.)],'b'), # Greater overlap first.
+    ([(73.,74.),(73.5,74.5)],'a'), # Smaller interval gap first.
+    ([(69.,70.),(72.,73.)],'a'), # Equal gap/center distance: stable ID.
+    ([(68.,70.),(72.,73.)],'b'), # Equal overlap/gap: nearer center.
+])
+def test_reference_geometry_is_only_a_deterministic_bounded_schedule(intervals,expected):
+    from recommendation_temporal import _reference_anchors
+    plan={'source':{'duration':300},'input':{}};seed={'eventId':'seed','eventStartSeconds':70.,'eventEndSeconds':72.}
+    children=[reference_child(plan,seed,identity,*interval)for identity,interval in zip(['a','b'],intervals)]
+    selected=_reference_anchors(scan,plan,[seed],list(reversed(children)),[],allow_fallback=True)
+    assert [row['eventId']for row in selected]==[expected]
+
+
+@pytest.mark.parametrize('code',['PROVIDER_RETRYABLE','MODEL_RESPONSE_INVALID','BUDGET_EXHAUSTED'])
+def test_child_matcher_errors_never_trigger_av_fallback_or_disappear(monkeypatch,code):
+    values=e4_setup(monkeypatch);calls=[];base=model(calls)
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        if schema is scan.MatchResponse and query.role=='reference'and any(row['eventId'].startswith('anchor-')for row in extra['observations']):
+            raise TrackingFailure(code,'Offline injected child matcher failure')
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+    result=run(values,request)
+    assert result['errorCode']==code and not result['candidates']
+    assert not any(row['schema']is refinement.ActionGateResponse for row in calls)
+    assert not any('/temporal-reference-'in path for path in values[0].objects)
+
+
+@pytest.mark.parametrize('status',['unknown','non_match'])
+def test_geometry_proposals_cannot_create_reference_proof_when_actual_av_rejects(monkeypatch,status):
+    values=e4_setup(monkeypatch);calls=[];base=model(calls)
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        if schema is scan.MatchResponse and query.role=='reference'and any(row['eventId'].startswith('anchor-')for row in extra['observations']):
+            return schema(matches=[])
+        if schema is refinement.ActionGateResponse:
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
+            return schema(status=status,reason='Actual evidence does not establish this action')
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+    result=run(values,request)
+    assert result['errorCode']=='MODEL_RESPONSE_INVALID'and not result['candidates']
+    assert sum(row['schema']is refinement.ActionGateResponse for row in calls)==1
+    assert not any(row['schema']in {refinement.ContextResponse,relations.TemporalContextResponse}for row in calls)
+    assert not any('/temporal-reference-'in path for path in values[0].objects)
+
+
+@pytest.mark.parametrize('duration,selected,interval',[
+    (300,None,(0.5,1.5)),(300,None,(298.5,299.5)),
+    (262.757007,{'startSeconds':150.00005,'endSeconds':200.00005},(150.50005,151.50005)),
+])
+def test_reference_child_lineage_uses_canonical_source_and_selected_bounds(duration,selected,interval):
+    from types import SimpleNamespace
+    from recommendation_temporal import _reference_anchors
+    plan={'source':{'duration':duration},'input':{'analysisRange':selected}if selected else {}}
+    seed={'eventId':'seed','eventStartSeconds':interval[0],'eventEndSeconds':interval[1]}
+    child=reference_child(plan,seed,'child',*interval);calls=[]
+    def bounds(*args):
+        calls.append(args);return scan.candidate_bounds(*args)
+    selected_children=_reference_anchors(SimpleNamespace(candidate_bounds=bounds),plan,[seed],[child],[],allow_fallback=True)
+    assert selected_children==[child]and calls==[(*interval,duration,selected)]
+    assert child['_lineage'][0]['range']==list(scan.candidate_bounds(*interval,duration,selected))
