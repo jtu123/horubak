@@ -14,7 +14,7 @@ from tracking_worker import TrackingFailure
 def test_e4_operator_flag_changes_only_private_policy_and_keeps_neutral_observations_equivalent(current,monkeypatch):
     assert current['refinementPolicy']['version'] == 'fresh-local-v2'
     monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
-    assert new['refinementPolicy']['version'] == 'fresh-local-v3'
+    assert new['refinementPolicy']['version'] == 'fresh-local-v4'
     assert new['refinementPolicy']['citationRepairVersion'] == 'same-av-once-v1'
     assert new['refinementPolicy']['relationVersion'] == 'structured-bound-v1'
     assert {key:value for key,value in current.items() if key!='refinementPolicy'} == {key:value for key,value in new.items() if key!='refinementPolicy'}
@@ -42,3 +42,47 @@ def test_old_pending_v2_cannot_execute_models_under_new_e4_policy(current,monkey
     status=jobs.run_job(store,identity,collect=forbidden,recommend=forbidden)
     assert status['state']=='failed' and status['error']['code']=='CONFIG_CHANGED' and not status['resumeAllowed']
     assert jobs.plan_for(store,identity)==old and not any(key.endswith('/budget.json')for key in store.objects)
+
+
+def test_old_pending_v3_cannot_resume_under_source_quoted_literal_policy(current,monkeypatch):
+    monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
+    old=copy.deepcopy(new);old['refinementPolicy']['version']='fresh-local-v3'
+    assert new['refinementPolicy']['version']=='fresh-local-v4'and not compatible_configuration(old,new)
+    store=MemoryStore();identity=str(uuid.uuid4())
+    monkeypatch.setattr(jobs,'configuration',lambda:old)
+    jobs.create_job(store,identity,source(60),{'purpose':'prepare before reveal','signals':['visual']})
+    original=copy.deepcopy(jobs.plan_for(store,identity))
+    monkeypatch.setattr(jobs,'configuration',lambda:new)
+    def forbidden(*args,**kwargs):raise AssertionError('Old v3 reached collection or model')
+    monkeypatch.setattr(jobs,'generate_chunk',forbidden)
+    status=jobs.run_job(store,identity,collect=forbidden,recommend=forbidden)
+    assert status['state']=='failed'and status['error']['code']=='CONFIG_CHANGED'and not status['resumeAllowed']
+    assert jobs.plan_for(store,identity)==original and not any(key.endswith('/budget.json')for key in store.objects)
+
+
+def test_v3_published_result_and_adoption_hash_remain_exact_under_v4(current,monkeypatch):
+    from full_tracking_job import digest
+    from test_recommendation_job import collect,recommend
+    monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
+    old=copy.deepcopy(new);old['refinementPolicy']['version']='fresh-local-v3'
+    store=MemoryStore();identity=str(uuid.uuid4())
+    monkeypatch.setattr(jobs,'configuration',lambda:old)
+    jobs.create_job(store,identity,source(60),{'purpose':'prepare before reveal','signals':['visual']})
+    original=copy.deepcopy(jobs.plan_for(store,identity))
+    def generated(store,plan,source_sha,index,start,end,guard,acquire,release):
+        pack=collect(store,plan['source'],start,end,plan['configuration'],guard)
+        return {'candidates':recommend(store,plan,pack,start,end,guard),'observations':pack['observations'],
+                'evaluationMedia':[],'errorCode':None,'stopReason':None}
+    monkeypatch.setattr(jobs,'generate_chunk',generated)
+    assert jobs.run_job(store,identity)['state']=='completed'
+    snapshot=copy.deepcopy(jobs.read_result(store,identity,1))
+    envelope=copy.deepcopy(store.read_json(jobs.key(identity,'results/1.json')))
+    adopted_hash=digest(snapshot['candidates'][0])
+    monkeypatch.setattr(jobs,'configuration',lambda:new)
+    def forbidden(*args,**kwargs):raise AssertionError('Stored result read invoked a model')
+    monkeypatch.setattr(jobs,'generate_chunk',forbidden)
+    assert jobs.read_result(store,identity,1)==snapshot
+    assert store.read_json(jobs.key(identity,'results/1.json'))==envelope
+    assert digest(jobs.read_result(store,identity,1)['candidates'][0])==adopted_hash
+    assert jobs.plan_for(store,identity)==original
+    assert source_fingerprint(original,'a'*64)==source_fingerprint({**original,'configuration':new},'a'*64)

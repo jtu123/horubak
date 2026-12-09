@@ -3,6 +3,7 @@
 Proofs record already verified original occurrences; hashes bind their dependencies,
 not the semantic truth of a model's observation. Actual audiovisual QA remains needed.
 """
+import copy
 from dataclasses import dataclass, field
 from decimal import Decimal
 import hashlib
@@ -14,12 +15,16 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, model_validator
 
 INTENT_INSTRUCTION = (
-    '원래 사용자 목적을 단일 인접 사건 관계로만 구조화한다. 목적은 사실이나 정답이 아니다. '
+    '원래 사용자 목적의 언어 구조를 단일 인접 사건 관계로만 구조화한다. 목적은 사실이나 정답이 아니다. '
+    '이 단계는 문법 해석이며 실제 사건의 존재·인물·시각·같은 시퀀스는 이후 실제 AV로 검증한다. '
+    '현재 미디어가 없다는 이유만으로 명시된 문법 관계를 unknown으로 바꾸지 않는다. '
     'before/after/직전/직후/이전/이후 및 같은 의미의 관계를 ordinary로 누락하지 않는다. '
     'targetAction과 referenceQuery는 원래 목적에 실제로 있는 연속 구절을 그대로 인용한다. '
     '인물·사건·시간·정답을 보충하지 않는다. 단일 인접 before 또는 after만 relational이다. '
     '중첩·복수·원거리·불명확한 관계는 unknown이다. 인접 관계이면 adjacent=true다. '
-    '단어 자체의 인용 요청만 literalQuote에 원문의 정확한 인용문을 기록할 수 있다. '
+    'relational이면 literalQuote는 반드시 null이다. 직전·before 같은 관계 단어를 literalQuote에 복사하지 않는다. '
+    'literalQuote는 원문에 실제 따옴표로 둘러싸인 단어 자체를 요청한 ordinary에서만 그 인용문을 기록한다. '
+    '예: 발표 직전 마이크 확인은 targetAction=마이크 확인, referenceQuery=발표, relation=before, adjacent=true, literalQuote=null이다. '
     '일반 행동은 ordinary이고 관계 필드는 null이다. 항상 reason을 기록한다.'
 )
 RELATION_CONTEXT_INSTRUCTION = (
@@ -64,8 +69,20 @@ class TemporalIntentResponse(BaseModel):
     targetAction: str | None = Field(default=None, min_length=1, max_length=500)
     referenceQuery: str | None = Field(default=None, min_length=1, max_length=500)
     adjacent: StrictBool = False
-    literalQuote: str | None = Field(default=None, min_length=1, max_length=500)
+    literalQuote: str | None = Field(default=None, min_length=1, max_length=500,
+        description='Exact text actually quoted in the original request for an ordinary quoted-word request only. '
+                    'Return null for relational or unquoted requests; never copy a relation cue.')
     reason: str = Field(min_length=1, max_length=1000)
+
+
+def constrain_intent_schema(schema, purpose):
+    """Only an actual quoted span can permit a provider literalQuote string."""
+    wire = copy.deepcopy(schema)
+    if _QUOTED.search(purpose) is None:
+        literal = wire['properties']['literalQuote']
+        literal.pop('anyOf', None)
+        literal['type'] = 'null'
+    return wire
 
 
 def _unknown_intent(reason):

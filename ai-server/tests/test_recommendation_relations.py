@@ -148,6 +148,48 @@ def test_provable_quoted_literal_only_exception():
         assert relations.validate_intent(ambiguous, parsed).status == 'unknown'
 
 
+@pytest.mark.parametrize('purpose',[
+    '발표 직전 마이크 확인','chopping before boiling',"chef's prep before boiling",
+    '"before 단어 발화',"'after 단어 발화",'"" before speech',
+])
+def test_unquoted_intent_wire_allows_only_null_literal_without_mutating_other_rules(purpose):
+    base=relations.TemporalIntentResponse.model_json_schema();original=copy.deepcopy(base)
+    wire=relations.constrain_intent_schema(base,purpose)
+    assert base==original and wire is not base
+    assert wire['properties']['literalQuote']['type']=='null'
+    assert 'anyOf'not in wire['properties']['literalQuote']
+    assert wire['required']==base['required']and wire['additionalProperties']is False
+    assert {key:value for key,value in wire['properties'].items()if key!='literalQuote'}=={
+        key:value for key,value in base['properties'].items()if key!='literalQuote'}
+
+
+@pytest.mark.parametrize('purpose,literal',[
+    ('"before" 단어를 발화하는 장면','before'),("'after' word being spoken",'after'),
+    ('“직전” 단어 인용','직전'),('‘after’ 단어를 발화','after'),
+])
+def test_actual_quoted_literal_keeps_string_null_wire_and_existing_ordinary_exception(purpose,literal):
+    base=relations.TemporalIntentResponse.model_json_schema();original=copy.deepcopy(base)
+    wire=relations.constrain_intent_schema(base,purpose)
+    assert wire==original and base==original and wire is not base
+    assert {row['type']for row in wire['properties']['literalQuote']['anyOf']}=={'string','null'}
+    response=relations.TemporalIntentResponse(status='ordinary',literalQuote=literal,reason='Quoted word request')
+    assert relations.validate_intent(purpose,response).status=='ordinary'
+
+
+def test_e6_captured_relational_cue_copy_remains_rejected_and_only_null_fixture_is_valid():
+    # Semantic fields from actual E6 diagnostic 0012; never a product special case.
+    purpose='동점골 직전 빌드업'
+    captured={'status':'relational','relation':'before','targetAction':'빌드업','referenceQuery':'동점골',
+              'adjacent':True,'literalQuote':'직전',
+              'reason':'동점골이라는 사건의 직전 상황을 나타내며 직전이라는 인접 관계 표현이 있으므로 before 관계입니다.'}
+    response=relations.TemporalIntentResponse.model_validate(captured)
+    assert relations.validate_intent(purpose,response).status=='unknown'
+    assert response.literalQuote=='직전'and captured['literalQuote']=='직전'
+    corrected=relations.TemporalIntentResponse.model_validate({**captured,'literalQuote':None})
+    assert relations.validate_intent(purpose,corrected).status=='relational'
+    assert relations.validate_intent(purpose,relations.TemporalIntentResponse(status='unknown',reason='Ambiguous')).status=='unknown'
+
+
 def test_query_scope_is_frozen_and_bound_to_original_intent():
     structured = intent()
     scope = relations.QueryScope.from_intent('동점골 직전 빌드업', structured, 'reference')

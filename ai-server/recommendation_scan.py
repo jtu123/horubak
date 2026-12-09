@@ -20,7 +20,7 @@ from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle
 from recommendation_range import analysis_bounds, validate_range_evidence
 from recommendation_schema import describe_choices, provider_schema
 from recommendation_relations import (QueryScope, TemporalIntentResponse, TemporalContextResponse,
-                                      INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION)
+                                      INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION, constrain_intent_schema)
 from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, LocalDiscoveryResponse, TargetVerificationResponse,
     ACTION_GATE_INSTRUCTION, CONTEXT_INSTRUCTION, ActionGateResponse, ContextResponse, DirectAction, media_only,
     anchor_id, combine_packs, media_proof, require_video_coverage, split_interval, target_bounds, validate_media_proof, validate_target_event)
@@ -301,6 +301,8 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
         contents.extend([types.Part.from_text(text='Evidence ID: ' + part['id']), media])
     owner = plan['source']['objectKey'].split('/')[1]
     wire_schema = response_schema(schema, extra, pack['evidence'])
+    if schema is TemporalIntentResponse:
+        wire_schema = constrain_intent_schema(wire_schema, plan['input']['purpose'])
     raw = None
     try:
         with genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version='v1',

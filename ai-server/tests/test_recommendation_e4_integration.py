@@ -16,7 +16,7 @@ from tracking_worker import TrackingFailure
 def e4_setup(monkeypatch, duration=300, selected=None, purpose='prepare before reveal'):
     store, plan, locks, acquire, release = setup(monkeypatch, duration, selected)
     plan['input'].update(purpose=purpose, focus='MUST-NOT-LEAK-INTO-CLAUSES')
-    plan['configuration']['refinementPolicy'].update(version='fresh-local-v3', actionGateVersion='direct-action-v1',
+    plan['configuration']['refinementPolicy'].update(version=scan.E4_POLICY_VERSION, actionGateVersion='direct-action-v1',
         citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1')
     plan['configuration']['evaluation'] = {'enabled': True}
     return store, plan, locks, acquire, release
@@ -232,19 +232,22 @@ def test_successful_relation_does_not_complete_an_unobserved_outer_scan_range(mo
     assert len(result['candidates'])==1 and result['errorCode']=='PROVIDER_RETRYABLE'
 
 
-@pytest.mark.parametrize('kind',['intent','reference_match','action_gate','reference_context','relation_context'])
+@pytest.mark.parametrize('kind',['intent','quoted_intent','reference_match','action_gate','reference_context','relation_context'])
 def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generation_schema(monkeypatch,kind):
     import json
     from types import SimpleNamespace
     from recommendation_budget import usage
     from test_recommendation_contract import config as budget_config
-    values=e4_setup(monkeypatch);store,plan=values[:2]
+    purpose='"before" 단어를 발화하는 장면'if kind=='quoted_intent'else'prepare before reveal'
+    values=e4_setup(monkeypatch,purpose=purpose);store,plan=values[:2]
     plan['configuration']={**budget_config(),'model':'unit-model'}
     original=copy.deepcopy(plan)
     intent=relations.TemporalIntentResponse(status='relational',relation='before',targetAction='prepare',referenceQuery='reveal',adjacent=True,reason='원문')
     scope=None;extra={};pack={'parts':[],'evidence':[]}
-    if kind=='intent':
-        schema=relations.TemporalIntentResponse;response=intent.model_dump()
+    if kind in {'intent','quoted_intent'}:
+        schema=relations.TemporalIntentResponse
+        response=(intent.model_dump()if kind=='intent'else
+                  relations.TemporalIntentResponse(status='ordinary',literalQuote='before',reason='단어 인용').model_dump())
     elif kind=='reference_match':
         schema=scan.MatchResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'reference')
         extra={'observations':[]};response={'matches':[]}
@@ -270,7 +273,12 @@ def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generatio
             captured['contents']=contents[2:];captured['schema']=json.loads(contents[1].text)
             payload=json.loads(contents[2].text)
             assert payload['purpose']==(scope.clause if scope else plan['input']['purpose'])
-            if scope or kind=='intent':assert 'focus'not in payload
+            if scope or kind in {'intent','quoted_intent'}:assert 'focus'not in payload
+            if kind=='intent':
+                assert captured['schema']['properties']['literalQuote']['type']=='null'
+                assert 'anyOf'not in captured['schema']['properties']['literalQuote']
+            if kind=='quoted_intent':
+                assert {row['type']for row in captured['schema']['properties']['literalQuote']['anyOf']}=={'string','null'}
             if scope:
                 assert payload['queryScope']=={'role':scope.role,'intentDigest':scope.intentDigest}
                 assert plan['input']['purpose'] not in json.dumps(payload)
@@ -286,6 +294,7 @@ def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generatio
     monkeypatch.setattr(scan.genai,'Client',lambda **kwargs:Client())
     parsed=scan.request(store,plan,pack,schema,'unit instruction',extra,3,lambda:None,query=scope)
     assert isinstance(parsed,schema) and usage(store,plan['id'])['calls']==2 and plan==original
+    if kind=='quoted_intent':assert relations.validate_intent(plan['input']['purpose'],parsed).status=='ordinary'
 
 
 def test_forged_scoped_clause_is_rejected_before_any_sdk_or_budget(monkeypatch):
