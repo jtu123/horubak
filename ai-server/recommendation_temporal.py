@@ -28,6 +28,7 @@ REFERENCE_DIRECT_INSTRUCTION = ACTION_GATE_INSTRUCTION + (
     'direct는 전체 목적의 일치 판정이 아니다. 다음 context가 같은 동작의 원문 모든 중요 조건을 확인해야 한다.'
 )
 REFERENCE_CONTEXT_POLICY_VERSION = 'canonical-context-av-v1'
+REFERENCE_SEARCH_POLICY_VERSION = 'complete-reference-backtrack-v1'
 REFERENCE_CONTEXT_INSTRUCTION = CONTEXT_INSTRUCTION + (
     ' 기준 사건의 문맥 조건을 확인할 때 evidenceRoles.context에 있는 실제 video- 또는 audio- 근거를 '
     'evidenceIds에 최소1개 인용해야 match다. target 근거만 또는 ASR·텍스트만 인용해서는 문맥 확인이 아니다. '
@@ -250,6 +251,15 @@ def _relation_pack(target, reference, context):
     return pack
 
 
+def _check_search_errors(errors):
+    """A failed helper is incomplete, never permission to try another reference."""
+    for error in errors:
+        if isinstance(error, BaseException):
+            raise error
+    if errors:
+        raise TrackingFailure(errors[0], '제한된 사건 탐색을 완료하지 못했습니다.')
+
+
 def generate_relative(store, plan, source_sha, index, all_events, observations, fingerprint, neutral_fingerprint,
                       guard, acquire, release, request, audio_metadata):
     """Return None for ordinary purposes; unknown/unvisited remain incomplete."""
@@ -285,13 +295,15 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
             raise TrackingFailure('MODEL_RESPONSE_INVALID', '단일 인접 관계만 실제 근거로 확인할 수 있습니다.')
         scope_ref = QueryScope.from_intent(plan['input']['purpose'], intent, 'reference')
         scope_action = QueryScope.from_intent(plan['input']['purpose'], intent, 'action')
-        base = digest({'fingerprint': fingerprint, 'intent': intent.model_dump(), 'policy': policy})
+        base = digest({'fingerprint': fingerprint, 'intent': intent.model_dump(), 'policy': policy,
+                       'searchVersion': REFERENCE_SEARCH_POLICY_VERSION})
         reference_base = digest({'intent': intent_key, 'source': source_sha, 'policy': policy,
             'rankingInstruction': REFERENCE_RANKING_INSTRUCTION, 'rankingSchema': ReferenceRankingResponse.model_json_schema(),
             'rankingWireVersion': REFERENCE_RANKING_WIRE_VERSION,
             'actionInstruction': REFERENCE_DIRECT_INSTRUCTION, 'actionSchema': engine.ActionGateResponse.model_json_schema(),
             'contextInstruction': REFERENCE_CONTEXT_INSTRUCTION, 'contextSchema': ContextResponse.model_json_schema(),
-            'contextCitationVersion': REFERENCE_CONTEXT_POLICY_VERSION})
+            'contextCitationVersion': REFERENCE_CONTEXT_POLICY_VERSION,
+            'searchVersion': REFERENCE_SEARCH_POLICY_VERSION})
         reference_path = f'recommendation-jobs/{plan["id"]}/temporal-reference-{reference_base}.json'
         pointer = engine._read(store, reference_path, reference_base)
         if pointer is None:
@@ -299,125 +311,133 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
             ref_seeds, errors = engine._match_events(store, plan, index, reference_pool, digest({'base': reference_base, 'role': 'reference'}),
                                                     guard, _reference_ranking(request, scope_ref),
                                                     validate_matches=validate_reference_matches)
-            failures.extend(errors)
+            _check_search_errors(errors)
             ref_seeds = _select_reference_seeds(engine, plan, ref_seeds)
         else:
             ref_seeds = pointer['seeds']
         ref_children, errors = engine._fresh_anchors(store, plan, source_sha, index, ref_seeds, neutral_fingerprint,
             guard, acquire, release, request, audio_metadata, window_budget=windows)
-        failures.extend(errors)
+        _check_search_errors(errors)
         if pointer is None:
             ref_matches, errors = engine._match_events(store, plan, index, ref_children, digest({'base': reference_base, 'role': 'reference_children'}),
                                                       guard, _scoped(request, scope_ref))
-            failures.extend(errors)
+            _check_search_errors(errors)
             ref_matches = _reference_anchors(engine, plan, ref_seeds, ref_children, ref_matches,
                                              allow_fallback=not errors)
         else:
             ref_matches = [pointer['anchor']]
-        reference = None
+        reference_found = False
         for anchor in [row for row in ref_matches if row['presentation'] == 'continuous'][:2]:
-            guard(); verification_count += 1
-            reference = _verified_occurrence(engine, store, plan, source_sha, 'reference', anchor, scope_ref, reference_base,
-                guard, acquire, release, request, audio_metadata, 'reference')
-            if reference:
-                if pointer is None:
-                    pointer = engine._save_source(store, reference_path, reference_base,
-                                                  {'seeds': ref_seeds, 'anchor': anchor}, guard)
-                    if pointer['anchor'] != anchor:
-                        reference = _verified_occurrence(engine, store, plan, source_sha, 'reference', pointer['anchor'], scope_ref,
-                            reference_base, guard, acquire, release, request, audio_metadata, 'reference')
-                break
-        if reference is None:
-            raise TrackingFailure('MODEL_RESPONSE_INVALID', '실제 원본의 기준 사건을 확인하지 못했습니다.')
-        source_scope = analysis_bounds(plan['source'], plan['input'])
-        def rank_targets(values):
-            values = list({row['eventId']: row for row in values}.values())
-            values = [row for row in values if row['presentation'] == 'continuous'
-                      and (row['eventEndSeconds'] <= reference['proof'].eventStartSeconds if intent.relation == 'before'
-                           else row['eventStartSeconds'] >= reference['proof'].eventEndSeconds)]
-            return engine._match_events(store, plan, index, values,
-                digest({'base': base, 'reference': reference['proof'].proofDigest, 'role': 'target'}), guard, _scoped(request, scope_action))
-        ranked, errors = rank_targets(ref_children)
-        failures.extend(errors)
-        pending, visited_targets, derived_attempted = list(ranked), set(), False
-        while pending or not derived_attempted:
-            if not pending:
-                if candidates:
-                    break
-                derived_attempted = True
-                derived = derived_window(reference['proof'], intent.relation, source_scope)
-                if derived is None:
-                    failures.append('MODEL_RESPONSE_INVALID'); break
-                seed = {'eventId': 'derived-' + digest({'reference': reference['proof'].proofDigest, 'relation': intent.relation}),
-                        'eventStartSeconds': reference['event']['eventStartSeconds'], 'eventEndSeconds': reference['event']['eventEndSeconds']}
-                added, errors = engine._fresh_anchors(store, plan, source_sha, index, [seed], neutral_fingerprint,
-                    guard, acquire, release, request, audio_metadata, window_budget=windows, windows={seed['eventId']: derived})
-                failures.extend(errors)
-                ranked, errors = rank_targets([*ref_children, *added])
-                failures.extend(errors)
-                pending = [row for row in ranked if row['eventId'] not in visited_targets]
-                if not pending:
-                    # The actual bounded adjacent window was observed. Empty
-                    # facts or already verified negatives are explicit negatives;
-                    # any unknown/failed window remains in failures above.
-                    break
-            anchor = pending.pop(0)
-            if anchor['eventId'] in visited_targets:
-                continue
-            visited_targets.add(anchor['eventId'])
             if verification_count >= 8:
                 failures.append('MODEL_RESPONSE_INVALID'); break
             guard(); verification_count += 1
-            target = _verified_occurrence(engine, store, plan, source_sha, index, anchor, scope_action,
-                digest({'base': base, 'reference': reference['proof'].proofDigest}), guard, acquire, release, request, audio_metadata, 'target')
-            if target is None:
+            reference = _verified_occurrence(engine, store, plan, source_sha, 'reference', anchor, scope_ref, reference_base,
+                guard, acquire, release, request, audio_metadata, 'reference')
+            if reference is None:
                 continue
-            bounds = relation_bounds(target['proof'], reference['proof'], source_scope)
-            if bounds is None:
-                failures.append('MODEL_RESPONSE_INVALID'); continue
-            context = engine._collect(store, plan, split_interval(*bounds), guard, acquire, release, audio_metadata)
-            pack = _relation_pack(target['targetPack'], reference['targetPack'], context)
-            dependency = relation_dependency_digest(plan, source_sha, intent, reference['proof'], target['proof'], pack, E4_POLICY_VERSION)
-            identity = digest({'base': base, 'dependency': dependency})
-            path = engine._cache_path(plan, index, 'temporal-relation', identity)
-            saved = engine._read(store, path, identity)
-            if saved is None:
-                ref_video_ids = [ref['id'] for ref in reference['targetPack']['evidence'] if ref['id'].startswith('video-')]
-                response = request(store, plan, pack, TemporalContextResponse, RELATION_CONTEXT_INSTRUCTION,
-                    {'candidateRange': {'start': bounds[0], 'end': bounds[1]},
-                     'actionId': target['proof'].referenceId,
-                     'actionRange': {'start': target['proof'].eventStartSeconds, 'end': target['proof'].eventEndSeconds},
-                     'reference': {'id': reference['proof'].referenceId, 'start': reference['proof'].eventStartSeconds,
-                                   'end': reference['proof'].eventEndSeconds, 'evidenceIds': ref_video_ids},
-                     'relation': intent.relation, 'intentDigest': scope_action.intentDigest, 'evidenceRoles': pack['evidenceRoles']}, 3, guard)
+            reference_found = True
+            if pointer is not None and pointer.get('referenceProofDigest') != reference['proof'].proofDigest:
+                raise ValueError('Selected reference proof changed')
+            source_scope = analysis_bounds(plan['source'], plan['input'])
+            def rank_targets(values):
+                values = list({row['eventId']: row for row in values}.values())
+                values = [row for row in values if row['presentation'] == 'continuous'
+                          and (row['eventEndSeconds'] <= reference['proof'].eventStartSeconds if intent.relation == 'before'
+                               else row['eventStartSeconds'] >= reference['proof'].eventEndSeconds)]
+                return engine._match_events(store, plan, index, values,
+                    digest({'base': base, 'reference': reference['proof'].proofDigest, 'role': 'target'}), guard, _scoped(request, scope_action))
+            ranked, errors = rank_targets(ref_children)
+            _check_search_errors(errors)
+            pending, visited_targets, derived_attempted = list(ranked), set(), False
+            while pending or not derived_attempted:
+                if not pending and candidates:
+                    break
+                if verification_count >= 8:
+                    failures.append('MODEL_RESPONSE_INVALID'); break
+                if not pending:
+                    derived_attempted = True
+                    derived = derived_window(reference['proof'], intent.relation, source_scope)
+                    if derived is None:
+                        failures.append('MODEL_RESPONSE_INVALID'); break
+                    seed = {'eventId': 'derived-' + digest({'reference': reference['proof'].proofDigest, 'relation': intent.relation}),
+                            'eventStartSeconds': reference['event']['eventStartSeconds'], 'eventEndSeconds': reference['event']['eventEndSeconds']}
+                    added, errors = engine._fresh_anchors(store, plan, source_sha, index, [seed], neutral_fingerprint,
+                        guard, acquire, release, request, audio_metadata, window_budget=windows, windows={seed['eventId']: derived})
+                    _check_search_errors(errors)
+                    ranked, errors = rank_targets([*ref_children, *added])
+                    _check_search_errors(errors)
+                    pending = [row for row in ranked if row['eventId'] not in visited_targets]
+                    if not pending:
+                        # An observed adjacent window with only verified negatives
+                        # permits the next bounded reference; failed windows do not.
+                        break
+                target_anchor = pending.pop(0)
+                if target_anchor['eventId'] in visited_targets:
+                    continue
+                visited_targets.add(target_anchor['eventId'])
+                guard(); verification_count += 1
+                target = _verified_occurrence(engine, store, plan, source_sha, index, target_anchor, scope_action,
+                    digest({'base': base, 'reference': reference['proof'].proofDigest}), guard, acquire, release, request, audio_metadata, 'target')
+                if target is None:
+                    continue
+                bounds = relation_bounds(target['proof'], reference['proof'], source_scope)
+                if bounds is None:
+                    failures.append('MODEL_RESPONSE_INVALID'); continue
+                context = engine._collect(store, plan, split_interval(*bounds), guard, acquire, release, audio_metadata)
+                pack = _relation_pack(target['targetPack'], reference['targetPack'], context)
+                dependency = relation_dependency_digest(plan, source_sha, intent, reference['proof'], target['proof'], pack, E4_POLICY_VERSION)
+                identity = digest({'base': base, 'dependency': dependency})
+                path = engine._cache_path(plan, index, 'temporal-relation', identity)
+                saved = engine._read(store, path, identity)
+                if saved is None:
+                    ref_video_ids = [ref['id'] for ref in reference['targetPack']['evidence'] if ref['id'].startswith('video-')]
+                    response = request(store, plan, pack, TemporalContextResponse, RELATION_CONTEXT_INSTRUCTION,
+                        {'candidateRange': {'start': bounds[0], 'end': bounds[1]},
+                         'actionId': target['proof'].referenceId,
+                         'actionRange': {'start': target['proof'].eventStartSeconds, 'end': target['proof'].eventEndSeconds},
+                         'reference': {'id': reference['proof'].referenceId, 'start': reference['proof'].eventStartSeconds,
+                                       'end': reference['proof'].eventEndSeconds, 'evidenceIds': ref_video_ids},
+                         'relation': intent.relation, 'intentDigest': scope_action.intentDigest, 'evidenceRoles': pack['evidenceRoles']}, 3, guard)
+                    verdict = validate_relation(plan, source_sha, intent, reference['proof'], target['proof'], response, pack,
+                                               policy_version=E4_POLICY_VERSION, expected_dependency_digest=dependency)
+                    if verdict.status not in {'match', 'non_match'}:
+                        raise TrackingFailure('MODEL_RESPONSE_INVALID', '두 실제 사건의 동일 시퀀스 연결을 확정하지 못했습니다.')
+                    saved = {'dependency': dependency, 'response': response.model_dump()}
+                    engine._save(store, path, identity, saved, guard)
+                response = TemporalContextResponse.model_validate(saved['response'])
+                if saved['dependency'] != dependency:
+                    raise ValueError('Temporal relation dependencies changed')
                 verdict = validate_relation(plan, source_sha, intent, reference['proof'], target['proof'], response, pack,
                                            policy_version=E4_POLICY_VERSION, expected_dependency_digest=dependency)
-                if verdict.status not in {'match', 'non_match'}:
-                    raise TrackingFailure('MODEL_RESPONSE_INVALID', '두 실제 사건의 동일 시퀀스 연결을 확정하지 못했습니다.')
-                saved = {'dependency': dependency, 'response': response.model_dump()}
-                engine._save(store, path, identity, saved, guard)
-            response = TemporalContextResponse.model_validate(saved['response'])
-            if saved['dependency'] != dependency:
-                raise ValueError('Temporal relation dependencies changed')
-            verdict = validate_relation(plan, source_sha, intent, reference['proof'], target['proof'], response, pack,
-                                       policy_version=E4_POLICY_VERSION, expected_dependency_digest=dependency)
-            if verdict.status == 'non_match':
-                continue
-            if verdict.status != 'match':
-                raise ValueError('Unknown relation cannot be a completed cache')
-            ids = set(response.evidenceIds) | set(response.referenceEvidenceIds) | set(target['event']['evidenceIds'])
-            ids.update(ref['id'] for ref in pack['evidence'] if ref['id'].startswith(('video-', 'audio-')))
-            refs = [ref for ref in pack['evidence'] if ref['id'] in ids]
-            if len(refs) > 20:
-                raise ValueError('Temporal public evidence limit exceeded')
-            candidate = {'id': 'candidate-' + digest({'jobId': plan['id'], 'start': bounds[0], 'end': bounds[1], 'dependency': dependency}),
-                'startSeconds': bounds[0], 'endSeconds': bounds[1], 'title': engine._text(response.title, 150),
-                'summary': engine._text(target['event']['observation'], 1000), 'reason': engine._text(response.reason, 1000),
-                'evidence': refs, 'warnings': ['실제 기준 사건과 같은 시퀀스의 연결을 확인했습니다. 원본에서 최종 의미를 확인해 주세요.']}
-            if candidate['id'] not in {row['id'] for row in candidates} and len(candidates) < 5:
-                candidates.append(candidate)
-                if plan['configuration'].get('evaluation'):
-                    media.extend(preserve_media(store, plan, source_sha, pack, [candidate], guard))
+                if verdict.status == 'non_match':
+                    continue
+                if verdict.status != 'match':
+                    raise ValueError('Unknown relation cannot be a completed cache')
+                ids = set(response.evidenceIds) | set(response.referenceEvidenceIds) | set(target['event']['evidenceIds'])
+                ids.update(ref['id'] for ref in pack['evidence'] if ref['id'].startswith(('video-', 'audio-')))
+                refs = [ref for ref in pack['evidence'] if ref['id'] in ids]
+                if len(refs) > 20:
+                    raise ValueError('Temporal public evidence limit exceeded')
+                candidate = {'id': 'candidate-' + digest({'jobId': plan['id'], 'start': bounds[0], 'end': bounds[1], 'dependency': dependency}),
+                    'startSeconds': bounds[0], 'endSeconds': bounds[1], 'title': engine._text(response.title, 150),
+                    'summary': engine._text(target['event']['observation'], 1000), 'reason': engine._text(response.reason, 1000),
+                    'evidence': refs, 'warnings': ['실제 기준 사건과 같은 시퀀스의 연결을 확인했습니다. 원본에서 최종 의미를 확인해 주세요.']}
+                if candidate['id'] not in {row['id'] for row in candidates} and len(candidates) < 5:
+                    retained = (preserve_media(store, plan, source_sha, pack, [candidate], guard)
+                                if plan['configuration'].get('evaluation') else [])
+                    if pointer is None:
+                        pointer = engine._save_source(store, reference_path, reference_base,
+                            {'seeds': ref_seeds, 'anchor': anchor, 'referenceProofDigest': reference['proof'].proofDigest}, guard)
+                    if pointer['anchor'] != anchor or pointer.get('referenceProofDigest') != reference['proof'].proofDigest:
+                        raise ValueError('Concurrent selection chose a different complete reference')
+                    candidates.append(candidate)
+                    media.extend(retained)
+            if candidates:
+                break
+            if failures:
+                break
+        if not reference_found:
+            raise TrackingFailure('MODEL_RESPONSE_INVALID', '실제 원본의 기준 사건을 확인하지 못했습니다.')
     except TrackingFailure as error:
         record_failure(store, plan, 'temporal.request', error)
         if is_rate_limited(error):
