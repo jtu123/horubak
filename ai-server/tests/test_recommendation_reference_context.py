@@ -94,6 +94,31 @@ def test_canonical_context_excerpt_can_legitimately_share_target_role(monkeypatc
     temporal._require_reference_context_av(values[1],{'evidenceIds':[context['id']]},pack,(56.,86.))
 
 
+@pytest.mark.parametrize('mime_type', ['video/mp4', 'audio/wav'])
+def test_target_av_cannot_masquerade_as_canonical_context_by_role_relabeling(monkeypatch, mime_type):
+    values = context_setup(monkeypatch)
+    calls = []
+    result = run(values, citation_model(calls))
+    assert result['errorCode'] is None and result['candidates']
+    request = next(row for row in calls
+                   if row['schema'] is refinement.ContextResponse and row['query'].role == 'reference')
+    pack = copy.deepcopy(request['pack'])
+    clip = request['extra']['candidateRange']
+    bounds = clip['start'], clip['end']
+    target = next(row for row in pack['mediaProof']
+                  if row['id'] in pack['evidenceRoles']['target'] and row['mimeType'] == mime_type)
+
+    assert refinement.media_proof(pack) == pack['mediaProof']
+    actual = refinement.validate_media_proof(values[1]['source'], pack['evidence'], pack['mediaProof'], *bounds)
+    assert target['id'] in actual
+    assert (target['start'], target['end']) not in refinement.split_interval(*bounds)
+    assert target['id'] not in pack['evidenceRoles']['context']
+    pack['evidenceRoles']['context'].append(target['id'])
+
+    with pytest.raises(ValueError, match='actual canonical context AV'):
+        temporal._require_reference_context_av(values[1], {'evidenceIds': [target['id']]}, pack, bounds)
+
+
 @pytest.mark.parametrize('attribute',['REFERENCE_CONTEXT_INSTRUCTION','REFERENCE_CONTEXT_POLICY_VERSION'])
 def test_actual_reference_context_directive_and_citation_policy_are_in_immutable_cache_identity(monkeypatch,attribute):
     values=context_setup(monkeypatch);calls=[];result=run(values,citation_model(calls));snapshot=copy.deepcopy(values[0].objects)

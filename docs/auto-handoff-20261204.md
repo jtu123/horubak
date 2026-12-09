@@ -307,3 +307,14 @@ Agent Skills 계획 → Council 검토 → Agency 역할별 구현 → 독립 co
 **현재 배포 중이 아니고 운영 배포 잠금을 보유하지 않는다.** kjh/main 푸시·병합·Pages/Worker/Run 설정 변경0. 커밋 제목·상세 메시지의 사전 승인 규칙은 유지하며 실제 Gemini·모델 변경 보류도 유지한다. 승인 뒤에만 최신 원격/다른 담당 작업을 확인해 통합한다. 기존 운영 롤백 자료는 `.cache/branches-merge-release-20261209/`에 그대로 있다. 기능 flag OFF→직전 웹/Worker/Run 복원 절차를 새 보고서에 기록했다. 검증용 localhost 서버는 종료했고 시험 원본/출력/로그는 보존했다.
 
 구현·검증·운영 한계·다음 순서: [신규 보관·MP4 보완 기록](media-storage-mp4-20261210.md). 상세 증거는 공유 프로젝트 `.cache/media-persistence-export-20261210/`에 있으며 비밀번호·토큰·서명 URL을 인계 문서에 포함하지 않는다.
+
+### SFR-008 리뷰 보완·구간 제어 검증 — 2026-12-10 KST
+
+사용자의 후속 지시에 따라 `/review` Optional1건과 미완료 구간제어7건을 마무리했다. 시작점d7dd069 이후 다른 담당이 갱신한 원격kjh `6c2aa10f3fc206e2480f734e2140af85650b626f`을 로컬 fast-forward로 보존했다. 이 작업은 main 병합/변경을 하지 않았으며 읽기 전용 시작 main은 `896f02fbbdd7015205d55e003eb1c21b65e362e5`다.
+
+- **보완:** 문맥 테스트25줄 추가로 실제 합성video/audio 바이트·원본범위·비정규타일 전제 뒤 context역할 가장을 거부한다. 작성자context16/관련267/새2개10회연속PASS, 단일타일조건 제거변이2FAIL/원복16PASS다. 제품 실행코드·기존제어assertion·의존성은 변경하지 않았다.
+- **미완료7건 해소:** Windows asyncio self-pipe의 socketpair.accept가 제한실행경계에서 앱진입전에 멈췄다. 제품을 import하지 않는 최소async/sync/잘못된입력도 동일코드·명령·버전에서 각각timeout, 일반로컬실행은200/200/422다. 최신기준 기존7개PASS, 관련추천제어포함16개PASS(7개포함). 특정 내부OS정책까지 단정하지 않으며 제품/fixture수정·스킵·시간증가·HTTP우회 없이 검증했다.
+- **품질:** Council quick2live/2round 계획승인2.5/2.5, Agent Skills 및 Agency API Tester/Test Automation Engineer/Code Reviewer 적용. 독립리뷰C0/R0/O0/N0, 자체16PASS→단일조건변이2FAIL/14PASS→원복16PASS. 간소화No-op·별도16PASS. 최신전체AI1595PASS/기존Windows POSIX1skip·290.86초, 실제로컬FFmpeg출력포함·외부소켓차단·복사128파일불변이다. 세트간 중복을 고유합계로 합산하지 않는다.
+- **보존·전달:** 기존T10역사2044+phase원문·SDK947018B/1196행/SHAc7e398…·금융25·기존문서prefix와 최신기준제품Python45모듈을 보존한다. 새실제모델호출·서비스실행·배포0이다. [상세 보완 기록](sfr-008-review-followup-20261210.md), 로컬새근거는 `.cache/sfr008-review-followup-20261210`이다. 기존T10수락/추가57초선방 미탐지/모든장르 미인증 경계를 유지한다.
+
+최종문서검토·보존검사 후 본작업3파일만 `[CF-Pages-Skip] [skip ci]` 커밋으로 원격kjh에 일반push한다. main커밋/병합/push·Pages/Worker/CloudRun서비스/Job/설정변경·배포계획은 없다. 표식은 외부배포상태를 조회했다는 증거가 아니며 최종커밋·원격ref·보존검사는 별도 불변전달영수증에 남긴다.
