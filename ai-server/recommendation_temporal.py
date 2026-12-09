@@ -1,7 +1,7 @@
 """One bounded adjacent relation, composed through the existing scan gateway."""
 from full_tracking_job import digest
 from recommendation_config import E4_POLICY_VERSION
-from recommendation_diagnostics import record_failure
+from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_range import analysis_bounds, analysis_windows
 from recommendation_refinement import (CONTEXT_INSTRUCTION, ContextResponse, combine_packs, media_proof,
@@ -171,7 +171,10 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
                                INTENT_INSTRUCTION, {}, 0, guard)
             intent = validate_intent(plan['input']['purpose'], response)
             if intent.status == 'unknown':
-                raise TrackingFailure('MODEL_RESPONSE_INVALID', '목적의 상대 시각 조건을 확정하지 못했습니다.')
+                error = TrackingFailure('MODEL_RESPONSE_INVALID', '목적의 상대 시각 조건을 확정하지 못했습니다.')
+                record_failure(store, plan, 'temporal.intent', error, raw_response=raw_response(response),
+                               context={'parsedStatus': response.status, 'validatedReason': intent.reason})
+                raise error
             saved_intent = intent.model_dump()
             engine._save(store, intent_path, intent_key, saved_intent, guard)
         intent = validate_intent(plan['input']['purpose'], TemporalIntentResponse.model_validate(saved_intent))

@@ -309,3 +309,63 @@ def test_fatal_gateway_limits_propagate_without_visiting_more_temporal_stages(mo
     with pytest.raises(TrackingFailure)as failure:run(values,request)
     assert failure.value.code==code
     assert not any(row['schema'] is refinement.LocalDiscoveryResponse for row in calls)
+
+
+@pytest.mark.parametrize('parsed_status',['unknown','ordinary'])
+@pytest.mark.parametrize('oversized',[False,True])
+def test_unknown_intent_keeps_raw_and_validator_reason_once_without_changing_failure_or_budget(monkeypatch,parsed_status,oversized):
+    import json
+    import recommendation_temporal as temporal
+    from recommendation_budget import usage
+    from recommendation_diagnostics import MAX_RAW_BYTES
+
+    values=e4_setup(monkeypatch);store,plan,locks,acquire,release=values
+    original=copy.deepcopy(plan)
+    budget_path=f'recommendation-jobs/{plan["id"]}/budget.json'
+    budget={'calls':2,'reservedUsd':.036,'inputTokens':202,'outputTokens':80}
+    store.write_json(budget_path,budget)
+    budget_before=copy.deepcopy(store.read_json(budget_path))
+    secret='private-intent-diagnostic-fixture-12345'
+    monkeypatch.setenv('GEMINI_API_KEY',secret)
+    response=relations.TemporalIntentResponse(status=parsed_status,reason='Original model reason '+secret)
+    raw=json.dumps(response.model_dump(),ensure_ascii=False)+(' '*(MAX_RAW_BYTES+1)if oversized else '')
+    object.__setattr__(response,'_diagnostic_raw_response',raw)
+    expected_reason=relations.validate_intent(plan['input']['purpose'],response).reason.replace(secret,'[redacted]')
+    diagnostic_writes=[];write=store.write_json
+    def observe_write(key,value,expected=None):
+        version=write(key,value,expected)
+        if '/diagnostics/'in key:diagnostic_writes.append((key,version))
+        return version
+    monkeypatch.setattr(store,'write_json',observe_write)
+    calls=[]
+    def request(actual_store,actual_plan,pack,schema,instruction,extra,fps,guard):
+        calls.append(schema)
+        assert actual_store is store and actual_plan is plan
+        assert schema is relations.TemporalIntentResponse and instruction==relations.INTENT_INSTRUCTION
+        assert pack=={'parts':[],'evidence':[]}and extra=={}and fps==0
+        return response
+    result=temporal.generate_relative(store,plan,'a'*64,0,[],[],'b'*64,'c'*64,
+        lambda:None,acquire,release,request,scan._UNPREPARED_AUDIO)
+    assert result=={'candidates':[],'observations':[],'evaluationMedia':[],
+                   'stopReason':None,'errorCode':'MODEL_RESPONSE_INVALID'}
+    assert calls==[relations.TemporalIntentResponse]and not locks['collections']
+    assert plan==original and store.read_json(budget_path)==budget_before
+    assert usage(store,plan['id'])==budget
+    paths=[key for key in store.objects if '/diagnostics/'in key]
+    assert paths==[f'recommendation-jobs/{plan["id"]}/diagnostics/0002.json']
+    # The outer catch tries the same slot, whose first immutable record survives.
+    assert len(diagnostic_writes)==1
+    record,_=store.read_json(paths[0]);diagnostic=record['diagnostic']
+    assert record['sha256']==digest(diagnostic)and diagnostic['stage']=='temporal.intent'
+    assert diagnostic['errors'][0]['code']=='MODEL_RESPONSE_INVALID'
+    assert json.loads(diagnostic['context'])=={'parsedStatus':parsed_status,'validatedReason':expected_reason}
+    assert diagnostic['rawResponseSha256']==hashlib.sha256(raw.encode()).hexdigest()
+    assert secret not in json.dumps(record,ensure_ascii=False)
+    assert len(diagnostic['context'].encode())<=2048
+    assert len(diagnostic['rawResponse'].encode())<=MAX_RAW_BYTES
+    if oversized:
+        assert diagnostic['rawResponseTruncated']and diagnostic['rawResponse']=='[oversized response omitted]'
+    else:
+        assert not diagnostic['rawResponseTruncated']
+        parsed=json.loads(diagnostic['rawResponse'])
+        assert parsed['status']==parsed_status and parsed['reason']=='Original model reason [redacted]'
