@@ -1,6 +1,15 @@
 # SFR-008 자동 구현 인계 · 2026-12-04 KST
 
-## 실제 AI 재허용 이후 현재 상태
+앞부분 SFR-008 기록은 각 작성 시점의 이력이다. 최신 상태는 바로 아래와 문서 끝의 2026-12-09 E13 종료·E14 재시도 조건 인계를 기준으로 한다.
+
+## 최신 SFR-008 상태 — E13 종료 기준 · 2026-12-09
+
+**T10은 검증 미완료다.** 제품 소스 `7ae0d3a1a8d21989285d4e70186a51d470eac6f2`는 로컬 커밋이며 아직 kjh에 전달하지 않았다. E13은 scan 전송 제한180초와 이전 평가 출처 표시를 구현·독립 리뷰·간소화·검증했다. 실제 C8은 공급자503/504 뒤 정상 cancelled/v0·후보0으로 종료했고 골·빌드업 의미·최종 평가는 NOT TESTED다. 이후 A/B·채택 전체 exact 복원은 독립40검사와 실제 원본 재생/reload로 통과했으며 복원 중 모델 호출은0이다. 성공한 세 번째 C 게시가 없어 전체T10은 완료하지 않는다.
+
+최신 승인 범위는 지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송을 포함한 로컬 실제 검증과 품질 게이트 통과 변경의 kjh 커밋·푸시다. main 병합·푸시·운영/스테이징 배포·원격 기능 시험·Pages/Worker/Cloud Run 설정 변경은 금지한다. 2026-12-09 09:05 UTC(18:05 KST) 문서 확인 시 총괄이 전달한 새 readonly fetch에서 origin/kjh는 다른 담당의 `a705cb8b154a6e115be4aaba11a54aed20bef835`(`refactor: SFR007 코드 정리`)로 전진했고 main은 `232080c8cab7519d16d3bd9426e5f1ed4136c907`로 유지됐다. 로컬7ae0은 아직 통합·푸시하지 않았으며 다른 담당 변경을 보존한 통합 검토가 선행한다. 현재 배포 중인 작업은 없다.
+
+다음E14는 동일 코드·프로필의 한정 재시도 준비다. 이 문서 동결 시점에 실제C9은 없고09:20 UTC(18:20 KST) 이후 시작 목표는 예약 자동화·실행 보장이 아니다. 남은 총54SDK/약2.03 USD 안에 모든source·matcher·AV·평가·오류를 포함한다. 상세 근거·과거 이력은 아래와 [T10 검증 기록](sfr-008-t10-real-validation.md)에 보존한다.
+## 실제 AI 재허용 직후의 과거 진행 기록
 
 사용자는 실제 AI 호출 검증을 다시 허용했다. 검증은 로컬 인증 웹·API·worker와 실제 Gemini 및 generation 고정 원본 읽기로 수행한다. **main 병합·푸시, 운영/스테이징 사이트 갱신, Pages·Worker·Cloud Run 서비스/Job 배포·설정 변경은 금지한다.** 변경은 품질 게이트 통과 후 `kjh`에만 커밋·푸시한다. 아래 이전 로컬 전용 승인·검증 기록은 당시 이력이며 이 최신 승인 범위를 대신하지 않는다.
 
@@ -130,14 +139,44 @@ Agent Skills `/review` 재요청으로 추가 시나리오를 확인해 **Critic
 - 검증: 프런트엔드 210개·기존 로컬 API/인증 회귀 16개, 타입 검사·빌드 통과
 ```
 
-## SFR-008 T10 E4 진행 인계 · 2026-12-09
+## SFR-008 T10 E6~E11 이력과 E12 시작 당시 인계 · 2026-12-09
 
-기준 소스 `66fb6d1c8269dc4211aefc2b33cb448fda60454a` 위에 E4 코드 `4cb0368e1b1db14d111ef4169c93e6c71478b91a`를 로컬 커밋했다. 04:08 KST readonly fetch에서 origin/main과 origin/kjh는 모두 `232080c8cab7519d16d3bd9426e5f1ed4136c907`였다. 다른 담당의 기존 기록과 원본·채택·작업·예산을 보존했다.
+**최신 승인 범위는 로컬 실제 AI 검증과 kjh 전달이며 main 병합·푸시·운영/스테이징 배포·원격 기능 시험·클라우드 설정 변경은 금지다.** 지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송 명시 승인은 완료됐다. E4의 자동 승인 거부·답변 대기는 과거 이력이다.
 
-범위는 목적 없는 동일 AV 인용 회복의 영속 1회 제한, 실제 기준 사건·타깃의 구조화 전후 관계와 같은 시퀀스 검증, 원본/범위/실제 미디어/캐시 결속이다. 기존 refinement 옵션만 켠 경로는 v2이며 추가 `RECOMMENDATION_E4_ENABLED=true`에서만 v3를 사용한다. 일반 Council 검토 후 Agency 전문가가 구현했고 독립 코드 리뷰 Critical/Required0, 간소화 NOOP를 통과했다. 네이티브 AI 전체868통과/기존POSIX1제외, 웹248, Python 소비자 계약을 포함한 백엔드116·타입 검사·웹 빌드가 통과했다.
+2026-12-09 05:43 UTC(14:43 KST) readonly fetch에서 kjh는 `4da6847f1c2870760110a3ba8f45bad187fe2914`, main은 `232080c8cab7519d16d3bd9426e5f1ed4136c907`였다.4da 이후 push·main 변경은 없다. E6 `f741334470c3d5e7c917f7be728a4669a366e8e5`, E7 `9a807ceb64c7293332d1996b1b598406903a2e89`, E8 `3587de3a8d58349c14096a977f640f2fd8e0ee15`, E9 `5736fe0e30eb1cd707322a05326b06d9e9297f5a`, E10 `ba822d0b0423cc2c8f4a008909c777768bf28298`, E11 `f1205f5c55ea6999bf94ac0d33f686ba53218d6a`, E12 `37e5dcef0e56badf2daf83c0dce17237145fcfb4`는 후속 로컬 소스이며 이미 전달한 것으로 표시하지 않는다. E12는 CI/Pages 생략 표식으로 로컬 커밋했고 실제 서비스가 실행되는 동안 HEAD/Git를 변경하지 않는다. 이번 갱신은 문서 편집만 수행한다.
 
-**전체 T10은 미완료다.** 기존 실제 A는 178–180초 골과 채택을 보존했고, B는 89.16–119.16초의 다른 실제 선방을 포함한다. B의 직접 106초는 리플레이이며 QA57초 미탐지는 남아 있다. 구 C는 partial/v2·후반 248초·35점으로 수락하지 않았다. E4 새 C와 그 이후 복원은 아직 실행되지 않았다.
+- **기존 A/B:** source66의 A `dcabb88d-1acb-4312-9dec-fc9e04ff3844`/v1은178–180초 실제 골·clip163.5–193.5초·채택 `790a90bc-821b-401b-872a-af9f690427d6`을 보존한다. B `742899d9-5e04-4d31-ad6b-e1637ada45fe`/v1은89.16–119.16초의 다른 실제 선방을 포함한다. 직접106.417–107.417초는 리플레이이고 QA57–59.75초 미탐지는 남는다. 구 C `59fdd4a9-5c57-4bc8-9b3b-48c4767ddaca`는 partial/v2·후반248초·35점으로 수락하지 않는다.
+- **E6~E9:** C1 `c8d9abc4-20eb-4278-8c7b-9ab92619da28`의 literalQuote unknown, C2 `3fcfc8cc-26cb-403f-910a-fe5a6317fed7`의77초 중복 슬롯, C3 `72eb10f4-aa18-4d8b-8055-7ad134a7a7d8`의178초 child empty, C4 `c29afc50-55b9-49f9-8ce2-c0f7fc723c5b`의 coarse subset 누락을 각각 실제 캐시로 구분했다. C1~C4는 partial·후보0이며 실패·원본·비용을 보존한다. 단계별 native872/886/895/920통과·각 기존POSIX1제외다.
+- **E10 C5:** dense v7·sourceba8은 native956통과/기존POSIX1제외165.03초·독립 코드품질0/NOOP·하네스17+36/PS3였다. C5 `e70dcc6b-1017-4835-b0b9-318687bef13a`는 dense24ID/8×3·0점 보존과178초 관측90/child50→177–180초 실제 AV에 도달했다. 그러나 direct가1:0 표시로 동점 조건을 부정해 context0·proof0·partial/v1·후보0이다.14 SDK 모두 성공·예약0.252 USD이며 모델 해석을 경기 정답으로 채택하지 않는다. 후속 복원·0호출은 SDK281쌍/628행/573167B·금융18 불변으로 통과했다.
+- **E11 코드:** ROLE_SPLIT v8·sourcef120은 최종 native972통과/기존POSIX1제외157.67초·실행 전 독립 코드품질0·간소화NOOP, 하네스17+36·PowerShell구문3을 통과했다. full reference·strict 물리 결과·context의 모든 조건은 유지했다. 이 코드 품질 판정과 아래 실제 검수의 미해결 Required1은 구분한다.
+- **E11 실제 C6:** `5434fb1f-c023-47d5-a22c-11a0cecfd98b`는 machine completed/v1·평가completed이나 후보0이다. 실제177–180초 City 득점을 Real 득점으로 오인해 거부하고75.45–78.117초 패스·슈팅 차단을 동점골로 승인했다. 실제61.45–91.45초 context AV도 전달됐으나 인용은 target4초 AV뿐이고 context ID0이며 제공된 발화는 가정문이다. 실제 입력8개·원본/바이트/SHA·16프레임을 독립 확인했다. 잘못된 reference proof/pointer가 생겼으므로 kill criterion에 해당하고 실제 검수 Required1은 미해결이다. 구조적 hash와 같은 모델 두 단계의 합의를 실제 진실로 취급하지 않는다.
+- **C6 중단·복원:**20 SDK=10count+10generate 모두 성공·예약0.36 USD다. 중단 요청은 native 완료04:51:10 UTC 뒤 도착해 cancelled로 기록하지 않는다. 조기 STOP은 브라우저 보호 가드에 차단됐으며 이후 실제 API/웹 관측과 native idle을 확인해 장벽 근거를 결속했다. 새 로그인 A/B v1·comparison v2·순서·결과/근거·A 채택 전체와 B98.5초/A178.5초 재생/reload exact는 독립 통과했다. SDK301쌍/670행/597369B·SHA `dbf31c365d6c45e985563ef70f7201e7f9c7aefedf1d1fa42f4e9a2a88e4a851`와 금융19파일 목록/bytes/SHA가 같아 count0·generate0이다. 실행67파일·소스44 ZIP·SQLite backup·비용을 보존하고05:00:30 UTC(14:00:30 KST)에 정상 STOP·EXIT했다. 검수 SHA는 `6a6aab2a71a4b5a1f7b5e27858e757516fff903fba79f0a20ac49f4d8169aee3`다.
+- **E12 코드 현재:** 일반 Council FULL3라운드·별도 의장은 `CITE_STRONG_LOW`2.625/3.5·중대 반대0을 승인했다(의장 SHA `ca63c276cf175e224901852b6079a297497a3f1cc247f1902bc728d02d7aff9c`). reference 양성 event 인용∩원래 context role∩검증된 실제 video/audio proof가 최소1개 있어야 한다. canonical tile·source/range/bytes/SHA를 fresh/cache 양쪽에서 확인하고 target-only·ASR-only·발명/미전달/교체 ID를 거부한다. reference+ContextResponse에 반환 계약만 명시하고 full clause·strict 의미 조건·ordinary/target·pointer·상한은 유지한다. 지시/인용 정책 fingerprint·v9는 최종 source37e5·native989통과/기존POSIX1제외163.19초, 독립106통과·4mutation 검출/원복/재통과·Critical0/Required0·간소화NOOP를 통과했다. 이는 C6의 의미 Required1 해소나 C7 수락을 대신하지 않는다.
+- **E12 별도 프로필 현재:** 기존 같은API/v1에서 exact `gemini-3.8-flash` GET/LIST·countTokens/generateContent 지원 metadata는 확인했고 영상 전송·count/generate는0이다. 전용 프로필에만 LOW·예약 단가 input0.75/output3.75 USD/1M·가격 만료2027-01-01 이후 거부·평가40→20 감소를 고정했다. 실제 LOW/configuration/manifest·정확 허용목록과 로컬15소스/공유router포함16파일을 별도 검토했다. Python46·JS36·PSAST6·구문4, SDK만료 검사 제거2회귀실패·LOW삭제·CANCELidentity변이검출/원복·재통과·품질0/NOOP다. 기본 모델·다른 프로필·SDK/키·배포 설정은 바꾸지 않는다. 정상 cold18 source 요청만36 SDK이며 옛 Lite 관측을 재라벨링하지 않는다.
 
-자동 승인 검토가 지정 MP4·파생 영상/음성/근거를 Google Gemini API(`generativelanguage.googleapis.com`)로 전송하는 목적지 명시 승인을 추가 요구해 실제 RUN을 거부했다. 사용자의 추가 승인 답변을 기다리고 있으며 우회하지 않았다. 새 C·새 모델 호출0, 기존 SDK211시작/211종료·금전12파일 불변이다. API hook2행만 추가된 SDK315794B/456행과 실제 기동 오류·수정·거부·정지 증거는 작업공간 `.cache/sfr008-t10-real-validation-20261204/e4/`에 보존했다.
 
-04:15 KST 소유 웹/API/controller 정상 STOP·EXIT·정확 PID/birth 종료·5248/5249 리스너0·절전 방지 해제를 확인했다. **현재 배포 중이 아니며 main 병합/푸시·원격 기능 시험·Pages/Worker/Cloud Run 변경0**이다. 검증한 코드와 미완료 상태 문서는 skip CI/Pages 커밋으로 kjh만 정상 전달하며 강제 push나 main 변경은 하지 않는다. 실제 추가 전송 승인이 오면 새 고정 실행 버전에 소스를 결속해 실제 C·원본 장면·새 로그인 A/B/채택 재생·SDK/전체 예약 파일0변화를 검증한다. 상세 값은 [T10 실제 검증 기록](sfr-008-t10-real-validation.md)에 있다.
+- **E12 실제 C7 시작:** source37e5·source44·private9·3.8 LOW·평가20의 manifest SHA `b5da5a44bcbb1d4b6e72856feb2d41d9393a5781e3fd8a0eed69647c1ad92d4e`, run-plan SHA `95efc8482125f0d2f904588738b3517f5c7a23f228a8cabc742a4a9b7c72bb49`를 고정했다. C7 `09e76107-911a-424e-add8-a8bc2495ce44`는 같은 전체 원본·목적 `동점골 직전 빌드업`으로05:42:25 UTC(14:42:25 KST)에 시작해 cold scan running/v0이다. 최초0–20초 생성503/UNAVAILABLE 뒤15초 시작 창이05:44:14.239 UTC에 입력7256·출력241·56.75초의 실제 end 성공1건을 기록했다. 기존v1·3.8·LOW 실제 멀티모달 요청 성공을 확인했으나 장면 정확성·최종 평가·후속 복원은 미검증이다.
+- **C7 전 baseline:** `e12/pre-c-start-baseline.json`은 금융19파일과 SDK604291B/671행/301begin·301terminal/pending0을 기록한다. C6 보존 후 API hook만 추가된 RUN 직전 값이며 실행 중 현재 회계나 최종 사용량으로 표시하지 않는다. 원래 SDK·금융·A/B·채택은 보존해 이어 사용한다.
+
+**전체 T10은 미완료다.** context 인용 guard나 metadata 가용성은 의미 정확성을 보장하지 않는다. 무관한 context를 인용하거나 실제 사건/조건이 틀리면 실제 C7도 실패해야 한다. 당시 UTC12-09 원장의90 SDK/예약1.62 USD를 보존하며 소유자 잔액3.38 USD에서 추가 총90 SDK가 우선한다. 생성86·평가20은 개별 배분이며 총106을 허용하는 뜻이 아니다. 작업/일일 비용·SDK·매체/창 상한은 올리지 않고 날짜/원장도 초기화하지 않는다. cold scan·오류·평가20 부족으로 미완료가 되면 그대로 실패로 남긴다.
+
+실제 C7은 실행 중이고 E12 코드/실행 틀 검증은 통과했다. 실제 최종 결과와 C7 이후 복원0은 아직 미검증이며, 고정 소스·프로필에서 비어 있지 않은 평가완료 후보·실제 물리 동작/모든 문맥 조건/골 직전 인과와 후속 새 로그인 A/B/채택 exact 복원·전체 SDK/금융0변화까지 통과하기 전에는 T10을 완료하지 않는다. E6 SDK223/금융14→E7 243/15→E8 253/16→E9 267/17→E10 281/18→E11 301/19의 phase-preservation·소스ZIP·SQLite backup을 보존한다. 금액은 예약액이며 실제 청구로 표시하지 않는다. 상세 값은 [T10 검증 기록](sfr-008-t10-real-validation.md)에 있다. 다른 담당 EXT-002 원시 구간·원본 데이터와 main·배포 상태는 보존한다.
+
+## SFR-008 E12 종료·E13 구현 및 실제 C8 종료 인계 · 2026-12-09
+
+위 E12 시작 기록의 running·미검증·당시 잔액은 시점 이력이다. C7 `09e76107-911a-424e-add8-a8bc2495ce44`는 정상 cancelled/v0·후보0으로 끝났다. SDK10=5count성공+5generate(2성공·503×1·504×2), 예약약0.375 USD이며 최종 성공은 취소 뒤 정규 미저장이었다. source cache [15,35] 1창/2사실만 남아 기준/직접/문맥/관계/평가는 미시험이다. 이후 A/B·채택 exact 복원·모델0은 SDK311쌍/693행/623342B·금융20파일 불변으로 통과했다. 정상 STOP05:50:52 UTC·EXIT05:51:15 UTC, 실행73파일·AI44 ZIP·SQLite RO backup과 phase SHA `2e53fb4a82d0702e0ab578f714360ad4481e841ddf4362d5924fb3582a0345a5`를 보존했다.
+
+- **기준·구현:** E13은 E12 source37e5에서 일반 Council FULL3라운드·별도 의장의 조건부SCAN180(2.625/3.5, 판정 SHA `fddd942880d96b821a4213cdd0de7f56e09d00e08ecd711c8e15664683d5cb16`)을 구현했다. 제품5파일의 로컬 커밋은 `7ae0d3a1a8d21989285d4e70186a51d470eac6f2`다. 선택적 scan timeout은 기존 scan client에만180초를 적용하고 미설정이면 기존 전역값을 상속한다. 전역 제품기본60000ms/최대90000ms·이번프로필90000ms, legacy/highlight/evaluation 소비식·평가300초 soft bound·모델3.8/v1/LOW·profileVersion/private9·예산/창/매체 상한은 유지했다.
+- **표시 P2 수정:** 이전C6 실제 평가의 목적·job ID·결과 버전을 표시하고 현재 취소C의 상태와 분리했다. C7 평가를 만들지 않았으며 이전결과를 삭제하지 않았다. C6의 잘못된 사건 승인·실제 의미 Required1 이력은 해결로 표시하지 않는다.
+- **제품 품질:** native AI1007통과/기존POSIX1제외170.89초·프런트253통과·타입exit0·빌드exit0(4.90초). backend/contracts는 변경하지 않았으며 이전116통과를 신규검사로 세지 않는다. 독립제품 리뷰는 Critical0/Required0/Optional0·간소화NOOP, timeout18/컴포넌트12·6개 변이를 검출/원복했다. 리뷰 SHA `c58d59a5f124e61fb4cd31b388a4487e408a26237e08b4a99424d56ebda462da`다.
+- **실행물 v2:**16개 실행/프로필/검사와 공유router1개를 결속했다. 가격만료2027-01-01·실제 SDKtimeout180/90·capture55분·browser120분/장벽30분·claim1/resume4·다른작업 취소차단·PID/birth/native drain은 유지한다. 초기v1의 취소확인표식을 HTTP성공 전에 남기는 Required P1을 반례로 확인하고 v2에서 성공응답 뒤로 옮겼다. preparation v2 SHA `772d3f496f3aa93616805fc807a73b1bf4001b752930ac5236ba0f6c1e2ead92`. 복구 독립 리뷰는 Critical0/Required0/Optional0·간소화NOOP, Python69/JS25/실제PS AST15 및 변이검출/원복이다(SHA `35cd4037c4a6b4729be7ed327328d6da3c5de732b0f9ee6f3226865baf509d96`). 작성자JS41은 별도다. 앞선 리뷰어 사용한도 오류는 PASS가 아니다.
+- **router 검사 구분:** 독립 복사본은 TCP EACCES로 실패했다. root의 첫native 명령은 tsx loader누락으로 테스트시작 전 실패했고 올바른 명령은20PASS/1422.35ms다. 두 로그 `e13-router-native.log`와 `e13-router-native-tsx.log`를 보존하며 초기환경오류를 제품회귀로 분류하지 않는다.
+- **실행 결속:** manifest SHA `7228b6628ce3919c6557c7cb7a7be20e9c83104c52dcf3f5e7683e08a3c3c965`, v2 run-plan SHA `3d19f8a8ca70c39caec1720b4047691244463dad449b2ea13a11874dff2ff91a`. capture시각은 CLI출력 수신 관측이며 새 토큰발급·실제만료를 증명하지 않는다. 실행 중 HEAD/소스/기존 결과를 변경하지 않았다.
+- **실제 C8:** `c5bffffb-da29-49d6-80c1-b7c6691edf58`, 목적 `동점골 직전 빌드업`, 같은원본 전체,08:20:28.155709 UTC 시작.26SDK=13count성공+13generate(6성공/7오류, 순서504/503/503/503/504/503/504), 예약0.9749999999999996 USD다. 첫178.528361초504 뒤 다음142.219194초 성공은 옛90초를 넘긴 실제전송 성공이며 의미정확성·인과의 증거는 아니다.
+- **정상취소·미시험:** 정상재개1회 뒤 취소ACK08:41:46.736 UTC, 실제cancelled08:43:58.050975 UTC·v0·후보0. 마지막진행중 응답은504이므로 취소뒤 성공응답을 버렸다고 주장하지 않는다.3.8정규cache는 [15,35]/[30,50]/[45,65]/[60,80]/[90,110]/[105,125]/[135,155] 7창/15사실이며 골165초창은 없다. reference/direct/target/relation/평가와 골·빌드업 의미는 NOT TESTED, T10은 검증 미완료다.
+- **복원·0호출 PASS:**08:44:39.293 UTC native장벽에서 실제API PID3204/birth08:19:36.4598158 UTC를 양성대조로 worker PID/birth종료·queue0·pending0을 확인했다. sandbox기본Get-Process 빈결과만으로 native종료를 입증하지 않는다. 이후 fresh인증 A/B목적·작업ID/v1·후보순서·전체결과/근거·comparisonv2·A채택 전체 exact, B98.5초/A178.5초·편집기reload와 독립40검사/캡처03–06을 통과했다. 전체SDK658369B/748행/337begin=337terminal/pending0·SHA `74dd6f467a472b03b923273b2b85f12a94202646716472e2b3043fed5c852d9f`와 금융21파일 목록/bytes/SHA는 전후 불변이다. 추천GET20·pageerror0·blockedmutation0·count0/gen0이며 성공C게시 수락과 구분한다.
+- **원본·보존:** 같은 원본 SHA `9ebfd63304ea2d80a25dd4af378ed0b07619e0be01601592e89a84617b8ac0bc`·upload `066aa4a8-43ab-48b4-a9e1-808b865cc08b`·GCSgen `1795753833728207`·262.757007초다. 원본검수에서 City적흑/Real흰색·파란쿠르투아를 확인했고 A178–180초 골/clip163.5–193.5초 및 B97–100초 live/106.417–107.417초 replay를 유지한다.57–59.75초 미탐지는 별도한계다. STOP08:48:24.756 UTC·EXIT08:49:03.876 UTC·controller exit0 뒤 실행82·AI44 ZIP·front14 ZIP·SQLite RO backup·cache7파일을 `e13-source7ae0-preserved`에 보존했다. phase SHA `c43215c95c05339f204c85182806d87b5cd0b0971bf7eaa145fae4c847c89dd3`, 실제독립검수 SHA `938835252cea12b2d1247068f6d10db04e1a2b6ff58eabc7a11974865894716e`다.
+
+**다음 순서:** `tasks/sfr-008-e14-retry.md`의 기존WAIT_PROVIDER조건으로 동일코드/프로필의17개 실행소스 경로만e14로 재바인딩하고 독립delta리뷰·새manifest/plan을 먼저 확인한다. 이전state/claim/capture/PID/birth/timestamp/실행로그를 복사하지 않는다.09:20 UTC(18:20 KST) 이후 시작목표는 예정이며 이 문서동결 시점에 실제C9은 없다. UTC12-09 원장126SDK/예약2.970000000000004 USD를 이어 쓰며 남은총54SDK/약2.03 USD 안에 source·matcher·AV·관계·평가·오류를 모두 포함한다. 실제같은지문의7창만 재사용하고 남은cold11창의 source요청22SDK와 전체cold18창36SDK를 구분한다. 새모델·키·endpoint·SDK·가격/호출/비용상한 증액이나 원장초기화는 없다.
+
+실제C의 정상 비어있지 않은 게시·전체평가·올바른 원본AV·같은플레이의 직전인과와 그뒤 A/B·채택 exact복원·전체SDK/금융0변화를 모두 통과해야 T10을 완료한다. 공급자오류·의미불일치·평가/예산부족이면 검증미완료를 유지한다. 문서 독립검토 뒤 최종전달은 kjh만 진행하며 main·배포계획은 없다. EXT-002의 원시6524B 구간과 제목/내용순서를 그대로 보존한다.
