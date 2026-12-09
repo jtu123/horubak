@@ -378,3 +378,89 @@ def test_unknown_intent_keeps_raw_and_validator_reason_once_without_changing_fai
         assert not diagnostic['rawResponseTruncated']
         parsed=json.loads(diagnostic['rawResponse'])
         assert parsed['status']==parsed_status and parsed['reason']=='Original model reason [redacted]'
+
+
+@pytest.mark.parametrize('shift,expected',[('1',['a','c']),('0.999999',['a','c']),('1.000001',['a','b'])])
+def test_reference_window_diversity_has_an_exact_point_nine_boundary(shift,expected):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    import recommendation_temporal as temporal
+    # Integer-sized fixture windows isolate the exact ratio from float rounding.
+    windows={0:(Decimal(0),Decimal(19)),1:(Decimal(shift),Decimal(shift)+19),2:(Decimal(100),Decimal(119))}
+    engine=SimpleNamespace(candidate_bounds=lambda start,end,duration,selected:windows[start])
+    ranked=[{'eventId':name,'eventStartSeconds':i,'eventEndSeconds':i+1,'presentation':'continuous'}
+            for i,name in enumerate(['a','b','c'])]
+    original=copy.deepcopy(ranked);plan={'source':{'duration':300},'input':{}}
+    chosen=temporal._select_reference_seeds(engine,plan,ranked)
+    assert [seed['eventId']for seed in chosen]==expected and ranked==original
+    assert all(seed is ranked[['a','b','c'].index(seed['eventId'])]for seed in chosen)
+
+
+@pytest.mark.parametrize('selected,intervals,expected',[
+    (None,[(0.,1.),(299.,300.)],[(0.,30.),(270.,300.)]),
+    ({'startSeconds':150.00005,'endSeconds':200.00005},[(150.1,151.),(199.,199.5)],
+     [(150.00005,180.00005),(170.00005,200.00005)]),
+])
+def test_reference_window_selection_uses_canonical_source_and_selected_range_clipping(selected,intervals,expected):
+    from types import SimpleNamespace
+    import recommendation_temporal as temporal
+    calls=[];plan={'source':{'duration':300},'input':{}}
+    if selected:plan['input']['analysisRange']=selected
+    def bounds(start,end,duration,analysis_range):
+        result=scan.candidate_bounds(start,end,duration,analysis_range)
+        calls.append((start,end,duration,analysis_range,result));return result
+    ranked=[{'eventId':str(i),'eventStartSeconds':start,'eventEndSeconds':end,'presentation':'continuous'}
+            for i,(start,end)in enumerate(intervals)]
+    original=copy.deepcopy((plan,ranked))
+    assert temporal._select_reference_seeds(SimpleNamespace(candidate_bounds=bounds),plan,ranked)==ranked
+    assert [row[-1]for row in calls]==expected and (plan,ranked)==original
+    assert all(row[2]==300 and row[3]is selected for row in calls)
+
+
+def test_reference_window_diversity_keeps_continuous_filter_and_two_window_limit():
+    import recommendation_temporal as temporal
+    plan={'source':{'duration':300},'input':{}}
+    ranked=[{'eventId':str(i),'eventStartSeconds':start,'eventEndSeconds':start+1,'presentation':presentation}
+            for i,(start,presentation)in enumerate([(10,'repeat'),(20,'uncertain'),(50,'continuous'),(150,'continuous'),(250,'continuous')])]
+    original=copy.deepcopy(ranked)
+    assert [row['eventId']for row in temporal._select_reference_seeds(scan,plan,ranked)]==['2','3']
+    assert ranked==original
+
+
+def test_actual_overlapping_reference_hints_do_not_hide_rank_three_real_window_or_merge_local_children(monkeypatch):
+    values=e4_setup(monkeypatch,duration=262.757007);store,plan=values[:2];calls=[]
+    original=copy.deepcopy(plan);base=model(calls,target=(170.,176.),reference=(178.,181.))
+    def observed(pack,start,end,action):
+        row=observation_payload(pack,start,end);row['action']=action;return row
+    def request(store,plan,pack,schema,instruction,extra,fps,guard,*,query=None):
+        if schema is scan.ScanResponse:
+            left=extra['scanRange']['start'];events=[]
+            # Actual C2 seed geometry; these are untrusted fake proposals only.
+            interval={60.:(77.2,79.7),75.:(77.,80.5),165.:(178.,181.)}.get(left)
+            if interval:events=[observed(pack,*interval,'reveal')]
+            return schema(events=events)
+        if schema is refinement.LocalDiscoveryResponse:
+            left,right=extra['scanRange'].values()
+            if right<100:
+                calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
+                return schema(status='observed',events=[observed(pack,75.45,77.45,'unrelated actual motion')],reason='No reference')
+            result=base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+            result.events.append(refinement.LocalObservation.model_validate(observed(pack,182.,184.,'separate observed motion')))
+            return result
+        if schema is scan.MatchResponse and query.role=='reference':
+            calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
+            return schema(matches=[{'eventId':row['eventId'],'relevance':95 if row['eventStartSeconds']<100 else 55}
+                                   for row in extra['observations']if row['action']=='reveal'])
+        return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
+    result=run(values,request,end=262.757007)
+    assert result['errorCode']is None and len(result['candidates'])==1
+    windows=[tuple(row['extra']['scanRange'].values())for row in calls if row['schema']is refinement.LocalDiscoveryResponse]
+    assert len(windows)==2
+    assert windows[0] in {(63.45,93.45),(63.75,93.75)}
+    assert windows[1]==(164.5,194.5)
+    reference_gates=[row for row in calls if row['schema']is refinement.ActionGateResponse and row['query'].role=='reference']
+    assert reference_gates and reference_gates[0]['extra']['anchorRange']=={'start':178.,'end':181.}
+    lineages=[store.read_json(path)[0]['value']for path in store.objects if '/lineage-'in path]
+    actual=next(value for value in lineages if value['lineage']['range']==[164.5,194.5])
+    assert len(actual['children'])==len(set(actual['children']))==3
+    assert plan==original and len(windows)<=8

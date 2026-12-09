@@ -1,4 +1,6 @@
 """One bounded adjacent relation, composed through the existing scan gateway."""
+from decimal import Decimal
+
 from full_tracking_job import digest
 from recommendation_config import E4_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
@@ -23,6 +25,25 @@ class WindowBudget:
             return False
         self.ranges.add(interval)
         return True
+
+
+def _select_reference_seeds(engine, plan, ranked):
+    """Spend the two reference slots on distinct AV windows, not duplicate hints."""
+    selected, windows = [], []
+    for seed in ranked:
+        if seed['presentation'] != 'continuous':
+            continue
+        bounds = engine.candidate_bounds(seed['eventStartSeconds'], seed['eventEndSeconds'],
+                                         plan['source']['duration'], plan['input'].get('analysisRange'))
+        left, right = (Decimal(str(value)) for value in bounds)
+        if any(max(Decimal(0), min(right, end) - max(left, start)) * 10
+               >= (max(right, end) - min(left, start)) * 9 for start, end in windows):
+            continue
+        selected.append(seed)
+        windows.append((left, right))
+        if len(selected) == 2:
+            break
+    return selected
 
 
 def _scoped(request, scope):
@@ -195,7 +216,7 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
             ref_seeds, errors = engine._match_events(store, plan, index, reference_pool, digest({'base': reference_base, 'role': 'reference'}),
                                                     guard, _scoped(request, scope_ref))
             failures.extend(errors)
-            ref_seeds = [row for row in ref_seeds if row['presentation'] == 'continuous'][:2]
+            ref_seeds = _select_reference_seeds(engine, plan, ref_seeds)
         else:
             ref_seeds = pointer['seeds']
         ref_children, errors = engine._fresh_anchors(store, plan, source_sha, index, ref_seeds, neutral_fingerprint,
