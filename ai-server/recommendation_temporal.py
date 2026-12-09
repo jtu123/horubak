@@ -7,7 +7,7 @@ from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_range import analysis_bounds, analysis_windows
 from recommendation_refinement import (ACTION_GATE_INSTRUCTION, ActionGateResponse, CONTEXT_INSTRUCTION, ContextResponse, combine_packs, media_proof,
-                                       split_interval, target_bounds)
+                                       split_interval, target_bounds, validate_media_proof)
 from recommendation_relations import (INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION, QueryScope,
     TemporalIntentResponse, TemporalContextResponse, has_temporal_cue, validate_intent,
     create_reference_proof, validate_reference_proof, relation_bounds, derived_window,
@@ -25,6 +25,13 @@ REFERENCE_DIRECT_INSTRUCTION = ACTION_GATE_INSTRUCTION + (
     '필요한 물리적 결과를 문맥 조건으로 돌려보내지 않는다. 시도·해설·반응만으로 성공을 만들지 않는다. '
     '실제 핵심 동작이나 결과가 반대면 non_match, 실제 결과를 확인하지 못하면 unknown이다. '
     'direct는 전체 목적의 일치 판정이 아니다. 다음 context가 같은 동작의 원문 모든 중요 조건을 확인해야 한다.'
+)
+REFERENCE_CONTEXT_POLICY_VERSION = 'canonical-context-av-v1'
+REFERENCE_CONTEXT_INSTRUCTION = CONTEXT_INSTRUCTION + (
+    ' 기준 사건의 문맥 조건을 확인할 때 evidenceRoles.context에 있는 실제 video- 또는 audio- 근거를 '
+    'evidenceIds에 최소1개 인용해야 match다. target 근거만 또는 ASR·텍스트만 인용해서는 문맥 확인이 아니다. '
+    '실제 문맥 AV가 같은 행동의 원문 조건을 뒷받침하는지 확인하고 그 근거를 인용한다. '
+    '이 확인이나 실제 문맥 AV 인용이 불가능하면 unknown이다. ID를 덧붙이는 것만으로 사실을 만들지 않는다.'
 )
 
 
@@ -63,6 +70,8 @@ def _scoped(request, scope):
     def call(store, plan, pack, schema, instruction, extra, fps, guard):
         if isinstance(scope, QueryScope) and scope.role == 'reference' and schema is ActionGateResponse:
             instruction = REFERENCE_DIRECT_INSTRUCTION
+        if isinstance(scope, QueryScope) and scope.role == 'reference' and schema is ContextResponse:
+            instruction = REFERENCE_CONTEXT_INSTRUCTION
         return request(store, plan, pack, schema, instruction, extra, fps, guard, query=scope)
     return call
 
@@ -137,6 +146,15 @@ def _restore_pack(store, plan, source_sha, saved, guard):
     return pack
 
 
+def _require_reference_context_av(plan, event, pack, clip):
+    actual = validate_media_proof(plan['source'], pack['evidence'], pack['mediaProof'], *clip)
+    tiles = set(split_interval(*clip))
+    context_av = {row['id'] for row in pack['mediaProof'] if row['id'] in actual
+                  and row['mimeType'] in {'video/mp4', 'audio/wav'} and (row['start'], row['end']) in tiles}
+    if not set(event['evidenceIds']) & set(pack['evidenceRoles']['context']) & context_av:
+        raise ValueError('Reference conditions require cited actual canonical context AV')
+
+
 def _verified_occurrence(engine, store, plan, source_sha, index, anchor, scope, fingerprint,
                          guard, acquire, release, request, audio_metadata, role):
     if anchor['presentation'] != 'continuous':
@@ -149,11 +167,20 @@ def _verified_occurrence(engine, store, plan, source_sha, index, anchor, scope, 
     path = engine._cache_path(plan, index, 'temporal-occurrence', identity)
     action_path = engine._cache_path(plan, index, 'temporal-direct', identity)
     scoped = _scoped(request, scope)
-    gate, target_pack = engine._direct_action(store, plan, source_sha, anchor, target, action_path, identity,
-                                             guard, acquire, release, scoped, audio_metadata)
+    saved = engine._read(store, path, identity) if role == 'reference' else None
+    if saved is not None:
+        # A retained occurrence cannot repair a missing/invalid direct dependency by calling a model.
+        gate = engine._read(store, action_path, identity)
+        if gate is None or gate.get('action') is None:
+            raise ValueError('Cached reference lost its verified direct action')
+        target_pack = engine._validate_action_cache(store, plan, source_sha, anchor, gate, target, guard)
+    else:
+        gate, target_pack = engine._direct_action(store, plan, source_sha, anchor, target, action_path, identity,
+                                                 guard, acquire, release, scoped, audio_metadata)
     if gate['action'] is None:
         return None
-    saved = engine._read(store, path, identity)
+    if role != 'reference':
+        saved = engine._read(store, path, identity)
     if saved is None:
         context = engine._collect(store, plan, split_interval(*clip), guard, acquire, release, audio_metadata)
         pack = combine_packs(plan['source'], target_pack, context, target, clip)
@@ -162,6 +189,8 @@ def _verified_occurrence(engine, store, plan, source_sha, index, anchor, scope, 
              'actionRange': {'start': gate['action']['eventStartSeconds'], 'end': gate['action']['eventEndSeconds']},
              'evidenceRoles': pack['evidenceRoles']}, 3, guard)
         event = engine._context_event(plan, response, gate, pack)
+        if event is not None and role == 'reference':
+            _require_reference_context_av(plan, event, pack, clip)
         proof = create_reference_proof(plan, source_sha, gate['actionId'], event, pack,
             digest(gate['action']), digest(response.model_dump()), E4_POLICY_VERSION,
             presentation=anchor['presentation'], role=role) if event else None
@@ -181,6 +210,8 @@ def _verified_occurrence(engine, store, plan, source_sha, index, anchor, scope, 
             raise ValueError('Temporal occurrence differs from its verified action bytes')
     response = ContextResponse.model_validate(saved['response'])
     event = engine._context_event(plan, response, gate, pack)
+    if event is not None and role == 'reference':
+        _require_reference_context_av(plan, event, pack, clip)
     if event != saved['event']:
         raise ValueError('Temporal occurrence retimed its direct action')
     if event is None:
@@ -257,7 +288,8 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
             'rankingInstruction': REFERENCE_RANKING_INSTRUCTION, 'rankingSchema': ReferenceRankingResponse.model_json_schema(),
             'rankingWireVersion': REFERENCE_RANKING_WIRE_VERSION,
             'actionInstruction': REFERENCE_DIRECT_INSTRUCTION, 'actionSchema': engine.ActionGateResponse.model_json_schema(),
-            'contextInstruction': CONTEXT_INSTRUCTION, 'contextSchema': ContextResponse.model_json_schema()})
+            'contextInstruction': REFERENCE_CONTEXT_INSTRUCTION, 'contextSchema': ContextResponse.model_json_schema(),
+            'contextCitationVersion': REFERENCE_CONTEXT_POLICY_VERSION})
         reference_path = f'recommendation-jobs/{plan["id"]}/temporal-reference-{reference_base}.json'
         pointer = engine._read(store, reference_path, reference_base)
         if pointer is None:

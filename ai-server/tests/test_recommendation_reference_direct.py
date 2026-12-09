@@ -29,7 +29,8 @@ def qualified_reference_model(calls,context_status='match',direct_status='direct
                 return schema(status=status,action=action,reason='Short core action; historical qualification needs context')
             assert schema is refinement.ContextResponse
             return schema(status=context_status,title='first reveal'if context_status=='match'else None,
-                          evidenceIds=[identity for identity in pack['evidenceRoles']['target']if identity.startswith('video-')]if context_status=='match'else [],
+                          evidenceIds=([identity for identity in pack['evidenceRoles']['target']if identity.startswith('video-')]
+                                       +[identity for identity in pack['evidenceRoles']['context']if identity.startswith(('video-','audio-'))][:1])if context_status=='match'else [],
                           reason='Actual full-clause qualification decision')
         return base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
     return request
@@ -41,7 +42,7 @@ def test_observed_core_action_reaches_full_qualified_context_but_only_context_ma
     result=run(values,qualified_reference_model(calls,context_status))
     contexts=[row for row in calls if row['schema']is refinement.ContextResponse and row['query'].role=='reference']
     assert len(contexts)==1 and contexts[0]['query'].clause=='first reveal'
-    assert contexts[0]['instruction']==refinement.CONTEXT_INSTRUCTION and contexts[0]['extra']['actionRange']=={'start':70.,'end':72.}
+    assert contexts[0]['instruction']==temporal.REFERENCE_CONTEXT_INSTRUCTION and contexts[0]['extra']['actionRange']=={'start':70.,'end':72.}
     assert values[1]==original
     pointers=[path for path in values[0].objects if '/temporal-reference-'in path]
     proofs=[values[0].read_json(path)[0]['value']['proof']for path in values[0].objects if '/temporal-occurrence-'in path]
@@ -68,11 +69,11 @@ def test_reference_core_failure_or_unobserved_physical_result_cannot_be_promoted
 
 @pytest.mark.parametrize('role,schema',[
     ('reference',refinement.ActionGateResponse),('action',refinement.ActionGateResponse),
-    ('intent',refinement.ActionGateResponse),('reference',scan.MatchResponse),
+    ('intent',refinement.ActionGateResponse),('action',refinement.ContextResponse),('reference',scan.MatchResponse),
     ('reference',relations.ReferenceRankingResponse),('reference',refinement.ContextResponse),
     ('reference',relations.TemporalContextResponse),('forged',refinement.ActionGateResponse),
 ])
-def test_only_typed_reference_direct_overrides_instruction_and_every_payload_object_is_unchanged(role,schema):
+def test_only_typed_reference_schema_overrides_instruction_and_every_payload_object_is_unchanged(role,schema):
     from types import SimpleNamespace
     purpose='prepare before first reveal'
     intent=relations.TemporalIntentResponse(status='relational',relation='before',targetAction='prepare',referenceQuery='first reveal',adjacent=True,reason='Original clauses')
@@ -85,7 +86,10 @@ def test_only_typed_reference_direct_overrides_instruction_and_every_payload_obj
     args,kwargs=captured[0]
     assert args[1]is plan and args[2]is pack and args[3]is schema and args[5]is extra and args[7]is guard
     assert kwargs=={'query':scope}and (plan,pack,extra)==originals
-    assert args[4]==(temporal.REFERENCE_DIRECT_INSTRUCTION if role=='reference'and schema is refinement.ActionGateResponse else 'original instruction')
+    expected='original instruction'
+    if role=='reference'and schema is refinement.ActionGateResponse:expected=temporal.REFERENCE_DIRECT_INSTRUCTION
+    if role=='reference'and schema is refinement.ContextResponse:expected=temporal.REFERENCE_CONTEXT_INSTRUCTION
+    assert args[4]==expected
 
 
 def test_actual_reference_direct_instruction_is_in_cache_identity_and_old_cache_is_immutable(monkeypatch):

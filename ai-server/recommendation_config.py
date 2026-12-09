@@ -9,7 +9,7 @@ from recommendation_range import ANALYSIS_RANGE_VERSION
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
 REFINEMENT_POLICY_VERSION = 'fresh-local-v2'
-E4_POLICY_VERSION = 'fresh-local-v8'
+E4_POLICY_VERSION = 'fresh-local-v9'
 
 
 def analysis_range_enabled():

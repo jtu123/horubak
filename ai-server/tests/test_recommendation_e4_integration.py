@@ -73,8 +73,10 @@ def model(calls, target=(60., 65.), reference=(70., 72.), *, derive=False, repai
                 'evidenceIds': [ref['id'] for ref in pack['evidence'] if ref['id'].startswith('video-')]}, reason='직접 확인')
         if schema is refinement.ContextResponse:
             assert query is not None and 'observation' not in extra
+            context_ids=([identity for identity in pack['evidenceRoles']['context']if identity.startswith(('video-','audio-'))][:1]
+                         if query.role=='reference'else [])
             return schema(status='match', title=query.clause, reason='같은 실제 행동의 신원 확인',
-                evidenceIds=[identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')])
+                evidenceIds=[identity for identity in pack['evidenceRoles']['target'] if identity.startswith('video-')]+context_ids)
         assert schema is relations.TemporalContextResponse and query is None
         assert extra['relation'] in {'before', 'after'}
         assert 'observation' not in extra and 'title' not in extra['reference']
