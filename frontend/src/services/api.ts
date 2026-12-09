@@ -1,6 +1,7 @@
 import type { DemoUser, Project } from '../types';
 
 export const SERVER_AUTH = import.meta.env.VITE_AUTH_MODE !== 'demo';
+export const MP4_RENDER_ENABLED = import.meta.env.VITE_MP4_RENDER_ENABLED === 'true';
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
@@ -40,6 +41,25 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
   }
   if (typeof body.csrfToken === 'string') csrf = body.csrfToken;
   return body as T;
+}
+export async function requestBlob(path: string, options: RequestInit = {}, timeoutMs = 10 * 60 * 1000) {
+  if (!MP4_RENDER_ENABLED) throw new ApiError(503, 'MP4_RENDER_NOT_CONNECTED', 'MP4 출력 서버가 아직 연결되지 않았어요. 자막과 편집 정보는 내려받을 수 있어요.');
+  const mutating = !!options.method && !['GET', 'HEAD'].includes(options.method);
+  if (mutating) await csrfToken();
+  const headers = new Headers(options.headers);
+  if (mutating) { headers.set('X-CSRF-Token', csrf); if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json'); }
+  const response = await fetch(path, { ...options, credentials: 'same-origin', headers, signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const code = typeof body?.code === 'string' ? body.code : 'RENDER_FAILED';
+    const message = typeof body?.message === 'string' ? body.message : 'MP4 영상을 만들지 못했어요. 서버와 FFmpeg 상태를 확인해 주세요.';
+    if (code === 'CSRF_REJECTED' || response.status === 401) csrf = '';
+    throw new ApiError(response.status, code, message);
+  }
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'video/mp4') {
+    throw new ApiError(502, 'INVALID_RENDER_RESPONSE', '렌더 서버에서 MP4 영상을 받지 못했어요. 연결 설정을 확인해 주세요.');
+  }
+  return response.blob();
 }
 export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number }
 export type SocialProvider = 'naver' | 'google' | 'apple';

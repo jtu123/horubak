@@ -475,9 +475,10 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
             assert counted == contents
             assert config.response_json_schema == self.counted_schema
             bounds = self.counted_schema['$defs']['Observation']['properties']
-            assert bounds['eventStartSeconds']['minimum'] == 0 and bounds['eventStartSeconds']['maximum'] == 20
-            assert bounds['eventEndSeconds']['exclusiveMinimum'] == 0 and bounds['eventEndSeconds']['maximum'] == 20
-            assert bounds['evidenceIds']['items']['enum'] == ['video-one']
+            assert json.loads(bounds['eventStartSeconds']['description'].split(': ', 1)[1]) == {'minimum': 0, 'maximum': 20}
+            assert json.loads(bounds['eventEndSeconds']['description'].split(': ', 1)[1]) == {'exclusiveMinimum': 0, 'maximum': 20}
+            assert json.loads(bounds['evidenceIds']['items']['description'].split(': ', 1)[1]) == ['video-one']
+            assert 'minimum' not in bounds['eventStartSeconds'] and 'enum' not in bounds['evidenceIds']['items']
             assert config.automatic_continuation is False
             return SimpleNamespace(text=json.dumps({'events': []}),
                                    usage_metadata=SimpleNamespace(prompt_token_count=100, candidates_token_count=20))
@@ -497,19 +498,20 @@ def test_sdk_count_and_generation_receive_identical_explicit_video_sampling(monk
 
 
 def test_wire_time_bounds_do_not_mutate_stable_source_schema_or_fingerprint(monkeypatch):
+    import json
     scan, _, plan, _, _, _ = scan_fixture(monkeypatch)
     original_schema = scan.ScanResponse.model_json_schema()
     fingerprint = scan.source_fingerprint(plan, 'a' * 64)
     wire = scan.response_schema(scan.ScanResponse, {'scanRange': {'start': 45, 'end': 65}})
-    assert wire['$defs']['Observation']['properties']['eventStartSeconds']['minimum'] == 45
-    assert wire['$defs']['Observation']['properties']['eventEndSeconds']['maximum'] == 65
+    assert json.loads(wire['$defs']['Observation']['properties']['eventStartSeconds']['description'].split(': ', 1)[1])['minimum'] == 45
+    assert json.loads(wire['$defs']['Observation']['properties']['eventEndSeconds']['description'].split(': ', 1)[1])['maximum'] == 65
     verified = scan.response_schema(scan.VerificationResponse, {'candidateRange': {'start': 100.25, 'end': 130.25}})
-    assert verified['$defs']['Event']['properties']['eventStartSeconds']['minimum'] == 100.25
-    assert verified['$defs']['Event']['properties']['eventEndSeconds']['maximum'] == 130.25
+    assert json.loads(verified['$defs']['Event']['properties']['eventStartSeconds']['description'].split(': ', 1)[1])['minimum'] == 100.25
+    assert json.loads(verified['$defs']['Event']['properties']['eventEndSeconds']['description'].split(': ', 1)[1])['maximum'] == 130.25
     assert scan.ScanResponse.model_json_schema() == original_schema
     assert scan.source_fingerprint(plan, 'a' * 64) == fingerprint
     match = scan.response_schema(scan.MatchResponse, {'observations': [{'eventId': 'event-a'}, {'eventId': 'event-b'}]})
-    assert match['$defs']['MatchedEvent']['properties']['eventId']['enum'] == ['event-a', 'event-b']
+    assert json.loads(match['$defs']['MatchedEvent']['properties']['eventId']['description'].splitlines()[0].split(': ', 1)[1]) == ['event-a', 'event-b']
 
 
 def test_mixed_valid_and_outside_observations_record_raw_failure_without_clamping_or_completion(monkeypatch):
@@ -532,7 +534,7 @@ def test_mixed_valid_and_outside_observations_record_raw_failure_without_clampin
                    for key, value in store.objects.items() if key.startswith('source-events/'))
 
 
-@pytest.mark.parametrize('budget_code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('budget_code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'])
 @pytest.mark.parametrize('earlier_invalid', [False, True])
 def test_every_late_budget_stop_preserves_verified_candidate_and_prioritizes_stop_reason(monkeypatch, budget_code, earlier_invalid):
     from tracking_worker import TrackingFailure
@@ -557,3 +559,23 @@ def test_every_late_budget_stop_preserves_verified_candidate_and_prioritizes_sto
                                  acquire, release, request)
     assert len(result['candidates']) == 1 and len(checked) == 2
     assert result['errorCode'] == result['stopReason'] == budget_code
+
+
+@pytest.mark.parametrize('stage', ['ScanResponse', 'MatchResponse'])
+def test_input_token_limit_before_verification_stops_immediately(monkeypatch, stage):
+    from tracking_worker import TrackingFailure
+    scan, store, plan, locks, acquire, release = scan_fixture(monkeypatch)
+    failed = []
+    def request(store, plan, pack, schema, instruction, extra, fps, guard):
+        if schema.__name__ == stage:
+            failed.append(stage)
+            raise TrackingFailure('INPUT_TOKEN_LIMIT', '현재 입력 토큰 상한')
+        if schema is scan.ScanResponse:
+            left = extra['scanRange']['start']
+            return schema(events=[observation_payload(pack, left + 1, left + 2)])
+        raise AssertionError('Input token limit reached a later stage')
+    with pytest.raises(TrackingFailure) as error:
+        scan.generate_chunk(store, plan, 'a' * 64, 0, 0, plan['source']['duration'], lambda: None,
+                            acquire, release, request)
+    assert error.value.code == 'INPUT_TOKEN_LIMIT' and failed == [stage]
+    assert not locks['held']

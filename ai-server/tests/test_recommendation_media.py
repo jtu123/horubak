@@ -353,6 +353,20 @@ def test_packet_fallback_enforces_byte_and_packet_limits(tmp_path, monkeypatch, 
     assert caught.value.code == 'RESULT_LIMIT'
 
 
+def force_running_poll_for_timeout(monkeypatch, child):
+    native_poll = child.poll
+    def running_once():
+        # Real FFprobe/FFmpeg may finish before the waiter polls. Exercise its
+        # running branch past the 1ms grace using the waiter's own clock; Windows
+        # can have 15.6ms ticks. Restore real polling before termination/reap.
+        monkeypatch.setattr(child, 'poll', native_poll)
+        grace_end = time.monotonic() + .001
+        while time.monotonic() <= grace_end:
+            time.sleep(.001)
+        return None
+    monkeypatch.setattr(child, 'poll', running_once)
+
+
 @pytest.mark.parametrize('failure', ['CANCELLED', 'TIMEOUT'])
 def test_packet_fallback_reaps_native_process_on_cancel_or_timeout(tmp_path, monkeypatch, failure):
     store, original, _ = held_source(tmp_path, single=True)
@@ -366,6 +380,7 @@ def test_packet_fallback_reaps_native_process_on_cancel_or_timeout(tmp_path, mon
     def wait(child, deadline, heartbeat, outputs):
         if outputs[0][1] == 131072 and failure == 'TIMEOUT':
             deadline = 0
+            force_running_poll_for_timeout(monkeypatch, child)
         return native_wait(child, deadline, heartbeat, outputs)
     def heartbeat():
         if children and '-read_intervals' in children[-1][0] and failure == 'CANCELLED':
@@ -395,6 +410,7 @@ def test_frame_extraction_reaps_native_process_on_cancel_or_timeout(tmp_path, mo
     def wait(child, deadline, heartbeat, outputs):
         if Path(children[-1][0][0]).stem.lower() == 'ffmpeg' and failure == 'TIMEOUT':
             deadline = 0
+            force_running_poll_for_timeout(monkeypatch, child)
         return native_wait(child, deadline, heartbeat, outputs)
     def heartbeat():
         if children and Path(children[-1][0][0]).stem.lower() == 'ffmpeg' and failure == 'CANCELLED':

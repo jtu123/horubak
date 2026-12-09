@@ -80,7 +80,7 @@ cropY: finite(value.cropY, 50),
 scale: finite(value.scale, 1),
 
 contextApplied: value.contextApplied === true,
-layout: value.layout === 'speaker' ? 'speaker' : 'full',
+layout: value.layout === 'speaker' || value.layout === 'material' || value.layout === 'split' ? value.layout : 'full',
     ...(Object.hasOwn(value, 'aspectRatio') ? { aspectRatio: getOutputProfile(value.aspectRatio).ratio } : {}),
     ...(Object.hasOwn(value, 'showSafeArea') ? { showSafeArea: value.showSafeArea === true } : {}),
   };

@@ -72,6 +72,8 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   const canMute = !!url && !match;
   const mediaError = error || loadedSample?.url === null;
   const profile = getOutputProfile(edit.aspectRatio);
+  const pendingLayout = edit.layout === 'material' || edit.layout === 'split';
+  const previewLayout = edit.layout === 'speaker' ? 'speaker' : 'full';
   const invalidBounds = ![edit.start, edit.end, project.duration].every(Number.isFinite) || edit.start < 0 || edit.end <= edit.start || edit.end > project.duration;
   const togglePlayback = () => {
     if (playing) { onPlaying(false); return; }
@@ -116,8 +118,8 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   useEffect(() => { setError(false); }, [url]);
   useEffect(() => { if (invalidBounds) onPlaying(false); }, [invalidBounds, onPlaying]);
   return <div className="preview-player">
-    <div className="preview-stage"><div className={'portrait-frame output-frame' + (edit.layout === 'full' ? ' full-frame' : '')} data-aspect-ratio={profile.ratio} style={{ width: 'min(100%, calc(var(--output-frame-height) * ' + profile.width / profile.height + '))', height: 'auto', maxHeight: 'none', aspectRatio: profile.cssRatio }} ref={frame}>
-      <div className="preview-source" style={{ transform: 'scale(' + edit.scale + ')' }}>
+    <div className="preview-stage"><div className={'portrait-frame output-frame layout-' + previewLayout + (previewLayout === 'full' ? ' full-frame' : '')} data-aspect-ratio={profile.ratio} style={{ width: 'min(100%, calc(var(--output-frame-height) * ' + profile.width / profile.height + '))', height: 'auto', maxHeight: 'none', aspectRatio: profile.cssRatio }} ref={frame}>
+      <div className="preview-source" style={{ transform: 'scale(' + edit.scale + ')', transformOrigin: edit.cropX + '% ' + edit.cropY + '%' }}>
         {url ? <video key={url} ref={video} src={url} poster={match && (match.candidateThumbnails?.[edit.candidateId] ?? match.thumbnail)} muted={!!match || muted} playsInline preload="metadata" style={{ objectPosition: edit.cropX + '% ' + edit.cropY + '%' }} onLoadedMetadata={event => { event.currentTarget.currentTime = Math.min(Math.max(0, time), Math.max(0, event.currentTarget.duration - .05)); }} onTimeUpdate={event => {
           const value = event.currentTarget.currentTime;
           if (value >= edit.end && playing) { onPlaying(false); event.currentTarget.currentTime = edit.start; onTime(edit.start); }
@@ -204,6 +206,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
       {match && !url && !mediaError && <span className="sample-frame-tag" role="status">경기 영상 불러오는 중…</span>}
       {mediaError && <div className="video-error" role="alert">영상을 재생할 수 없어요.<br />{match ? '페이지를 새로고침해 주세요.' : uploadedSource ? '로그인 상태와 영상 형식을 확인해 주세요.' : 'H.264/AAC MP4로 다시 연결해 주세요.'}</div>}
     </div><span className="aspect-label">{profile.ratio} · 자막·구도 미리보기</span></div>
+    {pendingLayout && <p className="settings-note" role="status">저장된 자료·분할 화면 설정은 유지됩니다. 구성 준비 중으로 원본 전체로 미리보기합니다.</p>}
     <div className="player-controls"><button className="icon-button" aria-label="구간 처음으로" onClick={() => { onTime(edit.start); if (video.current) video.current.currentTime = edit.start; }}><RotateCcw size={16} /></button><button className="play-button" aria-label={playing ? '일시 정지' : '미리보기 재생'} disabled={(!url && !stillSample) || mediaError || invalidBounds} onClick={togglePlayback}>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><span className="player-time">{formatTime(Math.max(0, time - edit.start))}<span> / {formatTime(Math.max(0, edit.end - edit.start))}</span></span><button className="icon-button" disabled={!canMute} aria-label={match ? '무음 경기 영상' : muted ? '음소거 해제' : '음소거'} aria-pressed={!!match || muted} onClick={() => setMuted(value => !value)}>{match || muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button className="icon-button" aria-label="미리보기 전체 화면" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void frame.current?.requestFullscreen().catch(() => {}); }}><Maximize2 size={16} /></button></div>
   </div>;
 }

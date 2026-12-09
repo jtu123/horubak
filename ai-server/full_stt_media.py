@@ -1,6 +1,6 @@
 """Bounded audio windows in original video time, including stream offsets."""
 import json
-from decimal import Decimal, ROUND_CEILING
+from fractions import Fraction
 import math
 import os
 from pathlib import Path
@@ -84,22 +84,28 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
         raise ValueError('Unbounded audio extraction')
     target = Path(target)
     if metadata.get('timelineClock') == 'container':
-        first, last, base = (Decimal(str(value)) for value in (start, end, metadata['origin']))
-        samples = int(((last - first) * SAMPLE_RATE).to_integral_value(rounding=ROUND_CEILING))
+        first, last, base = (Fraction(str(value)) for value in (start, end, metadata['origin']))
+        samples = math.ceil((last - first) * SAMPLE_RATE)
         origin, absolute_end = base + first, base + last
         rate = metadata['sampleRate']
         if type(rate) is not int or not 1 <= rate <= 768000:
             raise ValueError('Invalid selected audio sample rate')
-        first_pts = int((origin * rate).to_integral_value(rounding=ROUND_CEILING))
-        end_pts = int((absolute_end * rate).to_integral_value(rounding=ROUND_CEILING))
+        first_pts = math.ceil(origin * rate)
+        end_pts = math.ceil(absolute_end * rate)
         trim = f'asettb=1/{rate},atrim=start_pts={first_pts}:end_pts={end_pts}'
+        # Sample selection above stays exact. Only the [0, 1) rebasing residual
+        # uses FFmpeg's double precision (which may round it to 1). Bounded
+        # literals avoid giant fraction overflow and large-origin cancellation.
+        residual = first_pts - origin * rate
+        rebase = f'PTS-({first_pts})+({native_time(float(residual))})'
         pad_input = 'apad,'
-        outside = Decimal(str(metadata['audioStart'])) >= absolute_end or Decimal(str(metadata['audioEnd'])) <= origin
+        outside = Fraction(str(metadata['audioStart'])) >= absolute_end or Fraction(str(metadata['audioEnd'])) <= origin
         outside = outside or first_pts >= end_pts
     else:
         samples = math.ceil((end - start) * SAMPLE_RATE)
         origin, absolute_end = metadata['origin'] + start, metadata['origin'] + end
         trim = f'atrim=start={native_time(origin)}:end={native_time(absolute_end)}'
+        rebase = f'PTS-({native_time(origin)})/TB'
         pad_input = ''
         outside = metadata['audioStart'] >= absolute_end or metadata['audioEnd'] <= origin
     if outside:
@@ -113,7 +119,7 @@ def extract_audio(url, metadata, start, end, target, heartbeat):
                 remaining -= count
         return start
     # Keep absolute PTS and subtract the selected timeline origin, not the audio stream origin.
-    filters = (f'{trim},asetpts=PTS-({native_time(origin)})/TB,{pad_input}'
+    filters = (f'{trim},asetpts={rebase},{pad_input}'
                f'aresample={SAMPLE_RATE}:async=1:first_pts=0,'
                f'apad,atrim=end_sample={samples}')
     command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-y', '-v', 'error', '-max_alloc', '67108864',

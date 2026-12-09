@@ -13,6 +13,7 @@ import { fullTrackingApi } from '../services/full-tracking';
 import { sourceUploadKey } from '../services/source-upload';
 import { recommendationSourceIssue } from '../recommendation-model';
 import { useProjectTranscript } from '../services/useProjectTranscript';
+import { MP4_RENDER_ENABLED, requestBlob } from '../services/api';
 import '../styles/editor-v3.css';
 
 export function Results() {
@@ -58,6 +59,7 @@ export function Results() {
   }, [readKey, canReadTranscript]);
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [playing, setPlaying] = useState(false);
+  const [rendering, setRendering] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
   useEffect(() => { setPlaying(false); setTime(clip?.edit.start ?? 0); }, [id, clip?.id]);
@@ -82,6 +84,8 @@ export function Results() {
   const baseSubtitles = getClipSubtitleExport(project, edit, subtitleItems, subtitleLoading);
   const subtitles = { ...baseSubtitles, available: baseSubtitles.available && !subtitleError && !transcript.analyzing,
     description: subtitleError || (transcript.analyzing ? '전체 전사가 완료된 뒤 받을 수 있어요' : baseSubtitles.description) };
+  const activeUtterance = subtitleItems.find(item => time >= item.start && time < item.end);
+  const previewEdit = activeUtterance && edit.subtitleVisible ? { ...edit, subtitle: activeUtterance.text } : edit;
   const editorPath = '/projects/' + project.id + '/editor?clip=' + encodeURIComponent(clip.id);
   const json = () => {
     if (!info.canDownloadJson) return;
@@ -94,13 +98,22 @@ export function Results() {
     downloadText(clip.title + subtitles.suffix, subtitles.content, 'application/x-subrip;charset=utf-8');
     notify(subtitles.sample ? '클립 구간의 샘플 자막을 내려받았어요' : '클립 구간의 원본 자막을 내려받았어요');
   };
+  const pendingLayout = edit.layout === 'material' || edit.layout === 'split';
+  const renderMp4 = async () => {
+    if (!MP4_RENDER_ENABLED || pendingLayout || rendering || info.rangeIssue || previewIssue || !subtitles.available) return;
+    setRendering(true);
+    try {
+      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: subtitles.content, subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold, subtitleHighlightColor: edit.subtitleHighlightColor, subtitleHighlightKeywords: edit.subtitleHighlightKeywords, cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout }) });
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); URL.revokeObjectURL(url); notify('MP4 영상을 만들고 내려받았어요');
+    } catch (error) { notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); } finally { setRendering(false); }
+  };
   return <div className="results-page v3-results opus-results">
     <header className="opus-results-heading">
       <div><Link to={'/projects/' + project.id + '?tab=clips'} className="back-link"><ArrowLeft size={15} />클립 목록</Link><h1>{clip.title}</h1><p>{project.title}</p></div>
       <Link className="btn secondary" to={editorPath}><PencilLine size={15} />편집으로 돌아가기</Link>
     </header>
     <div className="results-layout">
-      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={edit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? transcript.source?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
+      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewEdit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? transcript.source?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
       <section className="results-card" aria-label="출력과 다운로드">
         <div className="v3-output-heading"><h2>내보내기</h2><span className="tiny-tag">{serverUser ? '서버 작업공간' : '브라우저 데모'}</span></div>
         <div className="opus-output-spec"><span className="opus-output-ratio">{profile.ratio}</span><div><b>{profile.width} × {profile.height}</b><span>{formatTime(edit.end - edit.start)} · {info.sourceLabel}</span></div><Film size={20} /></div>
@@ -110,10 +123,10 @@ export function Results() {
         <div className="download-list">
           <button onClick={srt} disabled={!subtitles.available}><span className="download-icon"><FileText size={19} /></span><span><b>{subtitles.sample ? '샘플 자막' : '원본 전사 자막'}</b><small>{subtitles.description}</small></span><Download size={17} /></button>
           <button onClick={json} disabled={!info.canDownloadJson}><span className="download-icon"><FileJson size={19} /></span><span><b>편집 정보</b><small>JSON · 구간·자막·구도 설정</small></span><Download size={17} /></button>
-          <div className="download-unavailable"><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>렌더 서버 연결 후 제공</small></span><span className="tiny-tag">미연결</span></div>
+          <button onClick={renderMp4} disabled={!MP4_RENDER_ENABLED || pendingLayout || rendering || !!info.rangeIssue || !!previewIssue || !subtitles.available}><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>{!MP4_RENDER_ENABLED ? '출력 서버 연결 준비 중' : pendingLayout ? '자료·분할 화면 출력 준비 중' : rendering ? '영상 렌더링 중…' : '자막·구도 설정을 적용한 영상'}</small></span><Download size={17} /></button>
         </div>
         {subtitleError && <div className="opus-transcript-error" role="alert"><p>{subtitleError}</p><button type="button" className="text-link" onClick={transcript.reload}>전사 다시 불러오기</button></div>}
-        <p className="opus-output-note">SRT는 선택한 구간의 발화를 클립 시작 시점에 맞춰 저장합니다. 영상 합성은 아직 제공하지 않습니다.</p>
+        <p className="opus-output-note">{MP4_RENDER_ENABLED ? '연결된 렌더 서버가 지원하는 편집 설정으로 MP4를 생성합니다.' : 'MP4 출력은 아직 연결되지 않았어요. 자막과 편집 정보는 내려받을 수 있어요.'}</p>
         <div className="result-actions"><Link className="btn secondary" to={'/projects/' + project.id + '?tab=clips'}>클립 목록</Link><button className="btn primary" disabled={!!info.rangeIssue || !!previewIssue || storageError || project.status === 'completed'} onClick={() => { if (updateProject(project.id, { status: 'completed' })) notify('편집 확인을 완료했어요'); }}><Check size={15} />{project.status === 'completed' ? '편집 확인 완료' : '편집 확인 완료하기'}</button></div>
       </section>
     </div>

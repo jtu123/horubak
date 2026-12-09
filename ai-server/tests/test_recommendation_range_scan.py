@@ -21,6 +21,7 @@ from tracking_worker import TrackingFailure
 def continuous_range(monkeypatch):
     environment = {
         'RECOMMENDATIONS_ENABLED': 'true', 'RECOMMENDATION_ANALYSIS_RANGE_ENABLED': 'true',
+        'RECOMMENDATION_CONTINUOUS_EVENTS_ENABLED': 'true',
         'GEMINI_MODEL': 'offline-range-model', 'RECOMMENDATION_PROFILE_VERSION': 'offline-range-profile',
         'RECOMMENDATION_CAPABILITIES': 'images,audio,video', 'RECOMMENDATION_MAX_CALLS': '300',
         'RECOMMENDATION_OWNER_DAILY_CALLS': '500', 'RECOMMENDATION_SERVICE_DAILY_CALLS': '1000',
@@ -32,7 +33,7 @@ def continuous_range(monkeypatch):
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv('RECOMMENDATION_THINKING_LEVEL', raising=False)
-    assert configuration()['coverage']['version'] == 'continuous-facts-v2'
+    assert configuration()['coverage']['version'] == 'continuous-facts-v3'
     extracted = []
     def video(_, original, left, right, heartbeat):
         heartbeat()

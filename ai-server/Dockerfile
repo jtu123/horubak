@@ -21,7 +21,7 @@ RUN python preload_tracking_model.py
 ENV HF_HUB_OFFLINE=1
 COPY --chown=analysis:analysis main.py highlight.py settings.py subtitles.py stt_worker.py media_time.py ./
 COPY --chown=analysis:analysis tracking*.py full_tracking*.py LICENSE-NANODET.txt NOTICE-NANODET.txt ./
-COPY --chown=analysis:analysis full_stt*.py ./
+COPY --chown=analysis:analysis full_stt*.py media_time.py ./
 COPY --chown=analysis:analysis recommendation*.py ./
 EXPOSE 8000
 # Exactly one process owns the single-inference lock. PORT supports managed hosts.

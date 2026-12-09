@@ -587,9 +587,11 @@ def test_local_sdk_failure_diagnostics_keep_raw_cause_without_completed_batch(mo
         wire = body['generationConfig']['responseJsonSchema']
         counted = json.loads(seen[0]['contents'][0]['parts'][1]['text'])
         assert wire == counted
-        assert wire['$defs']['Assessment']['properties']['candidateId']['enum'] == ['a']
-        assert wire['$defs']['Assessment']['properties']['evidenceIds']['items']['enum'] == ['speech-a']
-        assert wire['properties']['judgments']['maxItems'] == 0
+        assert json.loads(wire['$defs']['Assessment']['properties']['candidateId']['description'].splitlines()[0].split(': ', 1)[1]) == ['a']
+        assert json.loads(wire['$defs']['Assessment']['properties']['evidenceIds']['items']['description'].split(': ', 1)[1]) == ['speech-a']
+        assert json.loads(wire['properties']['judgments']['description'].split(': ', 1)[1]) == {'maxItems': 0}
+        assert 'enum' not in wire['$defs']['Assessment']['properties']['candidateId']
+        assert 'maxItems' not in wire['properties']['judgments']
         if variant == 'provider':
             return httpx.Response(503, json={'error': {'code': 503, 'message': 'Offline simulated unavailable', 'status': 'UNAVAILABLE'}})
         return httpx.Response(200, json={'candidates': [{'content': {'role': 'model', 'parts': [{'text': text}]}, 'finishReason': 'STOP'}],

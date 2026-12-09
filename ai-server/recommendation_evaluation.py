@@ -13,8 +13,10 @@ from full_tracking_job import digest
 from recommendation_budget import reserve
 from recommendation_diagnostics import record_failure
 from recommendation_dedup import discover_pairs, grounded_evidence, orient_pair, select_representatives
-from recommendation_evaluation_media import MAX_MEDIA_BYTES, load_media
+from recommendation_evaluation_media import (MAX_MEDIA_BYTES, attachment_key, load_media, project_candidates,
+                                             projection_enabled)
 from recommendation_model import _PUBLIC_WHITESPACE, _settle_usage, _thinking_options
+from recommendation_schema import describe_choices, provider_schema
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
@@ -112,15 +114,17 @@ def response_schema(candidates, pairs):
     evidence_ids = sorted({ref['id'] for item in candidates for ref in grounded_evidence(item)})
     definitions = wire['$defs']
     if candidate_ids:
-        definitions['Assessment']['properties']['candidateId']['enum'] = candidate_ids
-        definitions['Judgment']['properties']['candidateId']['enum'] = candidate_ids
-        definitions['Judgment']['properties']['representativeId']['enum'] = candidate_ids
+        describe_choices(definitions['Assessment']['properties']['candidateId'], candidate_ids)
+        describe_choices(definitions['Judgment']['properties']['candidateId'], candidate_ids)
+        describe_choices(definitions['Judgment']['properties']['representativeId'], candidate_ids)
     if evidence_ids:
-        definitions['Assessment']['properties']['evidenceIds']['items']['enum'] = evidence_ids
-        definitions['Judgment']['properties']['candidateEvidenceIds']['items']['enum'] = evidence_ids
-        definitions['Judgment']['properties']['representativeEvidenceIds']['items']['enum'] = evidence_ids
+        describe_choices(definitions['Assessment']['properties']['evidenceIds']['items'], evidence_ids)
+        describe_choices(definitions['Judgment']['properties']['candidateEvidenceIds']['items'], evidence_ids)
+        describe_choices(definitions['Judgment']['properties']['representativeEvidenceIds']['items'], evidence_ids)
+    for name in ('purpose', 'evidence', 'clarity'):
+        definitions['Ratings']['properties'][name]['enum'] = list(range(5))
     wire['properties']['assessments' if pairs else 'judgments']['maxItems'] = 0
-    return wire
+    return provider_schema(wire)
 
 
 def _media_bytes(candidate):
@@ -136,15 +140,30 @@ def _media_bytes(candidate):
 
 
 def _request_payload(plan, candidates, pairs):
+    candidates = project_candidates(plan, candidates)
     return {'purpose': plan['input']['purpose'], 'focus': plan['input'].get('focus', ''),
             'candidates': [{'id': item['id'], 'evidence': grounded_evidence(item)} for item in candidates],
             'pairs': pairs, 'mode': 'compare_pairs_only' if pairs else 'rate_candidates_only'}
 
 
+def _request_media_bytes(plan, candidates):
+    viewed = project_candidates(plan, candidates)
+    if not projection_enabled(plan):
+        return sum(_media_bytes(item) for item in viewed)
+    attachments = {}
+    for candidate in viewed:
+        admitted = {ref['id'] for ref in grounded_evidence(candidate)}
+        for row in candidate.get('_evaluationMedia', []):
+            if row['id'] in admitted:
+                attachments.setdefault(attachment_key(row), row['bytes'])
+    return sum(attachments.values())
+
+
 def _fits_request(plan, candidates, pairs):
     try:
-        return (all(grounded_evidence(item) for item in candidates)
-                and sum(_media_bytes(item) for item in candidates) <= MAX_MEDIA_BYTES
+        viewed = project_candidates(plan, candidates)
+        return (all(grounded_evidence(item) for item in viewed)
+                and _request_media_bytes(plan, viewed) <= MAX_MEDIA_BYTES
                 and len(json.dumps(_request_payload(plan, candidates, pairs), ensure_ascii=False).encode('utf-8'))
                 <= plan['configuration']['evaluation']['maxRequestBytes'])
     except (TrackingFailure, ValueError, KeyError, TypeError):
@@ -159,27 +178,55 @@ def request_evaluation(store, plan, candidates, pairs, guard):
     attachments = []
     viewed = []
     media_bytes = 0
-    for candidate in candidates:
+    projected = project_candidates(plan, candidates)
+    delivered = {}
+    # Validate every retained proof before projecting or deduplicating its bytes.
+    # A forged redundant block must not become trusted merely because it is omitted.
+    verified = {}
+    if projection_enabled(plan):
+        for candidate in candidates:
+            admitted = {ref['id'] for ref in grounded_evidence(candidate)}
+            for descriptor in candidate.get('_evaluationMedia', []):
+                if descriptor['id'] in admitted:
+                    try:
+                        verified[digest(descriptor)] = load_media(store, plan, plan['_evaluationSourceSha256'], descriptor, guard)
+                    except (ValueError, TypeError, KeyError) as error:
+                        record_failure(store, plan, 'evaluation.media', error,
+                                       context={'candidateId': candidate['id'], 'evidenceId': descriptor['id']})
+                        raise TrackingFailure('MODEL_RESPONSE_INVALID', '평가 미디어의 원본 근거를 확인하지 못했습니다.') from error
+    for candidate in projected:
         descriptors = []
         admitted_ids = {item['id'] for item in grounded_evidence(candidate)}
         for descriptor in candidate.get('_evaluationMedia', []):
             if descriptor['id'] not in admitted_ids:
+                continue
+            key = attachment_key(descriptor) if projection_enabled(plan) else None
+            if key is not None and key in delivered:
+                delivered[key]['labels'].append('Candidate ID: ' + candidate['id'] + '; Evidence ID: ' + descriptor['id'])
+                descriptors.append(descriptor)
                 continue
             if media_bytes + descriptor['bytes'] > MAX_MEDIA_BYTES:
                 error = TrackingFailure('EVALUATION_MEDIA_LIMIT', '평가할 후보들의 전체 근거가 요청 상한을 초과했습니다.')
                 record_failure(store, plan, 'evaluation.media', error, context={'candidateId': candidate['id']})
                 raise error
             try:
-                payload = load_media(store, plan, plan['_evaluationSourceSha256'], descriptor, guard)
+                payload = (verified[digest(descriptor)] if projection_enabled(plan) else
+                           load_media(store, plan, plan['_evaluationSourceSha256'], descriptor, guard))
             except (ValueError, TypeError, KeyError) as error:
                 record_failure(store, plan, 'evaluation.media', error,
                                context={'candidateId': candidate['id'], 'evidenceId': descriptor['id']})
                 raise TrackingFailure('MODEL_RESPONSE_INVALID', '평가 미디어의 원본 근거를 확인하지 못했습니다.') from error
             media_bytes += len(payload)
             descriptors.append(descriptor)
-            attachments.extend([types.Part.from_text(text='Candidate ID: ' + candidate['id'] + '; Evidence ID: ' + descriptor['id']),
-                                types.Part.from_bytes(data=payload, mime_type=descriptor['mimeType'])])
+            label = 'Candidate ID: ' + candidate['id'] + '; Evidence ID: ' + descriptor['id']
+            if key is not None:
+                delivered[key] = {'labels': [label], 'payload': payload, 'mimeType': descriptor['mimeType']}
+            else:
+                attachments.extend([types.Part.from_text(text=label), types.Part.from_bytes(data=payload, mime_type=descriptor['mimeType'])])
         viewed.append({**candidate, '_evaluationMedia': descriptors})
+    for row in delivered.values():
+        attachments.extend([types.Part.from_text(text='\n'.join(row['labels'])),
+                            types.Part.from_bytes(data=row['payload'], mime_type=row['mimeType'])])
     payload = _request_payload(plan, viewed, pairs)
     encoded = json.dumps(payload, ensure_ascii=False)
     contents = [types.Part.from_text(text=encoded), *attachments]
@@ -241,7 +288,9 @@ def evaluation_input(plan, source_sha256, candidates):
     pairs, truncated = discover_pairs(candidates, config['maxPairs'])
     identity = digest({'inputHash': plan['inputHash'], 'sourceSha256': source_sha256,
                        'candidates': sorted(candidates, key=lambda item: item['id']), 'pairs': pairs,
-                       'policy': POLICY, 'prompt': INSTRUCTION, 'configuration': plan['configuration']})
+                       'policy': POLICY, 'prompt': INSTRUCTION, 'configuration': plan['configuration'],
+                       **({'wireCandidates': sorted(project_candidates(plan, candidates), key=lambda item: item['id'])}
+                          if projection_enabled(plan) else {})})
     return identity, pairs, truncated
 
 
@@ -255,6 +304,7 @@ def _read(store, plan, identity, candidates, pairs):
         raise ValueError('Evaluation checkpoint changed')
     ledger = (record or {}).get('evaluation')
     if ledger:
+        candidates = project_candidates(plan, candidates)
         seen = set()
         for row in ledger['assessments']:
             if row['candidateId'] in seen:
@@ -295,6 +345,7 @@ def retryable_work(store, plan, source_sha256, candidates):
         return False
     identity, pairs, _ = evaluation_input(plan, source_sha256, candidates)
     ledger, _ = _read(store, plan, identity, candidates, pairs)
+    candidates = project_candidates(plan, candidates)
     ledger = ledger or {'assessments': [], 'judgments': []}
     assessed = {row['candidateId'] for row in ledger['assessments']}
     judged = {tuple(sorted((row['candidateId'], row['representativeId']))) for row in ledger['judgments']}
@@ -320,22 +371,20 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
     by_id = {item['id']: item for item in eligible}
     assessed = {row['candidateId'] for row in ledger['assessments']}
     judged = {tuple(sorted((row['candidateId'], row['representativeId']))) for row in ledger['judgments']}
-    batches, batch, size = [], [], 0
+    batches, batch = [], []
     for item in eligible[:config['maxCandidates']]:
         if item['id'] in assessed:
             continue
         try:
-            item_bytes = _media_bytes(item)
             if not _fits_request(plan, [item], []):
                 raise TrackingFailure('EVALUATION_MEDIA_LIMIT', '후보의 전체 원본 근거·입력이 요청 상한을 초과했습니다.')
         except (TrackingFailure, ValueError, KeyError, TypeError) as error:
             record_failure(store, plan, 'evaluation.media', error, context={'candidateId': item['id']})
             continue
-        if batch and (len(batch) == 5 or size + item_bytes > MAX_MEDIA_BYTES or not _fits_request(plan, batch + [item], [])):
+        if batch and (len(batch) == 5 or not _fits_request(plan, batch + [item], [])):
             batches.append((batch, []))
-            batch, size = [], 0
+            batch = []
         batch.append(item)
-        size += item_bytes
     if batch:
         batches.append((batch, []))
     batches.extend(([by_id[identity] for identity in pair], [pair]) for pair in pairs if tuple(sorted(pair)) not in judged)
@@ -362,6 +411,11 @@ def run_evaluation(store, plan, source_sha256, candidates, guard, request=None):
         attempts += 1
         try:
             ratings, judgments = request(store, {**plan, '_evaluationSourceSha256': source_sha256}, batch, batch_pairs, guard)
+            if projection_enabled(plan):
+                raw = {'assessments': [{name: row[name] for name in ('candidateId', 'ratings', 'reason', 'evidenceIds')} for row in ratings],
+                       'judgments': judgments}
+                if validate_response(raw, project_candidates(plan, batch), batch_pairs) != (ratings, judgments):
+                    raise ValueError('Evaluation wire result changed')
         except TrackingFailure as error:
             record_failure(store, plan, 'evaluation.batch', error,
                            context={'batchIndex': index, 'candidateIds': [item['id'] for item in batch], 'pairs': batch_pairs})

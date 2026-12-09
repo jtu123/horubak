@@ -57,7 +57,7 @@ export interface EditState {
   cropY: number;
   scale: number;
   contextApplied: boolean;
-  layout: 'speaker' | 'full';
+  layout: 'speaker' | 'material' | 'split' | 'full';
   aspectRatio?: AspectRatio;
   showSafeArea?: boolean;
 }

@@ -14,10 +14,11 @@ from test_recommendation_model import evidence, proposal
 from tracking_worker import TrackingFailure
 
 
-def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False, thoughts_tokens=None):
+def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False, thoughts_tokens=None,
+                usage_metadata=None, response_payload=None, response_bytes=None):
     requests = []
     response_candidate = proposal(**(patch or {}))
-    response_text = json.dumps({'candidates': [response_candidate]})
+    response_text = json.dumps(response_payload if response_payload is not None else {'candidates': [response_candidate]})
 
     def respond(request):
         body = json.loads(request.content)
@@ -36,9 +37,11 @@ def sdk_fixture(monkeypatch, *, total_tokens=100, patch=None, continuation=False
         metadata = {'promptTokenCount': 100, 'candidatesTokenCount': 30, 'totalTokenCount': 130}
         if thoughts_tokens is not None:
             metadata.update(thoughtsTokenCount=thoughts_tokens, totalTokenCount=130 + thoughts_tokens)
+        if response_bytes is not None:
+            return httpx.Response(200, content=response_bytes, headers={'content-type': 'application/json'})
         return httpx.Response(200, json={
             'candidates': [candidate],
-            'usageMetadata': metadata,
+            'usageMetadata': usage_metadata if usage_metadata is not None else metadata,
         })
 
     real_client = genai.Client
