@@ -34,8 +34,9 @@
 | 이전 원격 ref 확인 | 2026-12-09 05:43 UTC(14:43 KST) readonly fetch: kjh=`4da6847f1c2870760110a3ba8f45bad187fe2914`, main=`232080c8cab7519d16d3bd9426e5f1ed4136c907` |
 | E13 당시 원격 관측 | 2026-12-09 09:05 UTC(18:05 KST) readonly fetch: origin/kjh=`a705cb8b154a6e115be4aaba11a54aed20bef835`, main=`232080c8cab7519d16d3bd9426e5f1ed4136c907`. 당시7ae0 미통합 상태이며 이후 E15에서 kjh를 로컬 통합했다 |
 | 최종 문서 반영 전 원격 관측 | 총괄 readonly fetch: origin/kjh=`a705cb8b154a6e115be4aaba11a54aed20bef835`는 실제 producer0826의 조상, origin/main=`cdb9c55f15fcf62f192b281fea4f92f933bf3123`으로 전진. main은 읽기만 했으며 통합·푸시·배포하지 않았다. 문서 커밋·kjh 전달은 독립 문서 검토 후 별도 기록 |
+| 기능·검증 문서 전달 체크포인트 | **`c1a4c19a8e7e2cedcccc495aea5c60e92432dc75`**를 kjh에 일반 push, 2026-12-09 16:57:31.0687711 UTC 원격 확인. 실제 producer는0826이며 source44는 불변, main cdb9는 전후 동일·main 병합·푸시0, 배포 명령·설정 변경0, Cloudflare 자동 배포 실행 여부 미조회. `[CF-Pages-Skip] [skip ci]` 적용. 후속 메타데이터 전용 커밋은 더 새 HEAD일 수 있다. [불변 전달 확인](../../sfr008-t10-real-validation-20261204/e19b-kjh-delivery.json) |
 
-실제 실행 코드는 최종 producer0826에 고정했고 실행 중 HEAD를 바꾸지 않았다. 아직 후속 코드·문서를 kjh에 전달한 것으로 표시하지 않는다. 최종 문서 커밋 SHA는 총괄 커밋 뒤 기록하며 자기 SHA를 미리 만들지 않는다. 최신 승인 범위는 지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송을 포함한 로컬 실제 검증과 검토 통과 변경의 **kjh만 커밋·푸시**다. main 병합·푸시, 운영/스테이징·원격 앱 기능 시험, Pages·Worker·Cloud Run 배포와 설정 변경은 하지 않는다. 현재 배포·API 서비스 실행은 없으며 기존 원본·채택·실패·SDK·감사·예산을 보존한다.
+실제 실행 코드는 producer0826에 고정했고 실행 중 HEAD를 바꾸지 않았다. 초안 작성 당시 예정이던 기능·검증 문서는 `c1a4c19a8e7e2cedcccc495aea5c60e92432dc75` 체크포인트로 kjh에 전달 완료했다. 이 체크포인트는 실제 검증 코드0826과 구분하며 후속 상태 메모 전용 커밋은 더 새 HEAD일 수 있다. 이 메모 자체의 커밋 SHA나 최종 HEAD를 미리 단정하지 않는다. 최신 승인 범위는 지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송을 포함한 로컬 실제 검증과 검토 통과 변경의 **kjh만 커밋·푸시**다. main 병합·푸시, 운영/스테이징·원격 앱 기능 시험, Pages·Worker·Cloud Run 배포와 설정 변경은 하지 않는다. 현재 배포·API 서비스 실행은 없으며 기존 원본·채택·실패·SDK·감사·예산을 보존한다.
 
 ## 고정 원본·환경
 
@@ -286,7 +287,7 @@ E4 최초 RUN은 지정 MP4·파생 영상/음성/근거의 구체적인 Google 
 - `e13-independent-C8-report.md`, `e13-independent-C8-restore-check-v2.json`, `e13-independent-C8-original-163-181-contact.jpg`, `e13-independent-C8-B-live-replay-96-110-contact.jpg`, `e13-phase-preservation.json`: 실제 공급자 오류·취소·의미미시험, 기존A/B/채택 복원40검사·모델0·7창/15사실·정상종료 보존.
 - `tasks/sfr-008-e14-retry.md`: 동일 코드·동일 프로필의 다음 한정 재시도 조건. 실제C9·예약 자동화·T10 완료 근거는 아니다.
 
-위 E14의 “다음 실행”과 잔여54SDK는 당시 준비 기록이다. 이후 실행·최종 수락은 아래 E15~E19b 종료 기록을 기준으로 한다. 현재 남은 단계는 독립 문서 정확성 검토와 총괄의 skip-flags 문서 커밋·kjh 정상 푸시 확인이다. 새 실제 시험·main 통합·배포 계획은 없다.
+위 E14의 “다음 실행”과 잔여54SDK는 당시 준비 기록이다. 이후 실행·최종 수락은 아래 E15~E19b 종료 기록을 기준으로 한다. 초안 당시 남았던 독립 문서 검토와 기능·검증 문서의 kjh 정상 푸시는 c1a4 전달 체크포인트로 완료됐다. T10의 후속 필수 작업은 없으며 이 전달 상태 메모만 별도 기록한다. 새 실제 시험·main 통합·배포 계획은 없다.
 
 ## E15~E17 실제 실행의 과거 종료 기록
 
@@ -344,4 +345,4 @@ job56→58/eval2→4/day336→338, job예약 **1.0440000000000005 USD**, 일예�
 
 정상 STOP **16:24:39.9182109 UTC**·EXIT **16:24:52.9024700 UTC**·nativeexec32045 exit0, closure-native의소유identity29종료·portsclosed로 실제API서비스가남지않았다. finalphase는606633B/SHA `cb623909ae0209e540ad5a260da879ba44bb5a0837948a2434e7a0ace6d1d812`, archive `e19b-source0826-preserved`311파일·현재job75·AI44ZIP·source/SDK/caches/finances·SQLite315392B/SHA `80e99eb8d7178d63576c2410496c7843b07deefd5b1129f1f20930d91153b8d8`다. SQLite연결을 inventory전에 명시close했고 임시sidecar0이다. 보호2044+phase1=2045개를 Pythonprocess종료 뒤 별도검증에서모두exact로 확인했고 AI ZIP44도대조했다. [종료 후 재검증](../../sfr008-t10-real-validation-20261204/e19b-postclose-preservation-verification.json) SHA `7c7e33bc982c493ef004c48b77d742e8a89d674763ada0a7e7e5e28f23cc6fe5`다. QA MD SHA `085c537b492fe18104a48fe77b97250444eb63394b617f21dfb165ff5cb3fbb8`, JSON `0de8914c189f28c69310d81b952bc78e9ae2aa71a64246d2deff9abf3fc0e58f`를보존했다.
 
-**지정사례의 T10/E4-06 실제수락은 완료다.** 기존실패·추가57초선방미탐지·T08/모든장르품질·운영/모바일/테마전수QA는해당완료와구분한다. 남은전달은 독립문서검토뒤총괄의 `[CF-Pages-Skip] [skip ci]` 문서커밋과kjh정상push확인뿐이다. 실제producer0826·후속문서commit·읽기전용main cdb9를구분하며 main/운영배포·새원격기능시험은진행하지않는다.
+**지정사례의 T10/E4-06 실제수락은 완료다.** 기존실패·추가57초선방미탐지·T08/모든장르품질·운영/모바일/테마전수QA는해당완료와구분한다. 독립 문서 검토 후 `[CF-Pages-Skip] [skip ci]`를 포함한 기능·검증 문서 체크포인트 c1a4의 kjh 정상 push를 확인했다. T10 후속 필수 작업은 없고 후속 상태 기록 커밋은 별도일 수 있다. 실제producer0826·후속문서commit·읽기전용main cdb9를구분하며 main/운영배포·새원격기능시험은진행하지않는다.
