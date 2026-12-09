@@ -9,13 +9,12 @@ import env from './config/env.js';
 import type { Database } from './database-contract.js';
 import { createProjectRouter } from './routes/project.routes.js';
 import { HttpError } from './security.js';
-import { validSpan } from './media-render-contract.js';
+import { MAX_RENDER_BYTES, mediaConfig, validSpan } from './media-render-contract.js';
 import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 const RENDER_TIMEOUT_MS = 120_000;
-const MAX_RENDER_OUTPUT_BYTES = 128 * 1024 * 1024;
 interface RenderProcessOptions { cwd: string; signal: AbortSignal; timeoutMs: number }
 export interface SourceRenderOptions {
   timeoutMs?: number;
@@ -83,9 +82,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
   return (app, security) => {
     app.get('/api/media/config', (req, res) => {
       security.user(req);
-      res.json({ protocol: 'mp4-v1', enabled: true, mode: 'local', maxClipSeconds: 60,
-        maxOutputBytes: MAX_RENDER_OUTPUT_BYTES, processingTimeoutSeconds: 120, totalTimeoutSeconds: 180,
-        layouts: ['full', 'speaker'] });
+      res.json(mediaConfig('local'));
     });
     function expectedOwner(req: Request) {
       const user = security.user(req);
@@ -197,7 +194,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         abort.signal.throwIfAborted();
         const output = await stat(join(temporary, 'output.mp4'));
         if (!output.isFile() || output.size === 0) throw new HttpError(502, 'RENDER_OUTPUT_INVALID', '생성된 영상이 비어 있거나 올바른 파일이 아닙니다. 다시 시도해 주세요.');
-        if (output.size > MAX_RENDER_OUTPUT_BYTES) throw new HttpError(413, 'RENDER_OUTPUT_TOO_LARGE', '생성된 영상이 128MiB 출력 한도를 초과했습니다. 더 짧은 구간을 선택해 주세요.');
+        if (output.size > MAX_RENDER_BYTES) throw new HttpError(413, 'RENDER_OUTPUT_TOO_LARGE', '생성된 영상이 128MiB 출력 한도를 초과했습니다. 더 짧은 구간을 선택해 주세요.');
         abort.signal.throwIfAborted();
         await new Promise<void>((complete, fail) => {
           const stop = () => fail(abort.signal.reason);
