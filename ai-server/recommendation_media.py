@@ -1,6 +1,7 @@
 """Small timed evidence packs; never spool an entire source or transcript."""
 import hashlib
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 import json
 import math
 import os
@@ -42,11 +43,16 @@ def speech_clock_offset(metadata):
 
 
 def _audio_metadata(url, source, config, heartbeat):
-    if config.get('analysisRange') is not None:
+    if _uses_container_clock(config):
         if '_selectedAudioMetadata' in config:
             return config['_selectedAudioMetadata']
         return probe_audio(url, source['duration'], heartbeat, 'container')
     return probe_audio(url, source['duration'], heartbeat)
+
+
+def _uses_container_clock(config):
+    return (config.get('analysisRange') is not None
+            or config.get('coverage', {}).get('mediaClockVersion') == SELECTED_MEDIA_VERSION)
 
 
 def _wait_frame_process(process, deadline, heartbeat, outputs):
@@ -217,6 +223,37 @@ def iter_recommendation_frames(url, start, end, metadata, samples, heartbeat):
         yield pending
 
 
+def _video_pts_bounds(url, start, end, heartbeat):
+    """Convert decimal container-relative bounds to exact native PTS integers."""
+    trusted_loopback_source(url)
+    with tempfile.TemporaryFile() as output:
+        command = [os.getenv('FFPROBE_BINARY', 'ffprobe'), '-v', 'error', '-max_alloc', '67108864',
+                   '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
+                   '-select_streams', 'v:0', '-show_entries', 'format=start_time:stream=time_base', '-of', 'json', url]
+        try:
+            process = subprocess.Popen(command, stdout=output, stderr=subprocess.DEVNULL, **process_options())
+        except FileNotFoundError as error:
+            raise TrackingFailure('TOOLS_UNAVAILABLE', '추천 영상의 원본 시각 확인 도구가 준비되지 않았습니다.') from error
+        _wait_frame_process(process, time.monotonic() + 30, heartbeat, [(output, 32768)])
+        output.seek(0)
+        try:
+            metadata = json.loads(output.read(32769))
+            origin = Decimal(str(metadata['format']['start_time']))
+            unit = re.fullmatch(r'([1-9]\d{0,9})/([1-9]\d{0,9})', metadata['streams'][0]['time_base'])
+            if not origin.is_finite() or not unit or max(int(unit[1]), int(unit[2])) > 2147483647:
+                raise ValueError('Invalid native video clock')
+            time_base = Fraction(int(unit[1]), int(unit[2]))
+            # Fraction preserves every digit of Decimal input, including a tiny
+            # offset that Decimal context rounding or a double could collapse.
+            first = math.ceil((Fraction(origin) + Fraction(Decimal(str(start)))) / time_base)
+            last = math.ceil((Fraction(origin) + Fraction(Decimal(str(end)))) / time_base)
+            if not -(2 ** 63) <= first <= last < 2 ** 63:
+                raise ValueError('Native video boundary exceeds int64')
+        except (ValueError, InvalidOperation, KeyError, IndexError, TypeError) as error:
+            raise TrackingFailure('UNSUPPORTED_TIMELINE', '추천 영상의 원본 시각을 확인하지 못했습니다.') from error
+    return origin, first, last
+
+
 def extract_video(url, source, start, end, heartbeat):
     """A 20-second silent motion excerpt, never a whole-source transcode."""
     if not 0 <= start < end <= source['duration'] or end - start > 20.001:
@@ -224,12 +261,22 @@ def extract_video(url, source, start, end, heartbeat):
     factor = min(1., 640 / source['width'], 640 / source['height'])
     width = max(2, int(source['width'] * factor) // 2 * 2)
     height = max(2, int(source['height'] * factor) // 2 * 2)
+    length = Decimal(str(end)) - Decimal(str(start))
+    end_frame = int(length * 8)
+    origin, first_pts, end_pts = _video_pts_bounds(url, start, end, heartbeat)
+    # Trim exact source PTS before fps can move an excluded frame backwards.
+    filters = (f'trim=start_pts={first_pts}:end_pts={end_pts},'
+               f'setpts=PTS-({native_time(origin)})/TB-({native_time(start)})/TB,fps=8:round=down:eof_action=pass,'
+               f'trim=end_pts={end_frame},scale={width}:{height},setsar=1')
+    # Bound demuxing even after select stops emitting, allowing reorder lookahead.
+    read_length = length + 2
     with tempfile.TemporaryDirectory(prefix='horubak-rec-video-') as temporary:
         path = Path(temporary) / 'evidence.mp4'
         command = [os.getenv('FFMPEG_BINARY', 'ffmpeg'), '-nostdin', '-v', 'error', '-y', '-max_alloc', '67108864',
                    '-threads', '1', '-protocol_whitelist', 'http,tcp', '-f', 'mov', '-enable_drefs', '0',
-                   '-use_absolute_path', '0', '-ss', native_time(start), '-i', url, '-t', native_time(end - start),
-                   '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', f'scale={width}:{height},setsar=1', '-r', '8',
+                   '-use_absolute_path', '0', '-copyts', '-ss', native_time(start),
+                   '-t', native_time(read_length), '-i', url, '-t', native_time(length),
+                   '-map', '0:v:0', '-an', '-sn', '-dn', '-vf', filters,
                    '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-b:v', '600k', '-maxrate', '600k',
                    '-bufsize', '1200k', '-fs', str(4 * 1024 * 1024), '-movflags', '+faststart', str(path)]
         try:
@@ -350,7 +397,7 @@ def collect_event_media(store, source, ranges, config, heartbeat):
     if sum(len(part['data']) for part in parts) > 8 * 1024 * 1024:
         raise TrackingFailure('RESULT_LIMIT', '연속 장면 근거가 요청 크기 상한을 초과했습니다.')
     result = {'parts': parts, 'evidence': evidence, 'observations': observations}
-    if config.get('analysisRange') is not None:
+    if _uses_container_clock(config):
         result['_audioTimeline'] = config.get('_selectedAudioMetadata', audio_metadata)
     return result
 

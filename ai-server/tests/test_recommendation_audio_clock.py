@@ -15,6 +15,7 @@ import recommendation_media as media
 from test_full_tracking_job import source
 from test_recommendation_dependencies import dependency
 from test_recommendation_media import native_tools
+from recommendation_range import SELECTED_MEDIA_VERSION
 from tracking_worker import probe_source
 
 
@@ -48,7 +49,7 @@ def pcm(pack):
     return max(map(abs, values)), reference
 
 
-@pytest.mark.parametrize('mode', ['legacy', 'continuous'])
+@pytest.mark.parametrize('mode', ['legacy', 'continuous', 'continuous-full'])
 @pytest.mark.parametrize('video_offset,audio_offset,origin,left,right,tone,has_tone', [
     (.2, 0, 0, 0, 30, 30.06, False),
     (.2, -.2, 0, 0, 30, 30.26, False),
@@ -62,11 +63,14 @@ def test_native_selected_pcm_excludes_outside_tone_and_keeps_early_audio(
     store, original = mixed_source(tmp_path, video_offset=video_offset, audio_offset=audio_offset, origin=origin, tone=tone)
     config = {'capabilities': ['images', 'audio', 'video'], 'framesPerWindow': 2, 'audioSeconds': 20,
               'selectedSignals': ['speech', 'visual'], 'analysisRange': {'startSeconds': left, 'endSeconds': right}}
+    if mode == 'continuous-full':
+        config.pop('analysisRange')
+        config['coverage'] = {'mediaClockVersion': SELECTED_MEDIA_VERSION}
     if has_tone:
         interval = (left, left + 1)
     else:
         interval = (right - 15, right)
-    if mode == 'continuous':
+    if mode.startswith('continuous'):
         pack = media.collect_event_media(store, original, [interval], config, lambda: None)
     else:
         start = left if has_tone else right - 10
@@ -76,7 +80,7 @@ def test_native_selected_pcm_excludes_outside_tone_and_keeps_early_audio(
     assert peak > 5000 if has_tone else peak < 20
     # A second actual selection demonstrates that the tone is preserved, rather than silenced wholesale.
     positive = {**config, 'analysisRange': {'startSeconds': 2, 'endSeconds': 32}}
-    if mode == 'continuous':
+    if mode.startswith('continuous'):
         later = media.collect_event_media(store, original, [(30, 32)], positive, lambda: None)
     else:
         later = media.collect_media(store, original, 31, 32, positive, lambda: None)
@@ -87,6 +91,9 @@ def test_native_selected_pcm_excludes_outside_tone_and_keeps_early_audio(
         selected = probe_audio(url, original['duration'], lambda: None, 'container')
     assert legacy['origin'] == selected['videoOrigin']
     assert 'timelineClock' not in legacy and selected['timelineClock'] == 'container'
+    if mode == 'continuous-full':
+        assert pack['_audioTimeline']['timelineClock'] == 'container'
+        assert 'analysisRange' not in config
 
 
 def test_selected_speech_projection_reads_previous_stt_chunk_and_never_changes_stored_rows(monkeypatch):

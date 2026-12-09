@@ -21,13 +21,14 @@ from recommendation_range import analysis_bounds, validate_range_evidence
 from recommendation_schema import describe_choices, provider_schema
 from recommendation_relations import (QueryScope, TemporalIntentResponse, TemporalContextResponse,
                                       INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION)
-from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, LocalDiscoveryResponse, TargetVerificationResponse,
+from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, NEUTRAL_FIELDS, LocalDiscoveryResponse, TargetVerificationResponse,
     ACTION_GATE_INSTRUCTION, CONTEXT_INSTRUCTION, ActionGateResponse, ContextResponse, DirectAction, media_only,
     anchor_id, combine_packs, media_proof, require_video_coverage, split_interval, target_bounds, validate_media_proof, validate_target_event)
 from settings import GEMINI_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
 BUDGET_STOP_CODES = {'GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'}
+VERIFICATION_STOP_CODES = BUDGET_STOP_CODES | {'INPUT_TOKEN_LIMIT'}
 _UNPREPARED_AUDIO = object()
 
 SCAN_INSTRUCTION = (
@@ -44,6 +45,10 @@ SCAN_INSTRUCTION = (
 )
 MATCH_INSTRUCTION = (
     '원본을 목적 없이 관찰해 얻은 사실 목록과 사용자 목적을 대조한다. 목적은 사실이나 정답이 아니다. '
+    'observations 배열이 있으면 같은 eventId의 모든 실제 관측 변형을 함께 읽는다. '
+    '각 변형의 outcomeObserved·uncertainty·evidenceIds를 유지하고 첫 관측만으로 나머지를 버리지 않는다. '
+    '결과 미관측과 후속 확정 관측이 함께 있으면 확정 관측이 목적을 뒷받침하는 사건을 잠정 재검증할 수 있다. '
+    '관측끼리 모순되면 불확실성을 유지하고 모든 false를 true로 바꾸거나 결과를 합성하지 않는다. 최종 일치는 실제 타깃 AV 검증만 결정한다. '
     '목적의 대상·행동·결과·중요한 조건을 관찰 사실과 대조하여 원본 재검증할 사건 ID를 고른다. '
     '행동과 실제 결과는 부합하지만 대상 신원이나 부가 조건만 불명확하면 잠정 후보로 낮은 relevance(1~49)를 부여한다. '
     '신원 불명확은 다른 인물로 확인된 것과 다르다. 불명확한 신원을 일치로 확정하지 않는다. 최종 확인은 실제 AV 검증자가 한다. '
@@ -267,7 +272,7 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
                 or schema not in {MatchResponse, ActionGateResponse, ContextResponse}):
             raise ValueError('Only internal typed matching/action contexts may scope a user clause')
         scoped_purpose = query.validate(plan['input']['purpose'])
-    selected = plan['input'].get('analysisRange')
+    selected = _media_range(plan)
     if selected is not None:
         lower, upper = analysis_bounds(plan['source'], plan['input'])
         validate_range_evidence([*pack['evidence'], *pack.get('observations', [])], lower, upper)
@@ -278,8 +283,8 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
     if model != config['model']:
         raise TrackingFailure('CONFIG_CHANGED', '추천 모델 설정이 변경됐습니다.')
     payload = {'sourceDuration': plan['source']['duration'], 'evidence': pack['evidence'], **extra}
-    if selected is not None:
-        payload['analysisRange'] = selected
+    if plan['input'].get('analysisRange') is not None:
+        payload['analysisRange'] = plan['input']['analysisRange']
     stage = {ScanResponse: 'discovery', LocalDiscoveryResponse: 'local_discovery', MatchResponse: 'purpose_match',
              VerificationResponse: 'verification', TargetVerificationResponse: 'target_verification',
              ActionGateResponse: 'direct_action', ContextResponse: 'context_resolution',
@@ -363,9 +368,21 @@ def _save(store, path, fingerprint, value, guard):
             raise ValueError('Immutable continuous checkpoint changed')
 
 
+def _media_range(plan):
+    selected = plan['input'].get('analysisRange')
+    if selected is not None:
+        return selected
+    # New continuous plans share the displayed container clock without changing
+    # the user's omitted-range request or any legacy whole-source plan.
+    if plan['configuration'].get('coverage', {}).get('mediaClockVersion') == SELECTED_MEDIA_VERSION:
+        return {'startSeconds': 0, 'endSeconds': plan['source']['duration']}
+    return None
+
+
+
 def _dependency_refs(store, plan, left, right, speech_offset=0):
     refs = []
-    selected = plan['input'].get('analysisRange')
+    selected = _media_range(plan)
     extra = {'analysis_range': selected} if selected is not None else {}
     if 'speech' in plan['input']['signals']:
         speech = dependency_evidence(store, plan['source'], plan['transcript'], 'speech', left, right,
@@ -377,7 +394,7 @@ def _dependency_refs(store, plan, left, right, speech_offset=0):
 
 
 def _collect(store, plan, ranges, guard, acquire, release, audio_metadata=_UNPREPARED_AUDIO):
-    selected = plan['input'].get('analysisRange')
+    selected = _media_range(plan)
     config = {**plan['configuration'], 'selectedSignals': plan['input']['signals']}
     if selected is not None:
         config['analysisRange'] = selected
@@ -487,7 +504,7 @@ def _validate_local_discovery(plan, saved, left, right):
         raise ValueError('Local observation scope changed')
     proof_ids = validate_media_proof(plan['source'], saved['evidence'], saved['proof'], left, right)
     require_video_coverage(left, right, saved['evidence'], proof_ids)
-    events = [_observation(value, saved['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+    events = [_observation(value, saved['evidence'], plan['source']['duration'], _media_range(plan))
               for value in saved['events']]
     validate_range_evidence([{'start': event['eventStartSeconds'], 'end': event['eventEndSeconds']} for event in events], left, right)
     for event in events:
@@ -499,7 +516,7 @@ def _validate_local_discovery(plan, saved, left, right):
 def _validated_local_response(plan, response, pack, left, right):
     if response.status == 'unknown':
         raise TrackingFailure('MODEL_RESPONSE_INVALID', '중립 국소 관측을 확정하지 못했습니다.')
-    events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+    events = [_observation(row.model_dump(), pack['evidence'], plan['source']['duration'], _media_range(plan))
               for row in response.events]
     validate_range_evidence([{'start': row['eventStartSeconds'], 'end': row['eventEndSeconds']} for row in events], left, right)
     saved = {'range': {'start': left, 'end': right}, 'evidence': pack['evidence'], 'proof': media_proof(pack), 'events': events}
@@ -510,15 +527,16 @@ def _validated_local_response(plan, response, pack, left, right):
 def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint, guard, acquire, release, model_request, audio_metadata,
                    *, window_budget=None, windows=None):
     policy = plan['configuration']['refinementPolicy']
-    if (policy['version'] not in {'fresh-local-v1', REFINEMENT_POLICY_VERSION, E4_POLICY_VERSION} or policy['maxDepth'] != 1
-            or policy['version'] in {REFINEMENT_POLICY_VERSION, E4_POLICY_VERSION} and policy.get('actionGateVersion') != 'direct-action-v1'
+    if (policy['version'] not in {'fresh-local-v1', 'fresh-local-v2', REFINEMENT_POLICY_VERSION, E4_POLICY_VERSION} or policy['maxDepth'] != 1
+            or policy['version'] == E4_POLICY_VERSION and policy.get('actionGateVersion') != 'direct-action-v1'
+            or 'actionGateVersion' in policy and policy['actionGateVersion'] != 'direct-action-v1'
             or policy['maxSeeds'] != 8 or policy['maxProposalsPerSeed'] != 4 or policy['maxVerificationEvents'] != 8
             or any(type(policy[name]) is not int for name in ('maxDepth', 'maxSeeds', 'maxProposalsPerSeed', 'maxVerificationEvents', 'targetPaddingSeconds'))
             or policy['targetPaddingSeconds'] != 1):
         raise TrackingFailure('CONFIG_CHANGED', '국소 재발견 정책을 확인하지 못했습니다.')
     children, failures = {}, []
     provider_failures = _ProviderFailures()
-    selected = plan['input'].get('analysisRange')
+    selected = _media_range(plan)
     for seed in seeds[:policy['maxSeeds']]:
         guard()
         left, right = candidate_bounds(seed['eventStartSeconds'], seed['eventEndSeconds'], plan['source']['duration'], selected)
@@ -585,11 +603,10 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
             identity_child = anchor_id(plan['source'], source_sha256, event)
             ids.append(identity_child)
             if identity_child not in children:
-                children[identity_child] = {'eventId': identity_child, **event, '_lineage': []}
-            elif event['outcomeObserved'] and not children[identity_child]['outcomeObserved']:
-                # Select one complete original observation; never synthesize a
-                # confirmed outcome from the merged parents' confidence notes.
-                children[identity_child] = {'eventId': identity_child, **event, '_lineage': children[identity_child]['_lineage']}
+                children[identity_child] = {'eventId': identity_child, **{name: event[name] for name in NEUTRAL_FIELDS},
+                                            'observations': [], '_lineage': []}
+            if event not in children[identity_child]['observations']:
+                children[identity_child]['observations'].append(event)
             child_lineage = {**lineage, 'observation': event}
             if child_lineage not in children[identity_child]['_lineage']:
                 children[identity_child]['_lineage'].append(child_lineage)
@@ -602,7 +619,7 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
 
 def _validated_action(plan, anchor, value, pack, target):
     row = DirectAction.model_validate(value)
-    _validate_event_evidence(row, pack['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+    _validate_event_evidence(row, pack['evidence'], plan['source']['duration'], _media_range(plan))
     action = {**row.model_dump(), 'observation': _text(row.observation, 1000)}
     validate_range_evidence([{'start': action['eventStartSeconds'], 'end': action['eventEndSeconds']}], *target)
     validate_target_event(action, anchor, {**pack, 'evidenceRoles': {'target': [ref['id'] for ref in pack['evidence']]}})
@@ -676,7 +693,7 @@ def _context_event(plan, response, gate, pack):
                            set(ids) & set(pack['evidenceRoles']['target']) & {row['id'] for row in pack['mediaProof']})
     return _event({**action, 'title': response.title, 'reason': response.reason,
                    'evidenceIds': sorted(set(ids) | set(action['evidenceIds']))},
-                  pack['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+                  pack['evidence'], plan['source']['duration'], _media_range(plan))
 
 
 def _validate_saved_target(plan, event, saved, candidate, target, *, store=None, source_sha256=None, guard=None,
@@ -714,7 +731,7 @@ def _validate_saved_target(plan, event, saved, candidate, target, *, store=None,
         if saved['directAction'] != gate['action'] or saved['actionId'] != gate['actionId']:
             raise ValueError('Context checkpoint changed the proven direct action')
     if saved['verifiedEvent'] is not None:
-        verified = _event(saved['verifiedEvent'], saved['evidence'], plan['source']['duration'], plan['input'].get('analysisRange'))
+        verified = _event(saved['verifiedEvent'], saved['evidence'], plan['source']['duration'], _media_range(plan))
         validate_target_event(verified, event, {'evidence': saved['evidence'], 'evidenceRoles': roles, 'mediaProof': saved['proof']})
         if direct and any(verified[field] != gate['action'][field] for field in ('eventStartSeconds', 'eventEndSeconds', 'observation')):
             raise ValueError('Context checkpoint retimed or rewrote the direct action')
@@ -752,7 +769,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                              if fresh and fresh.get('version') == E4_POLICY_VERSION else {}),
                           **({'selectedMediaVersion': SELECTED_MEDIA_VERSION} if 'analysisRange' in plan['input'] else {})})
     neutral_fingerprint = source_fingerprint(plan, source_sha256)
-    selected = plan['input'].get('analysisRange')
+    selected = _media_range(plan)
     audio_metadata, offset = _UNPREPARED_AUDIO, 0
     if selected is not None and (plan.get('transcript') and 'speech' in plan['input']['signals']
             or 'audio' in plan['configuration']['capabilities'] and {'speech', 'music'}.intersection(plan['input']['signals'])):
@@ -874,7 +891,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             except TrackingFailure as error:
                 record_failure(store, plan, 'verification.request', error, context={'candidateRange': {'start': left, 'end': right}})
                 errors_found.append(error.code)
-                if error.code in BUDGET_STOP_CODES:
+                if error.code in VERIFICATION_STOP_CODES or error.code == 'PROVIDER_REJECTED' and candidates:
                     stop_reason = error.code
                     break
                 provider_failures.record(error)

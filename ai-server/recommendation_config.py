@@ -4,11 +4,11 @@ import math
 import os
 
 from tracking_worker import TrackingFailure
-from recommendation_range import ANALYSIS_RANGE_VERSION
+from recommendation_range import ANALYSIS_RANGE_VERSION, SELECTED_MEDIA_VERSION
 
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
-REFINEMENT_POLICY_VERSION = 'fresh-local-v2'
+REFINEMENT_POLICY_VERSION = 'fresh-local-v2-observations'
 E4_POLICY_VERSION = 'fresh-local-v3'
 
 
@@ -22,7 +22,7 @@ def compatible_configuration(saved, current):
     expected = current
     if saved != current:
         if (saved.get('schemaVersion') != 1 or saved.get('promptVersion') != 'purpose-evidence-v2'
-                or any(name in saved for name in ('coverage', 'thinkingLevel', 'evaluation'))):
+                or any(name in saved for name in ('coverage', 'thinkingLevel', 'evaluation', 'refinementPolicy'))):
             return False
         expected = {name: value for name, value in current.items()
                     if name not in {'coverage', 'thinkingLevel', 'evaluation', 'evidenceVersion', 'trackEvidenceLimit',
@@ -70,7 +70,13 @@ def configuration():
         'outputUsdPerMillion': _number('RECOMMENDATION_OUTPUT_USD_PER_MILLION', .000001, 1000),
         'framesPerWindow': 12, 'audioSeconds': 20, 'deadlineSeconds': 86400,
     }
-    if 'video' in capabilities:
+    continuous = os.getenv('RECOMMENDATION_CONTINUOUS_EVENTS_ENABLED', '').lower() == 'true'
+    refinement = os.getenv('RECOMMENDATION_REFINEMENT_ENABLED', '').lower() == 'true'
+    if refinement and not continuous or continuous and 'video' not in capabilities:
+        raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '연속 사건 탐색과 실제 영상 검증 설정이 준비되지 않았습니다.')
+    if os.getenv('RECOMMENDATION_E4_ENABLED', '').lower() == 'true' and not refinement:
+        raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '관계 검증에는 실제 타깃 재관찰 프로필이 필요합니다.')
+    if continuous:
         config['promptVersion'] = 'neutral-source-events-v5'
         config['verificationPolicyVersion'] = VERIFICATION_POLICY_VERSION
         if os.getenv('RECOMMENDATION_REFINEMENT_ENABLED', '').lower() == 'true':
@@ -87,7 +93,8 @@ def configuration():
             if thinking_level not in {'low', 'medium', 'high'}:
                 raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 사고 수준 설정을 확인해 주세요.')
             config['thinkingLevel'] = thinking_level
-        config['coverage'] = {'version': 'continuous-facts-v2', 'windowSeconds': 20, 'strideSeconds': 15,
+        config['coverage'] = {'version': 'continuous-facts-v3', 'mediaClockVersion': SELECTED_MEDIA_VERSION,
+                              'windowSeconds': 20, 'strideSeconds': 15,
                               'discoveryFps': 4, 'verificationFps': 3, 'verificationTileSeconds': 15, 'candidateSeconds': 30,
                               'matchBatchEvents': 8, 'maxVerificationEvents': 8,
                               'maxCandidates': 5, 'maxVerifiedMediaBytesPerChunk': 40 * 1024 * 1024}
@@ -111,6 +118,7 @@ def readiness():
             raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '추천 서버의 모델 연결 설정이 준비되지 않았습니다.')
         return {'configured': True, 'reason': None,
                 'analysisRangeVersion': ANALYSIS_RANGE_VERSION if analysis_range_enabled() else 0,
+                'continuousEventVersion': 1 if config.get('coverage') else 0,
                 **{key: config[key] for key in ('model', 'profileVersion', 'capabilities')}}
     except TrackingFailure as error:
         return {'configured': False, 'reason': error.message, 'analysisRangeVersion': 0}

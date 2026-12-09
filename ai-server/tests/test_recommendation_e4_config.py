@@ -4,7 +4,7 @@ import uuid
 import pytest
 
 import recommendation_job as jobs
-from recommendation_config import configuration, compatible_configuration
+from recommendation_config import configuration, compatible_configuration, REFINEMENT_POLICY_VERSION
 from recommendation_scan import source_fingerprint
 from test_recommendation_compat import current
 from test_full_tracking_job import MemoryStore, source
@@ -12,7 +12,7 @@ from tracking_worker import TrackingFailure
 
 
 def test_e4_operator_flag_changes_only_private_policy_and_keeps_neutral_observations_equivalent(current,monkeypatch):
-    assert current['refinementPolicy']['version'] == 'fresh-local-v2'
+    assert current['refinementPolicy']['version'] == REFINEMENT_POLICY_VERSION
     monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
     assert new['refinementPolicy']['version'] == 'fresh-local-v3'
     assert new['refinementPolicy']['citationRepairVersion'] == 'same-av-once-v1'

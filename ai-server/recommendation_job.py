@@ -99,6 +99,15 @@ def checkpoint_for(store, plan):
     return checkpoint, version
 
 
+def _publication_recovery_pending(plan, state, checkpoint):
+    return (bool(plan['configuration'].get('coverage'))
+            and (state['state'] in {'interrupted', 'failed', 'partial'}
+                 or state['state'] == 'paused' and (state['error'] or {}).get('code') == 'RESOURCE_BUSY')
+            and any(entry.get('errorCode') == 'PROVIDER_REJECTED' for entry in checkpoint['manifest'])
+            and (state['state'] != 'partial' or not state['resultVersion']
+                 or state.get('_publishedCheckpointHash') != digest(checkpoint)))
+
+
 def _configuration_supported(plan):
     try:
         if 'analysisRange' in plan['input'] and not analysis_range_enabled():
@@ -144,7 +153,15 @@ def job_status(store, job_id):
         if published.get('evaluation', {}).get('state') in {'partial', 'unevaluated'}:
             if retryable_work(store, plan, checkpoint['sourceSha256'], candidate_pool(store, plan, checkpoint)):
                 result['resumeAllowed'] = True
-    if result['usage']['calls'] >= plan['configuration']['maxCalls'] or result['usage']['reservedUsd'] >= plan['configuration']['maxCostUsd']:
+    publication_recovery = _publication_recovery_pending(plan, state, checkpoint)
+    # A permanent generation rejection also forbids new evaluation requests.
+    # Reading a stored evaluation for publication does not contact the provider.
+    if plan['configuration'].get('coverage') and (
+            (state['error'] or {}).get('code') == 'PROVIDER_REJECTED'
+            or any(entry.get('errorCode') == 'PROVIDER_REJECTED' for entry in checkpoint['manifest'])):
+        result['resumeAllowed'] = publication_recovery
+    if not publication_recovery and (result['usage']['calls'] >= plan['configuration']['maxCalls']
+                                     or result['usage']['reservedUsd'] >= plan['configuration']['maxCostUsd']):
         result['resumeAllowed'] = False
     if not _configuration_supported(plan):
         result['resumeAllowed'] = False
@@ -173,7 +190,8 @@ def cancel_job(store, job_id):
 
 def resume_job(store, job_id):
     current = job_status(store, job_id)
-    if not current['resumeAllowed']:
+    plan = plan_for(store, job_id)
+    if not current['resumeAllowed'] or not _configuration_supported(plan):
         raise ValueError('Recommendation input, budget, or configuration is not resumable')
     store.write_json(key(job_id, 'command.json'), {'cancelRequested': False})
     update_state(store, job_id, {'state': 'queued', 'phase': 'queued', 'error': None,
@@ -255,6 +273,7 @@ def publish(store, plan, checkpoint, run_id, guard):
         # Temporal coverage is deterministic, not a quality/virality ranking.
         ordered = [ordered[round(index * (len(ordered) - 1) / max(1, target - 1))] for index in range(target)]
     state, _ = store.read_json(key(plan['id'], 'state.json'))
+    checkpoint_hash = digest(checkpoint)
     content = {'jobId': plan['id'], 'inputHash': plan['inputHash'], 'sourceSha256': checkpoint['sourceSha256'],
                'candidates': ordered,
                'emptyReason': None if ordered else '관측한 근거에서 목적·길이 조건을 충족하는 후보를 찾지 못했습니다.'}
@@ -264,6 +283,10 @@ def publish(store, plan, checkpoint, run_id, guard):
         previous = read_result(store, plan['id'], state['resultVersion'])
         if {name: value for name, value in previous.items() if name != 'resultVersion'} == content:
             guard()
+            if (plan['configuration'].get('coverage')
+                    and any(entry.get('errorCode') == 'PROVIDER_REJECTED' for entry in checkpoint['manifest'])):
+                update_state(store, plan['id'], {'_publishedCheckpointHash': checkpoint_hash},
+                             run_id=run_id, allowed={'running'})
             return
     version = state['resultVersion'] + 1
     for _ in range(50):
@@ -290,33 +313,39 @@ def publish(store, plan, checkpoint, run_id, guard):
         raise TrackingFailure('RESULT_LIMIT', '추천 결과 게시 복구 한도를 초과했습니다.')
     guard()
     update_state(store, plan['id'], {'resultVersion': version, 'candidateCount': len(ordered),
+                 '_publishedCheckpointHash': checkpoint_hash,
                  '_publishedVersions': sorted(set(state.get('_publishedVersions', []) + [version]))}, run_id=run_id, allowed={'running'})
 
 
 def run_job(store, job_id, external_guard=None, collect=None, recommend=None, evaluate=None):
     plan = plan_for(store, job_id)
+    state, _ = store.read_json(key(job_id, 'state.json'))
+    checkpoint, version = checkpoint_for(store, plan)
+    publication_recovery = _publication_recovery_pending(plan, state, checkpoint)
     current = job_status(store, job_id)
     if current['state'] == 'cancelling':
         update_state(store, job_id, {'state': 'cancelled', 'error': None}, allowed={'cancelling'})
         return job_status(store, job_id)
-    if current['state'] not in {'queued', 'running'}:
+    if current['state'] not in {'queued', 'running'} and not publication_recovery:
         return current
     if 'analysisRange' in plan['input'] and not analysis_range_enabled():
         update_state(store, job_id, {'state': 'failed', 'error': {'code': 'RECOMMENDATION_RANGE_UNSUPPORTED',
-                     'message': '이 실행기는 지정 구간 추천이 활성화되지 않았습니다.'}}, allowed=ACTIVE)
+                     'message': '이 실행기는 지정 구간 추천이 활성화되지 않았습니다.'}},
+                     allowed=ACTIVE | {'interrupted', 'partial', 'failed', 'paused'})
         return job_status(store, job_id)
     if not _configuration_supported(plan):
         update_state(store, job_id, {'state': 'failed', 'error': {'code': 'CONFIG_CHANGED',
-                     'message': '추천 설정이 변경되어 기존 작업을 실행할 수 없습니다.'}}, allowed=ACTIVE)
+                     'message': '추천 설정이 변경되어 기존 작업을 실행할 수 없습니다.'}},
+                     allowed=ACTIVE | {'interrupted', 'partial', 'failed', 'paused'})
         return job_status(store, job_id)
     collect = collect or collect_media
     recommend = recommend or generate
     run_id = str(uuid.uuid4())
     lease = Lease(store, 'recommendation:' + job_id)
     owns = False
+    checkpoint_verified = False
     deadline = time.monotonic() + plan['configuration']['deadlineSeconds']
     last_beat = 0
-    checkpoint, version = checkpoint_for(store, plan)
     old_handler = None
     generation_exhausted = False
     generation_stop = None
@@ -361,6 +390,10 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
         update_state(store, job_id, {'state': 'running', 'phase': 'evidence', 'error': None, '_runId': run_id})
         guard()
         acquire()
+        if (plan['configuration'].get('coverage')
+                and any(entry.get('errorCode') == 'PROVIDER_REJECTED' for entry in checkpoint['manifest'])
+                and store.source_sha256(plan['source'], guard) != checkpoint['sourceSha256']):
+            raise ValueError('Recommendation original fingerprint changed')
         if checkpoint['sourceSha256'] is None:
             checkpoint['sourceSha256'] = store.source_sha256(plan['source'], guard)
             for reference in (plan['transcript'], plan['tracking']):
@@ -372,31 +405,45 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
             guard()
             verified_chunks[entry['index']] = _read_chunk(store, plan, checkpoint, entry)
         guard()
+        checkpoint_verified = True
         # A durable checkpoint may have committed immediately before its public
         # progress state. Rebuild that state before skipping completed windows.
         update_state(store, job_id, {'sourceSha256': checkpoint['sourceSha256'],
                      **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
+        if plan['configuration'].get('coverage') and any(
+                chunk['errorCode'] == 'PROVIDER_REJECTED' for chunk in verified_chunks.values()):
+            raise TrackingFailure('PROVIDER_REJECTED', '공급자의 영구 거부로 중단된 후보와 처리 지점을 복원했습니다.')
         lease.release(); owns = False
         for index, start, end in analysis_windows(plan['source'], plan['input']):
             existing = next((entry for entry in checkpoint['manifest'] if entry['index'] == index), None)
             if existing and verified_chunks[index]['errorCode'] not in RETRYABLE:
                 continue
             guard()
+            error_code, stop_error = None, None
             if plan['configuration'].get('coverage'):
                 update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
                 try:
                     chunk_result = generate_chunk(store, plan, checkpoint['sourceSha256'], index, start, end, guard, acquire, release)
                 except TrackingFailure as error:
-                    if error.code in BUDGET_STOP_CODES:
+                    if error.code in BUDGET_STOP_CODES and plan['configuration'].get('evaluation'):
                         generation_exhausted = True
                         generation_stop = error.code
                         break
                     raise
                 candidates = chunk_result['candidates']
-                generation_stop = chunk_result.get('stopReason') or (chunk_result['errorCode'] if chunk_result['errorCode'] in BUDGET_STOP_CODES else None)
+                generation_stop = chunk_result.get('stopReason') or (chunk_result['errorCode']
+                                  if chunk_result['errorCode'] in BUDGET_STOP_CODES | {'INPUT_TOKEN_LIMIT'} else None)
                 error_code = generation_stop or chunk_result['errorCode']
                 observations = chunk_result['observations']
-                generation_exhausted = generation_stop is not None
+                if error_code == 'PROVIDER_REJECTED':
+                    stop_error = TrackingFailure(error_code, '공급자가 후속 검증 요청을 거부했습니다. 확인한 후보와 중단 지점을 보존했습니다.')
+                elif generation_stop is not None:
+                    if plan['configuration'].get('evaluation'):
+                        # Generation has a separate allowance; an already reserved
+                        # evaluation stage may still rate the verified candidates.
+                        generation_exhausted = True
+                    else:
+                        stop_error = TrackingFailure(error_code, '추천 입력·호출·예산 상한에 도달했습니다. 확인한 후보와 처리 지점을 보존했습니다.')
             else:
                 acquire()
                 selected = plan['input'].get('analysisRange')
@@ -415,8 +462,6 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                     validate_range_evidence([*pack['evidence'], *pack['observations']], left, right)
                 guard(); release()
                 update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
-                error_code = None
-                stop_error = None
                 try:
                     candidates = recommend(store, plan, pack, start, end, guard)
                 except TrackingFailure as error:
@@ -450,10 +495,10 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
             version = store.write_json(key(job_id, 'checkpoint.json'), next_checkpoint, expected=version)
             checkpoint = next_checkpoint
             update_state(store, job_id, {'phase': 'evidence', **checkpoint_progress(checkpoint['manifest'])}, run_id=run_id)
+            if stop_error is not None:
+                raise stop_error
             if generation_exhausted:
                 break
-            if not plan['configuration'].get('coverage') and stop_error is not None:
-                raise stop_error
         guard()
         evaluation_incomplete = False
         if plan['configuration'].get('evaluation'):
@@ -474,13 +519,23 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
     except LeaseLost:
         pass
     except TrackingFailure as error:
-        if checkpoint['manifest']:
+        if checkpoint_verified and checkpoint['manifest']:
             try:
                 publish(store, plan, checkpoint, run_id, lambda: guard(check_deadline=False))
+            except JobCancelled:
+                update_state(store, job_id, {'state': 'cancelled', 'error': None}, run_id=run_id, allowed=ACTIVE)
+                return job_status(store, job_id)
+            except (JobInterrupted, KeyboardInterrupt):
+                update_state(store, job_id, {'state': 'interrupted', 'error': {'code': 'EXECUTION_INTERRUPTED', 'message': '실행이 중단됐습니다. 저장된 지점부터 재개해 주세요.'}}, run_id=run_id, allowed=ACTIVE)
+                return job_status(store, job_id)
+            except LeaseLost:
+                return job_status(store, job_id)
             except Exception:
                 pass
         analyzed = any(entry['errorCode'] is None for entry in checkpoint['manifest'])
-        partial = (analyzed or bool(candidate_pool(store, plan, checkpoint))) if 'analysisRange' in plan['input'] else bool(checkpoint['manifest'])
+        published, _ = store.read_json(key(job_id, 'state.json'))
+        has_candidates = bool(published and published.get('candidateCount', 0) > 0)
+        partial = (analyzed or has_candidates) if 'analysisRange' in plan['input'] else bool(checkpoint['manifest'])
         terminal = 'paused' if error.code == 'RESOURCE_BUSY' else 'partial' if partial else 'failed'
         update_state(store, job_id, {'state': terminal, 'error': {'code': error.code, 'message': error.message}}, run_id=run_id, allowed=ACTIVE)
     except Exception:
