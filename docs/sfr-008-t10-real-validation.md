@@ -1,6 +1,17 @@
 # SFR-008 T10 실제 장면 탐지·목적 그룹 복원 검증
 
-2026-12-09 E13 종료 기준 기록이다. **T10은 검증 미완료다.** 로컬 제품 소스는 `7ae0d3a1a8d21989285d4e70186a51d470eac6f2`이며 아직 kjh에 전달하지 않았다. E13은 scan 전송 제한180초와 이전 결과의 평가 출처 표시를 구현·검토했다. 실제 C8은 공급자503/504 뒤 정상 cancelled/v0·후보0으로 끝났고, 골·빌드업의 기준/직접/문맥/관계·평가 의미는 **NOT TESTED**다. C8 이후 새 로그인 A·B·채택 전체의 exact 복원은 독립40검사와 원본 재생·새로고침으로 통과했고, 복원 중 count_tokens0·generate_content0을 확인했다. 이는 성공한 C 게시의 수락이 아니다. E11 C6의 잘못된 사건 승인·의미 Required1 이력은 남기며 E12/E13의 미시험을 그 해결로 표시하지 않는다. E14는 같은 코드의 한정 재시도 준비이며 이 문서 동결 시점에 실제 C9은 없다.
+**T10 완료 — 지정 경기 영상의 로컬 인증 웹·실제 Google Gemini 검증을 통과했다.** 2026-12-10 KST(실제 종료2026-12-09 UTC) 기준, 고정 A 동점골·B 선방 그룹과 A 채택을 보존한 채 C12의 같은 동점골 replay 빌드업 후보를 생성하고, 같은 C12의 전체 pool1/1·필수 pairs0/0 평가를 completed/v3로 게시했다. 실제 SDK caller∪wrapper의 정확한 birth 장벽 뒤 새 로그인에서 A/B 목적·job/v1·후보 순서·전체 근거/결과·comparisonv2·A 채택 전체와 원본 재생/reload가 exact 복원됐고 복원 중 count_tokens0·generate_content0을 확인했다. 최종 독립 QA는61개 명명 검사 PASS다.
+
+실제 C 생산·평가 코드 리비전은 `0826b046ab64493a17baebd91acbfc1ec8ccc9eb`(44모듈)이며 이 문서의 후속 커밋·최신 main과 구분한다. A/B 생성은 과거 producer66의 저장된 실제 결과다. C의 target209–218초→reference218.3–218.7초는 **같은 동점골의 REPLAY 원본 시각**이며 LIVE178–180초와 다르다. 클립198.85–228.85초 앞쪽에는 세리머니·관중 패딩도 포함된다. E19b는 새 장면 생성이나 독립 음성 청취 없이 불변 생성물에 근거한 기존 원본 검수를 재사용해 평가만 완료했다. 점수100·1위는 참고값이다. 추가57–59.75초 선방 미탐지·T08·모든 장르 품질·운영 릴리스는 완료 범위에 포함하지 않는다. [최종 독립 실제 QA](../../sfr008-t10-real-validation-20261204/e19b-independent-C12-evaluation-report.md)
+
+## 완료된 목적 그룹·원본 시각·채택 및 복원
+
+| 그룹 | 목적·고정 작업/결과 버전 | 원본 시각과 최종 확인 |
+| --- | --- | --- |
+| A | `데 브라위너 동점골` · `dcabb88d-1acb-4312-9dec-fc9e04ff3844` / v1 | LIVE178–180초(02:58–03:00) 골, 클립163.5–193.5초. 채택 `790a90bc-821b-401b-872a-af9f690427d6` 전체 객체·원본178.5초·편집기 새로고침 exact |
+| B | `쿠르투아 선방` · `742899d9-5e04-4d31-ad6b-e1637ada45fe` / v1 | 클립89.16–119.16초의 LIVE97–100초 선방, 직접106.417–107.417초 근거는 REPLAY. 원본98.5초 재생·전체 결과/근거/순서 exact. 별도57–59.75초 미탐지는 유지 |
+| C12 | `동점골 직전 빌드업` · `b0fc189d-c769-47d3-ae94-e062837a9214` / **completed v3** | 후보 `candidate-3936e85e4237d03f45765a45a4c67e676fac058279be6bad46419242e8586f0b`, 클립198.85–228.85초, target209–218초→reference218.3–218.7초는 같은 골 REPLAY. 자기 전체pool1/1·pairs0/0·평가원장/공개v3 결속 |
+| 저장 조합·복원 | comparison v2 · A/v1+B/v1 | 두 목적·job/version·후보 기본 순서·전체 결과/근거·전체 A 채택 exact. 전역SDK549쌍/1196행/947018B 및 ALL 금융25파일의 목록/bytes/SHA가 복원 전후/현재 동일, count0·generate0 |
 
 ## 리비전·전달 범위
 
@@ -17,10 +28,14 @@
 | E11 고정 코드·실제 C6 | `f1205f5c55ea6999bf94ac0d33f686ba53218d6a`, `fresh-local-v8`. completed/v1·후보0이지만 실제 수락 실패, 후속 복원·모델0 통과 |
 | E12 고정 코드·실제 C7 종료 | `37e5dcef0e56badf2daf83c0dce17237145fcfb4`, `fresh-local-v9`. native989통과/기존POSIX1제외·실행 전 품질0/NOOP. C7 cancelled/v0·후보0·의미 정확성미시험, 후속 복원·모델0 통과 |
 | E13 고정 코드·실제 C8 종료 | `7ae0d3a1a8d21989285d4e70186a51d470eac6f2`, `fresh-local-v9`. native1007통과/기존POSIX1제외·프런트253·타입/빌드·독립제품/실행물 품질0·간소화NOOP. C8 cancelled/v0·후보0·의미미시험, 후속 복원·모델0 통과 |
+| E15 통합·실제 C9 | `ba57a0a6f598e58773aa3ca9b38be6e0211327cb`: 다른 담당 kjh a705와 로컬 통합·native1486/기존skip1. C9 cancelled/v1·후보0, 후속 복원48PASS/모델0 |
+| E16 첫 typed429 중단·실제 C10/C11 | `28fb0e973bb4832639902b9053c8d5463b260748`: native1509/기존skip1. C10 partial/v1·후보0, C11 completed/v1·전체pool0. 각각 후속 복원52PASS/모델0 |
+| E18/E19b 최종 실제 C12 | **`0826b046ab64493a17baebd91acbfc1ec8ccc9eb`**: 두 파일의 bounded backtracking, native1549/기존skip1은 보강 전 테스트 실행·이후 테스트 보강 별도. E18 생성 partial/v2 뒤 E19b 평가만 재개해 **completed/v3·pool1/1·pairs0/0**, 최종 실제 QA61검사PASS/복원모델0 |
 | 이전 원격 ref 확인 | 2026-12-09 05:43 UTC(14:43 KST) readonly fetch: kjh=`4da6847f1c2870760110a3ba8f45bad187fe2914`, main=`232080c8cab7519d16d3bd9426e5f1ed4136c907` |
-| 최신 원격 관측 전달 | 2026-12-09 09:05 UTC(18:05 KST) 문서 확인 시 총괄의 새 readonly fetch 결과: origin/kjh=`a705cb8b154a6e115be4aaba11a54aed20bef835`(`refactor: SFR007 코드 정리`), main=`232080c8cab7519d16d3bd9426e5f1ed4136c907`. 로컬7ae0은 아직 통합·푸시하지 않았으며 다른 담당의 kjh 전진을 보존한다 |
+| E13 당시 원격 관측 | 2026-12-09 09:05 UTC(18:05 KST) readonly fetch: origin/kjh=`a705cb8b154a6e115be4aaba11a54aed20bef835`, main=`232080c8cab7519d16d3bd9426e5f1ed4136c907`. 당시7ae0 미통합 상태이며 이후 E15에서 kjh를 로컬 통합했다 |
+| 최종 문서 반영 전 원격 관측 | 총괄 readonly fetch: origin/kjh=`a705cb8b154a6e115be4aaba11a54aed20bef835`는 실제 producer0826의 조상, origin/main=`cdb9c55f15fcf62f192b281fea4f92f933bf3123`으로 전진. main은 읽기만 했으며 통합·푸시·배포하지 않았다. 문서 커밋·kjh 전달은 독립 문서 검토 후 별도 기록 |
 
-E6~E13의 후속 로컬 커밋을 이미 kjh에 전달한 것처럼 표시하지 않는다. E13 실제 실행 중 HEAD를 변경하지 않았고 종료·보존 후 문서를 갱신했다. 최신 승인 범위는 **지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송을 포함한 로컬 실제 AI 검증과 검증·리뷰 통과 변경의 kjh 전달**이다. 이전 전송 승인 대기는 해소됐다. main 병합·푸시, 운영/스테이징 기능 시험, Pages·Worker·Cloud Run 배포와 설정 변경은 하지 않는다. 기존 원본·채택·실패·작업·감사·예산을 보존한다.
+실제 실행 코드는 최종 producer0826에 고정했고 실행 중 HEAD를 바꾸지 않았다. 아직 후속 코드·문서를 kjh에 전달한 것으로 표시하지 않는다. 최종 문서 커밋 SHA는 총괄 커밋 뒤 기록하며 자기 SHA를 미리 만들지 않는다. 최신 승인 범위는 지정 MP4·파생 영상/음성/근거의 기존 Google Gemini API 전송을 포함한 로컬 실제 검증과 검토 통과 변경의 **kjh만 커밋·푸시**다. main 병합·푸시, 운영/스테이징·원격 앱 기능 시험, Pages·Worker·Cloud Run 배포와 설정 변경은 하지 않는다. 현재 배포·API 서비스 실행은 없으며 기존 원본·채택·실패·SDK·감사·예산을 보존한다.
 
 ## 고정 원본·환경
 
@@ -38,7 +53,9 @@ E6~E13의 후속 로컬 커밋을 이미 kjh에 전달한 것처럼 표시하지
 
 생성 목적에는 QA 정답 시각을 주입하지 않는다. 원본 시각 확인은 생성 후 결과 검수이며 사용자가 사전에 정답을 입력해야 하는 서비스 기능이 아니다. 특정 영상·선수·종목의 고정 시각 분기도 추가하지 않았다.
 
-## 실패 분석과 수정 이력
+## 과거 실패 분석과 수정 이력
+
+아래 E4~E13의 미완료·실패·당시 예정 상태는 각 실행 시점의 이력이다. 현재 T10 완료는 문서 앞의 목적 그룹 표와 뒤의 E19b 최종 평가·장벽·복원 근거를 기준으로 한다. 과거 의미 오인·공급자 오류·native 증거 한계를 소급 통과시키지 않는다.
 
 Agent Skills 계획과 **일반 Council FULL** 검토 후 Agency AI Engineer·Code Reviewer·Minimal Change Engineer·Evidence Collector를 적용했다. E4 Council은 Karpathy·Ada·Sutskever 심의와 별도 의장 판정으로 `STRUCTURED_BOUND`를 선택했다. 가중 득표 2.625/3.5·중대 반대0이었다. 계획·코드 품질 승인은 실제 장면 수락과 구분한다.
 
@@ -206,7 +223,7 @@ C8 `c5bffffb-da29-49d6-80c1-b7c6691edf58`은2026-12-09 08:20:28.155709 UTC(17:20
 
 원본 직접 검수에서 City는 적흑색·Real은 흰색이며 파란 유니폼 쿠르투아의 다이빙·178초 골과 직전 연속 공격을 확인했다. B97–100초 실제 선방과106초 리플레이도 별도 원본 contact sheet로 확인했다. QA시각을 생성 입력에 주입하지 않았으며 추가57–59.75초 미탐지는 남긴다. 정상 STOP08:48:24.756 UTC·EXIT08:49:03.876 UTC·controller exit0 후 실행82파일·AI소스44 ZIP·프런트빌드14 ZIP·SQLite RO backup·사실캐시7파일을 `e13-source7ae0-preserved`에 보존했다. phase SHA는 `c43215c95c05339f204c85182806d87b5cd0b0971bf7eaa145fae4c847c89dd3`다.
 
-## 다음 재시도 조건 — E14 미실행
+## E14 준비 당시의 재시도 조건 — 과거 기록
 
 `tasks/sfr-008-e14-retry.md`는 기존 `WAIT_PROVIDER` 분기의 동일 코드 한정 재시도 기록이다. 새e14에는 검토 완료한v2의17소스 경로만 재바인딩하며 profile 바이트·조건·정책·상한을 유지한다. 옛 state/claim/capture/PID/birth/plan/manifest/log를 복사하지 않고 실제 시작에서 관측한 새 identity만 사용한다. 독립 delta 리뷰와 새 manifest/plan 전에 실제 실행하지 않는다. 시작 목표09:20 UTC(18:20 KST) 이후는 예정 선택이며 예약 자동화나 실행 완료가 아니다. 이 문서 동결 시점에 실제C9은 없다.
 
@@ -269,4 +286,62 @@ E4 최초 RUN은 지정 MP4·파생 영상/음성/근거의 구체적인 Google 
 - `e13-independent-C8-report.md`, `e13-independent-C8-restore-check-v2.json`, `e13-independent-C8-original-163-181-contact.jpg`, `e13-independent-C8-B-live-replay-96-110-contact.jpg`, `e13-phase-preservation.json`: 실제 공급자 오류·취소·의미미시험, 기존A/B/채택 복원40검사·모델0·7창/15사실·정상종료 보존.
 - `tasks/sfr-008-e14-retry.md`: 동일 코드·동일 프로필의 다음 한정 재시도 조건. 실제C9·예약 자동화·T10 완료 근거는 아니다.
 
-다음 실제 실행은 E14 조건·독립 delta 리뷰·새 실행 결속을 통과한 뒤에만 진행한다. 실제C의 비어 있지 않은 정상 게시·전체평가·물리 동작·모든 문맥 조건·골 직전 인과를 원본AV로 독립 수락하고, 그 뒤 native idle·새 로그인·A/B/채택 재생과 전체SDK·예약 파일0변화를 다시 확인해야 한다. 공급자 실패·불일치·unknown·partial·평가/예산 부족이면 복원PASS와 별개로 T10을 미완료로 유지한다. 최종 전달은 이 상태를 정확히 기록해 `kjh`에만 수행하고 main·배포는 진행하지 않는다.
+위 E14의 “다음 실행”과 잔여54SDK는 당시 준비 기록이다. 이후 실행·최종 수락은 아래 E15~E19b 종료 기록을 기준으로 한다. 현재 남은 단계는 독립 문서 정확성 검토와 총괄의 skip-flags 문서 커밋·kjh 정상 푸시 확인이다. 새 실제 시험·main 통합·배포 계획은 없다.
+
+## E15~E17 실제 실행의 과거 종료 기록
+
+E15 producer `ba57a0a6f598e58773aa3ca9b38be6e0211327cb`는 다른 담당 kjh a705와 로컬 통합한 코드다. 일반 refinement v2-observations·v3/clock5·명시 continuous opt-in·영구 거부 게시 복구와 기존 E4 private9·실제 context AV·dense ID·별도 기준 창·scan180을 보존했다. native1486통과/기존skip1·268.07초는 새 통합 실행이고 변경 없는 프런트253·타입/빌드·backend116은 이전 근거다. 실제 C9 `a88cb946-c034-4d2e-873b-0a0ae8a19334`는3.6/v1/LOW, source fingerprint80319bf…의18창/39사실을 저장했으나 cancelled/v1·후보0·평가SDK0이었다. SDK70=count35성공+generate21성공/14오류(503×2·504×1·429×11), 예약2.625 USD다. C9 뒤 복원48PASS·SDK407쌍/738498B·금융22 불변·모델0은 별도 통과했다. QA SHA `7354967218c6ca08fe8472c1e8749544cad243af30715927027f21ba0b060232`, phase `3afca8655f514da03c1f6aa77ee6f1365c21ea1df98c797103dce79d0023f39a`에 보존했다.
+
+E16 producer `28fb0e973bb4832639902b9053c8d5463b260748`는 실제 SDK typed429 뒤 정상 실행을 checkpoint·중단하고 추가 chunk/evaluation으로 넘어가지 않게 했다. native1509/기존skip1·259.97초, 독립제품221/변이7·하네스73Python/48JS/15PS/변이7·Critical0/Required0·간소화NOOP다. 실제 C10 `fae970bc-276c-4733-87c2-cf264168df2a`는 동일3.6/v3의18창을 자연 재사용했지만 partial/v1·후보0·평가SDK0이었다. SDK12=count6성공+generate1성공/429×5·예약0.45 USD이며5worker 모두 첫429 뒤 같은 실행의 새SDK0, 네 재개 대기63.758326/121.998996/242.718847/242.669823초를 확인했다. 뒤 복원52PASS·SDK419쌍/787287B·금융23 불변·모델0이다. QA SHA `2d0974c3440b26f9177af613f6a7b7bd9808bd33c03b749ff34d4bc9df2b86d9`, phase `b23b8c1da281a1632a01e4885fb5deffaa4cacf19d40516a0c8918e0576697f8`. global cooldown·crash 재전달·stale 자동POST와 명시수동재개의 원자적 구별을 해결했다고 주장하지 않는다.
+
+E17 C11 `d64b3585-9283-404d-aa73-3cbe7c2e2331`은 같은 producer28fb에서3.5/v1/thinking 생략·새 source4fb96ef…의cold18창/28사실로 실행했다. SDK72=count36성공+generate32성공/503×4·예약1.296 USD, 정상재개1회 뒤 completed/v1이지만 authoritative 전체pool0·평가SDK0이었다. 중립178초 관측은 골을 세리머니로 오인했고 첫 reference119–121초는 수비수에게 막힌 슛을 득점으로 승인했다. 그 reference의 target 소진 후 다른 reference를 시도하지 않은 일반 제어 공백도 별도로 확인했다. 의미 오인과 조기 종료는 같은 문제가 아니다. 뒤 복원52PASS·SDK491쌍/847327B·금융24 불변·모델0, 정상 STOP12:15:20.9326571 UTC/EXIT12:15:32.359588 UTC였다. QA SHA `807a4e830ea8eba3c2c3a1f745311adfe9b79e0226b3d1b2cafcff0c2cc25591`, phase `40e697134dc8b74900786cec4c3d2cc98fe0af8fb71a778e5b6a525eb946bf09`다. C11을 성공으로 재라벨하지 않는다.
+
+## E18 제한된 reference 재탐색·검사와 실제 C12 생성
+
+일반 Council FULL3라운드·별도 의장은 BACKTRACK_FINITE를3.5/3.5로 조건부 채택했다(판정 SHA `5709b02295ccfef11f34f110af46341079975f998481781dd0b12228a325723b`). 제품 변경은 temporal 소스와 직접 회귀 테스트 두 파일이며 최종 producer0826에 고정했다. 첫 reference의 target 및 최종 relation을 거친 명시적 빈 후보집합일 때만 다음 reference로 이동하고 첫 완전한 nonempty 집합에서 종료한다. 서로 다른 reference 후보를 합치지 않고 reference별 pending/visited/derived를 분리하되 공유 WindowBudget·전체 verification8·기존 SDK 상한을 유지한다. 예외·반환 오류·typed429·취소·예산·unknown을 정상 음성으로 바꾸지 않는다. media 보존→winner CAS/proof 일치→후보 노출 순서를 검증했다.
+
+소스 SHA `31a7e9ff8069804fcf2bf3156225b7cb30fb88ed6fe35e5eb58ddc79187e16e2`, 보강 테스트 SHA `2cba8ff55fd28e9f10a5e0312646e2ae8a4596aecd8fd4d3c76908ecac08068e`다. purpose-private 양쪽 식별자에 `complete-reference-backtrack-v1`을 넣고 기존 pointer/cache와 격리했다. 중립 지시·clock/범위·source fingerprint는 그대로여서18창을 자연 warm reuse했다. 정답 시각·선수/종목별 예외·상한 확장·수동 cache 재라벨은 없다.
+
+검사 수치는 서로 다른 단계로 보존한다. root 전체 **1549통과/기존POSIX1skip·269.52초**(로그 SHA `4b7403c9018d805e51e79c54e12f597646511a83f15a8b29e3a67490cc3712df`)는 보강 전 테스트4dd359…로 실행했다. 이후 작성자81·독립 관련861·최종보강46(40+독립probe6)·변이8/8 검출·원복과 간소화NOOP 후40통과는 별도 근거이며 합산하지 않는다. Required 테스트 공백1건은 오류 뒤 추가 gateway 호출을 놓친 assertion을 보강해 해소했고 제품 source guard는 바뀌지 않았다. 독립 코드 Critical0/Required0 MD SHA `d2167157951915407f8c922ee071374b5fb3f69ffdba22d51b13f438592553f4`. 첫 root1411통과/139skip 환경 경로 문제와 독립850통과/11실패의 locale/native fixture 환경 로그는 보존하며 최종 제품 회귀로 주장하지 않는다. E18 하네스 독립87Python/48JS/16PS·변이4·품질0/NOOP는 별도다(MD SHA `d646d81db33cdbda9e52f0905a21e235fd09bb84b3f22922f5520083821fec5a`).
+
+C12는13:30:10.715051 UTC에 생성됐고 실제 inputHash는 `2e8ca42ce92fd25f98059c1aff4387a2d09cca546912e551ff603c2365d202e1`이다. 첫 reference117–121초 양성 뒤 target105–109초 non_match·추가87–117초의 새target0에서 다음 reference218.3–218.7초로 이동했다. target209–218초의 direct/context와 relation match 후 후보3936…를 생성했고 최종 pointer/proof·실제AV10block도 같은 두 번째 reference에 결속됐다. 독립 원본 대조는 같은 골의 replay 빌드업 인과를 확인했다. clip198.85–228.85초 앞쪽 세리머니·관중 패딩과 LIVE178–180초는 구분한다.
+
+E18 종료 시 C12는 generation checkpoint1/1·failedRanges[]·fullpool1이지만 **partial/v2·평가0/1**이었다. 평가 identity `522ff617bd9a1452d5f40e00bd0e86e259c90b36f571b7ed2c97be3234f6aea9`, requiredPairs[]는 맞으나 평가원장이 없고 call56 `evaluation.provider503`이었다. 총56SDK=count28성공+generate21성공/503×7·job예약1.008 USD·일336/예약8.349 USD다. 복원52PASS·SDK547쌍/919760B·ALL금융25 전후/현재불변·모델0은 기록된 execution wrapper inventory 범위에서 통과했다. SDK child31828의 birth별 개별조회 행은 없으므로 모든 SDK caller의 종료를 개별 증명한 것으로 확대하지 않는다. E19b의 새 장벽으로 이 과거 한계를 소급 보정하지 않는다.
+
+정상 STOP13:50:11.7320724 UTC/EXIT13:50:25.2148727 UTC 후 E18 phase `8ac7ff84a29fad1586c47315469e8edb4b2242f047abad5f10c65f07120c27a1`에 archive264·AI44 ZIP·C12job73/media32/proof24·v1/v2를 보존했다. phase의 보호1176개와 phase자체를 포함한 다음 보호1177개는 다르다. QA MD SHA `355ba79b1e990978a2cabdb95fb47c374cce5309ab0e345ee168c5379f4597ea`, JSON `d2a12df91fa2a9e5513e188e951d9990aa6a03883ec19243f6ffc5f360a414c8`. 생성 의미 PASS와 당시 평가 미완료를 각각 남긴다.
+
+## 원 E19 pre-POST 실패·보존 목록 정정 — 과거 사실
+
+일반 Council은 같은 C12의 평가만 한 세션에서 끝내는 FINISH_EXISTING_EVAL을3.5/3.5로 조건부 승인했다(판정 SHA `13f244200300c910657d51c8d8e0a2c14675569fca996ef79f069e2c12c1fe72`). 원 E19는15:40:30.588 UTC claim 뒤 native Node UTF-8 JSON을 PowerShell CP949로 읽어 한글 경로의 JSON escape가 깨졌고15:40:37.702 UTC에 브라우저가 닫혔다. **새jobPOST0·resumePOST0·새SDK0**이며 공급자/모델 실패가 아니다. claim은 세션 확보이지 모델/POST 시도가 아니다. 실제 평가와 fresh 복원도 미실행이다.
+
+증가한 원문은 API hook1행뿐이다. SDK927069B/1190행/547쌍 SHA `7d473932560c456da672d18fb37e84aca96fcebad441292845c54134e9921b28`, ALL금융25·cache80·C12job73·생성불변62·source44가 같았다. root의 명시UTF-8 context에서 같은 원helper CheckOnly는15:42:46.3549657 UTC에 API15052 양성·wrapper23종료·caller0·queue0·pending0으로 통과했다. 이것은 안전한 종료 확인이며 평가 뒤 caller union/fresh복원 성공이 아니다. STOP15:42:59.5651657 UTC/EXIT15:43:10.9916855 UTC·exec13053 exit0·수동kill0이다. 원QA MD `71b0be7cb16d440ea73a559ae9643b607f1889a225e751292d6a2726dbd8b749`, JSON `8cfd881043bed3dac240fe2360cf75dc66a9f8e045d5b030a1bfa5069f8ca911`을 보존했다. E19의 초기 코드 리뷰가 실제 CP949 wire 경계를 놓친 사실도 남긴다.
+
+원 phase `eb8c974c5cb032ba201af11a757e61a531ba48717ce264813226ad79868a236e`는 변경하지 않았다. SQLite 연결을 inventory 전에 명시close하지 않아 처음 archive309/보호1608(+phase1) 선언에 임시backup-shm32768B·빈wal0B가 포함됐고 process 종료 뒤 자동삭제됐다. 다른1606선언파일과 원phase는 exact, 본backup315392B/SHA `170f76f43acb06b6961f668dec47d2bd648fe4b47c21df1c70c1e9cb6ff810ea`는 같고 read-only immutable integrity OK다. 임시파일은 재생성하지 않았다.
+
+교정 JSON `bcc47d7eb43a4a88cfd21830e7cca82177e192cc30cc3360b8552c00ba82c847`과 canonical phase `2bf985a1be701d0ab1a35ed89142415c4763a6f9a32002299c1539e5c1c827f0`는 별도다. 현재 archive307, 임시2개를 빼고 원phase+correction을 더한1608개+canonical1=1609개로 **이전1609와 구성이다르다**. 이전1609개가 모두 보존됐다고 주장하지 않는다. 회계·C12·SDK·원본은 영향이 없다.
+
+## E19b 최소 인코딩 교정·독립 리뷰·실제 평가 완료
+
+비참여 범위 감사 MD `f91dde648a9ab8e95dcc412d7429d054ed415fdf3111ca65d1106a4f5098fa00`는 새표결/공급자세션 확대 없이 기존 Council의 code-review 교정 범위임을 확인했다. 새source28(local27+router1) freeze `05d5a70f3989effec16a8d49cf6198dc8c1fd614d3312c2ff5ee242033d9fff9`에서 verifier 프로세스의 Console.OutputEncoding/$OutputEncoding UTF-8 두 줄을 명시했다. 제품44·policy·snapshot·profile·SDK 사전차단·browser는 byte동일이며 시스템codepage/registry/Google설정은 바꾸지 않았다. predecessor는 canonical2bf+originaleb8+correctionbcc·oldPOST0/SDK0·원prefix와 정상 새tail/state/budget 변화를 결속한다. E19+E19b 누적4POST/추가8SDK·기존job120/eval30/day400/10과55분을 유지한다.
+
+실제 outerNode→강제CP949 NoProfile PowerShell→realNode UTF-8 JSON→ConvertFrom-Json→outerNode 회귀는 원본ASCII PASS/한글FAIL, 수정후2PASS, 두줄제거 변이에서한글FAIL이었다. 작성자168Python/31.30초(`author-python-v2.log`)·JS49·PS17+9와 독립 영향35Python/49JS/17PS·새변이7/7을 구분한다. byte동일한 기존E19 핵심과10변이는 재사용 근거이며 새실행으로 세지 않는다. 독립 Critical0/Required0·별도간소화NOOP 후27재검증, MD SHA `f6fc9e0b19953c437d678ed77b43e43f927076e8c1f176b066dd9bf3bfe7b94e`, JSON `f67ad512ba0b756a69652c85967bec242d51373c416ab21a2feb7677cbc6de35`다.
+
+최종 preparation SHA `84600757496170df523e5c80ff361f7dedc1648c92d07371d4dabad9877c680f`, manifest `876bc17f1004b4ad9855508a2ff23e9bfdf5d7e95943743e687d0f81f8b7a078`, run-plan `d9d19dc60e6c451b7b68c599619cf8e462079d7c88f792d3432e2b1306cfc268`에 실제source0826/44와 같은C12/input/evalidentity를 고정했다.16:22:25.977 UTC의 실제 CP949 사전점검은 API3276/FILETIME134413068531405521·모델0·served14assets/source44를 확인했고16:22:45.008 UTC 새claim보다 먼저였다. 원claim/capture를 연장하거나 덮어쓰지 않았다.
+
+정상 resume POST는 **16:23:00.698 UTC 1건**, 새job0·새추천POST0·retry0이다. 추가count1+generate1은 모두 **category=evaluation**이며 생성 목적SDK0이다. 평가도 generate_content를 쓰므로 method명만으로 목적을 판정하지 않고 실제 guard·category·job/input/evalidentity·run/runner/slot/callId와 불변생성62파일을 함께 검사했다. 기존source/localcache80·chunk/pool/proof/media·oldv1/v2는 그대로다.
+
+같은 C12는 **16:23:20.414297 UTC completed/v3**가 됐다. 전체pool1의 후보3936…가 평가원장과 공개v3에 정확히 연결되고 coverage total1/evaluated1/unevaluated0·필수pairs0/0·truncated=false·judgments[]·completedBatches[0]이다. 후보가1개라 pair0이 정상이며 pair평가 누락을 숨긴 것이 아니다. score100·rank1은 참고값이다. 원장rawSHA `623aa5780aba21c425d105bd1cfea07a8ac61627f8d47edecf36c35292c0779b`, v3rawSHA `d05d81889f356c7d128f88a11fa1c53db87e74b49c38fd74613987d19ffdbe17`를 보존했다. E19b에서 새장면/독립음성을 검수했다고 하지 않고 불변후보·AV·원본시각에 결속한 E18의 같은replay 검수를 재사용했다.
+
+job56→58/eval2→4/day336→338, job예약 **1.0440000000000005 USD**, 일예약 **8.38499999999998 USD**다. 기존오류·예약·단가를 reset/refund/reprice하지 않았다. 이 금액은 내부보수예약이며 실제Google청구·무료잔여·요금제상태 증거가 아니다.
+
+## 최종 native 장벽·fresh 복원0·정상 종료 및 보존
+
+새SDK caller12912/birth134413069808284161과 parent wrapper15568/birth134413069807830010의 정수FILETIME·parent/session/manifest·run/runner/slot/callId를 begin/terminal과 대조했다. **16:23:44.2969125 UTC** nativeproof는 caller∪wrapper∪저장identity24개가 종료됐고 API3276/birth134413068531405521은 양성·queue0·SDK549쌍/pending0임을 확인했다. 조회거부/누락birth를 종료로 취급하지 않았고 신뢰할다른birth의PID재사용만 원래identity종료로 판단했다. 이새증거는 E18caller31828누락을 소급보정하지 않는다.
+
+이 장벽 뒤 새로그인 복원이 **16:23:52.4685739 UTC**에 닫혔다. A/B/v1의 전체공개결과hash는 A `49ac936dab39e06a10d1c35d31ff7c4dc2e80ea04d226a6a5d3ca9bbab0b4cc3`, B `1e296ed9d8f9fa03799efbd48bdd19c96ba34ee47ca7f504af72761ec3ff1c4c`로 같다. 목적·job/version·후보기본순서·전체근거·comparisonv2·A채택790a…전체SQLite객체와활성clip, B98.5/A178.5 및reload의sourceURL/version/metadata를 exact대조했다. 원A/B생성은 producer66의역사적결과이며 새모델 재계산이 아니다.
+
+추천GET22·추가POST0, 복원전/후/현재 rawSDK **947018B/1196행/549begin=549terminal/pending0**, SHA `c7e398dcd5db9ec2e71a5c4915a413c7b68e86cf0cdcce7d73c4e2d198c11b52`와 동적 **ALL금융25파일 목록/bytes/SHA**가 같다. 복원count_tokens0·generate_content0이다. 독립 **61named checks PASS**와 실제화면/버전별결과/readonlySQLite/재생metadata/원문을 함께 근거로 쓴다. 이전사진과reload의완전pixel동일을 주장하지 않으며 persist된전체객체·재생을 대조했다.
+
+정상 STOP **16:24:39.9182109 UTC**·EXIT **16:24:52.9024700 UTC**·nativeexec32045 exit0, closure-native의소유identity29종료·portsclosed로 실제API서비스가남지않았다. finalphase는606633B/SHA `cb623909ae0209e540ad5a260da879ba44bb5a0837948a2434e7a0ace6d1d812`, archive `e19b-source0826-preserved`311파일·현재job75·AI44ZIP·source/SDK/caches/finances·SQLite315392B/SHA `80e99eb8d7178d63576c2410496c7843b07deefd5b1129f1f20930d91153b8d8`다. SQLite연결을 inventory전에 명시close했고 임시sidecar0이다. 보호2044+phase1=2045개를 Pythonprocess종료 뒤 별도검증에서모두exact로 확인했고 AI ZIP44도대조했다. [종료 후 재검증](../../sfr008-t10-real-validation-20261204/e19b-postclose-preservation-verification.json) SHA `7c7e33bc982c493ef004c48b77d742e8a89d674763ada0a7e7e5e28f23cc6fe5`다. QA MD SHA `085c537b492fe18104a48fe77b97250444eb63394b617f21dfb165ff5cb3fbb8`, JSON `0de8914c189f28c69310d81b952bc78e9ae2aa71a64246d2deff9abf3fc0e58f`를보존했다.
+
+**지정사례의 T10/E4-06 실제수락은 완료다.** 기존실패·추가57초선방미탐지·T08/모든장르품질·운영/모바일/테마전수QA는해당완료와구분한다. 남은전달은 독립문서검토뒤총괄의 `[CF-Pages-Skip] [skip ci]` 문서커밋과kjh정상push확인뿐이다. 실제producer0826·후속문서commit·읽기전용main cdb9를구분하며 main/운영배포·새원격기능시험은진행하지않는다.
