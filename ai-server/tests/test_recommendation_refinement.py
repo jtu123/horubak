@@ -10,6 +10,7 @@ import pytest
 import recommendation_scan as scan
 import recommendation_refinement as refinement
 from full_tracking_job import digest
+from recommendation_config import REFINEMENT_POLICY_VERSION
 from recommendation_evaluation_media import load_media
 from test_full_tracking_job import MemoryStore, source
 from test_recommendation_scan import event_payload, matched_response, observation_payload
@@ -222,7 +223,7 @@ def test_each_outer_has_seed_and_final_limits_and_fresh_discovery_has_one_depth(
     assert lineage and all(row['depth'] == 1 for row in lineage)
 
 
-@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'])
 def test_fresh_final_budget_stop_preserves_already_verified_candidates(monkeypatch, code):
     store, plan, _, acquire, release = setup(monkeypatch)
     calls, attempts = [], 0
@@ -255,12 +256,15 @@ def test_target_context_combined_bytes_and_conflicting_roles_are_rejected(monkey
 
 
 @pytest.mark.parametrize('stage', ['neutral', 'target'])
-def test_actual_sdk_neutral_discovery_and_target_have_separate_roles_without_generated_answers(monkeypatch, stage):
+@pytest.mark.parametrize('container_clock', [False, True])
+def test_actual_sdk_neutral_discovery_and_target_have_separate_roles_without_generated_answers(monkeypatch, stage, container_clock):
     import httpx
     from google import genai
     from test_recommendation_contract import config as budget_config
     store, plan, _, acquire, release = setup(monkeypatch)
     plan['configuration'].update(budget_config(), model='offline-refinement-model')
+    if container_clock:
+        plan['configuration']['coverage']['mediaClockVersion'] = scan.SELECTED_MEDIA_VERSION
     requests = []
     def respond(request):
         body = json.loads(request.content)
@@ -301,7 +305,7 @@ def test_actual_sdk_neutral_discovery_and_target_have_separate_roles_without_gen
 
 def test_operator_opt_in_is_a_deployment_boundary_and_does_not_change_neutral_fingerprint(operator_configuration, monkeypatch):
     from recommendation_config import configuration
-    assert operator_configuration['refinementPolicy'] == {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
+    assert operator_configuration['refinementPolicy'] == {**policy(), 'version': REFINEMENT_POLICY_VERSION, 'actionGateVersion': 'direct-action-v1'}
     monkeypatch.delenv('RECOMMENDATION_REFINEMENT_ENABLED')
     original = configuration()
     assert 'refinementPolicy' not in original
@@ -574,7 +578,7 @@ def test_canonical_child_uses_an_original_observed_variant_in_either_parent_orde
             rows = args[5]['observations']
             matcher_saw.extend(copy.deepcopy(rows))
             return scan.MatchResponse(matches=[{'eventId': row['eventId'], 'relevance': 100}
-                                              for row in rows if row['outcomeObserved']])
+                                              for row in rows if any(item['outcomeObserved'] for item in row['observations'])])
         response = base(*args)
         if args[3] is refinement.LocalDiscoveryResponse:
             index = 0 if args[5]['scanRange']['start'] == 167 else 1
@@ -585,9 +589,10 @@ def test_canonical_child_uses_an_original_observed_variant_in_either_parent_orde
         return response
     result = run(store, plan, acquire, release, request)
     assert result['errorCode'] is None and len(result['candidates']) == 1
-    assert len(matcher_saw) == 1 and matcher_saw[0]['outcomeObserved'] is True
-    selected = {name: value for name, value in matcher_saw[0].items() if name != 'eventId'}
-    assert selected == next(row for row in originals if row['outcomeObserved'])
+    assert len(matcher_saw) == 1
+    assert not {'outcomeObserved', 'uncertainty', 'evidenceIds'}.intersection(matcher_saw[0])
+    assert sorted(matcher_saw[0]['observations'], key=digest) == sorted(originals, key=digest)
+    assert any(row['outcomeObserved'] for row in matcher_saw[0]['observations'])
     assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 1
     saved = next(value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key)
     assert {row['observation']['outcomeObserved'] for row in saved['lineage']} == {False, True}
@@ -596,7 +601,7 @@ def test_canonical_child_uses_an_original_observed_variant_in_either_parent_orde
 
 def gated_setup(monkeypatch, **kwargs):
     values = setup(monkeypatch, **kwargs)
-    values[1]['configuration']['refinementPolicy'] = {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
+    values[1]['configuration']['refinementPolicy'] = {**policy(), 'version': REFINEMENT_POLICY_VERSION, 'actionGateVersion': 'direct-action-v1'}
     return values
 
 
@@ -756,7 +761,7 @@ def test_new_action_policy_reuses_unchanged_neutral_local_facts_without_rewritin
     old_records = {key: copy.deepcopy(value) for key, value in store.objects.items()}
     new = copy.deepcopy(legacy)
     new.update(id=str(uuid.uuid4()), inputHash='c' * 64)
-    new['configuration']['refinementPolicy'] = {**policy(), 'version': 'fresh-local-v2', 'actionGateVersion': 'direct-action-v1'}
+    new['configuration']['refinementPolicy'] = {**policy(), 'version': REFINEMENT_POLICY_VERSION, 'actionGateVersion': 'direct-action-v1'}
     before = len(calls)
     assert run(store, new, acquire, release, request)['candidates']
     assert all(row['schema'] not in {scan.ScanResponse, refinement.LocalDiscoveryResponse} for row in calls[before:])
@@ -835,7 +840,7 @@ def test_direct_request_rejects_contextual_input_before_sdk_or_budget(monkeypatc
 
 
 @pytest.mark.parametrize('phase', ['action', 'context'])
-@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'])
 def test_gated_budget_stops_keep_prior_direct_and_context_verified_candidate(monkeypatch, phase, code):
     store, plan, _, acquire, release = gated_setup(monkeypatch)
     calls, attempts = [], 0
@@ -939,3 +944,27 @@ def test_cached_context_is_bound_to_the_exact_gate_media_and_keeps_every_action_
     assert len(calls) == before
     assert store.objects[gate_key] == gate_snapshot
     assert all(store.objects[key] == snapshot for key, snapshot in block_snapshots.items())
+
+
+def test_new_nonoverlapping_child_has_parent_lineage_and_complete_candidate_media_proof(monkeypatch):
+    store, plan, locks, acquire, release = setup(monkeypatch)
+    calls = []
+    result = run(store, plan, acquire, release, program(calls, [(180, 184), (181, 183)], [(174, 177)]))
+    assert result['errorCode'] is None and len(result['candidates']) == 1
+    assert sum(row['schema'] is refinement.LocalDiscoveryResponse for row in calls) == 1
+    assert sum(row['schema'] is refinement.TargetVerificationResponse for row in calls) == 1
+    target = next(row for row in calls if row['schema'] is refinement.TargetVerificationResponse)
+    assert target['extra']['anchorRange'] == {'start': 174, 'end': 177}
+    saved = [value[0]['value'] for key, value in store.objects.items() if '/target-verified-' in key][0]
+    assert len(saved['lineage']) >= 2 and all(row['depth'] == 1 for row in saved['lineage'])
+    assert all(row['parentRange'][0] >= 180 for row in saved['lineage'])
+    assert saved['targetRange'] == [173, 178]
+    context_video = {ref['id'] for ref in saved['evidence'] if ref['id'].startswith('video-')
+                     and ref['id'] in saved['evidenceRoles']['context']}
+    proof_ids = refinement.validate_media_proof(plan['source'], saved['evidence'], saved['proof'], *saved['candidateRange'])
+    assert context_video <= proof_ids
+    assert not result.get('evaluationMedia')
+    assert context_video <= {row['id'] for row in result['candidates'][0]['evidence']}
+    refinement.require_video_coverage(*saved['targetRange'], saved['evidence'], set(saved['evidenceRoles']['target']) & proof_ids)
+    refinement.require_video_coverage(*saved['candidateRange'], saved['evidence'], context_video & proof_ids)
+    assert not locks['held']

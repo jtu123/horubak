@@ -418,7 +418,8 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
                     media.extend(preserve_media(store, plan, source_sha, pack, [candidate], guard))
     except TrackingFailure as error:
         record_failure(store, plan, 'temporal.request', error)
-        if error.code in engine.BUDGET_STOP_CODES:
+        if (error.code in engine.BUDGET_STOP_CODES
+                or candidates and error.code in {'INPUT_TOKEN_LIMIT', 'PROVIDER_REJECTED'}):
             stop_reason = error.code
         elif error.code in {'CONFIG_CHANGED', 'PROVIDER_REJECTED', 'INPUT_TOKEN_LIMIT'}:
             raise

@@ -534,7 +534,7 @@ def test_mixed_valid_and_outside_observations_record_raw_failure_without_clampin
                    for key, value in store.objects.items() if key.startswith('source-events/'))
 
 
-@pytest.mark.parametrize('budget_code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'])
+@pytest.mark.parametrize('budget_code', ['GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED', 'INPUT_TOKEN_LIMIT'])
 @pytest.mark.parametrize('earlier_invalid', [False, True])
 def test_every_late_budget_stop_preserves_verified_candidate_and_prioritizes_stop_reason(monkeypatch, budget_code, earlier_invalid):
     from tracking_worker import TrackingFailure
@@ -559,3 +559,23 @@ def test_every_late_budget_stop_preserves_verified_candidate_and_prioritizes_sto
                                  acquire, release, request)
     assert len(result['candidates']) == 1 and len(checked) == 2
     assert result['errorCode'] == result['stopReason'] == budget_code
+
+
+@pytest.mark.parametrize('stage', ['ScanResponse', 'MatchResponse'])
+def test_input_token_limit_before_verification_stops_immediately(monkeypatch, stage):
+    from tracking_worker import TrackingFailure
+    scan, store, plan, locks, acquire, release = scan_fixture(monkeypatch)
+    failed = []
+    def request(store, plan, pack, schema, instruction, extra, fps, guard):
+        if schema.__name__ == stage:
+            failed.append(stage)
+            raise TrackingFailure('INPUT_TOKEN_LIMIT', '현재 입력 토큰 상한')
+        if schema is scan.ScanResponse:
+            left = extra['scanRange']['start']
+            return schema(events=[observation_payload(pack, left + 1, left + 2)])
+        raise AssertionError('Input token limit reached a later stage')
+    with pytest.raises(TrackingFailure) as error:
+        scan.generate_chunk(store, plan, 'a' * 64, 0, 0, plan['source']['duration'], lambda: None,
+                            acquire, release, request)
+    assert error.value.code == 'INPUT_TOKEN_LIMIT' and failed == [stage]
+    assert not locks['held']

@@ -9,7 +9,7 @@ import recommendation_media as media
 import recommendation_model as model
 from recommendation_contract import RecommendationInput
 from recommendation_model import validated_candidates
-from recommendation_range import analysis_windows
+from recommendation_range import SELECTED_MEDIA_VERSION, analysis_windows
 from test_full_tracking_job import MemoryStore, source
 from tracking_worker import TrackingFailure
 
@@ -79,7 +79,8 @@ def test_range_runs_fifty_seconds_with_original_time_and_version_fence(configure
     store = MemoryStore()
     identity = create(store)
     plan = jobs.plan_for(store, identity)
-    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1, 'analysisMediaVersion': 'container-audio-stt-v3'}
+    assert plan['configuration'] == {**configured, 'analysisRangeVersion': 1,
+                                     'analysisMediaVersion': SELECTED_MEDIA_VERSION}
     observed = []
 
     def collect(_, original, start, end, config, heartbeat):

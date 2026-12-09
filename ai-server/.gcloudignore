@@ -17,6 +17,7 @@
 !tracking*.py
 !full_tracking*.py
 !full_stt*.py
+!media_time.py
 !recommendation*.py
 !LICENSE-NANODET.txt
 !NOTICE-NANODET.txt
