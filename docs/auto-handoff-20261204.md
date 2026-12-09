@@ -285,3 +285,25 @@ Agent Skills `/review` 재요청으로 추가 시나리오를 확인해 **Critic
 실제 검증 코드 기준은 `0826b046ab64493a17baebd91acbfc1ec8ccc9eb`이며, 검토한 기능·검증 문서는 **`c1a4c19a8e7e2cedcccc495aea5c60e92432dc75` 체크포인트**로 kjh에 일반 push했다.2026-12-09 16:57:31.0687711 UTC 원격 확인에서 main `cdb9c55f15fcf62f192b281fea4f92f933bf3123`은 전후 동일했고 source44·당시 worktree도 그대로였다. force/tags/submodule push0, `[CF-Pages-Skip] [skip ci]` 적용, main 병합·푸시0, 배포 명령·설정 변경0, Cloudflare 자동 배포 실행 여부 미조회이며 현재 서비스0이다. [불변 전달 확인](../../sfr008-t10-real-validation-20261204/e19b-kjh-delivery.json)의 SHA는 `654072e50e77733d2ed5ea940ba9004891888c03e937078e90ff33f04aeed736`이다.
 
 위 인계의 “전달 예정·문서 커밋 뒤 기록”은 초안 작성 당시 상태다. c1a4는 기능·검증 문서 전달 체크포인트이며 이 상태 메모 자체의 커밋이나 최종 HEAD를 뜻하지 않는다. 후속 메타데이터 전용 커밋은 더 새 HEAD일 수 있다. **T10 후속 필수 작업은 없으며 사용자 새 승인 전까지 main·배포 계획은 없다.** T08·추가57초 선방·모든 장르 품질 한계와 모든 이전 증거는 그대로다.
+04:15 KST 소유 웹/API/controller 정상 STOP·EXIT·정확 PID/birth 종료·5248/5249 리스너0·절전 방지 해제를 확인했다. **현재 배포 중이 아니며 main 병합/푸시·원격 기능 시험·Pages/Worker/Cloud Run 변경0**이다. 검증한 코드와 미완료 상태 문서는 skip CI/Pages 커밋으로 kjh만 정상 전달하며 강제 push나 main 변경은 하지 않는다. 실제 추가 전송 승인이 오면 새 고정 실행 버전에 소스를 결속해 실제 C·원본 장면·새 로그인 A/B/채택 재생·SDK/전체 예약 파일0변화를 검증한다. 상세 값은 [T10 실제 검증 기록](sfr-008-t10-real-validation.md)에 있다.
+
+---
+
+# 2026-12-09 kjh·lee·park 통합 준비 — 최신 추가 기록
+
+사용자가 kwon=kjh 및 kjh/lee/park 전체 병합·데모 갱신을 요청했다. 상위 모델 비교 보완은 미뤘고 실제 Gemini 시험·모델 변경은 하지 않는다. 격리 통합의 충돌 해소/로컬 검사/독립 리뷰를 마쳤고 사용자가 제목 최신 통합과 수정 본문을 승인했다. 단계별 실제 커밋·배포 결과는 공유 작업 폴더의 영수증으로 기록한다.
+
+[통합 범위·검증·운영 한계와 배포 순서](branch-integration-20261209.md). 직전 운영 버전/롤백은 공유 작업 폴더 .cache/branches-merge-release-20261209에 보존한다. 다른 채팅의 미커밋 코드·원본·DB·로그·클립은 변경하지 않았다.
+
+
+## 2026-12-10 신규 영상 보관·MP4 연결·최초 전사 조회 보완
+
+기준/현재 HEAD는 `cdb9c55f15fcf62f192b281fea4f92f933bf3123`이며 격리 작업 브랜치는 `codex/media-persistence-export-20261210`이다. 이번 변경은 아직 커밋하지 않았다. 사용자 요청대로 신규 파일의 서버 보관, 기존 Python FFmpeg로의 MP4 출력 연결, 저장 ACK 전 전사 조회 경합을 수정했다. 기존 프로젝트·원본·클립·DB·Secret·IAM·로그·예산·롤백을 보존한다.
+
+Agent Skills 계획 → Council 검토 → Agency 역할별 구현 → 독립 code-review-and-quality 재리뷰 → code-simplification → 로컬 재검증을 적용했다. UI284·API140개, 간소화 후 렌더24개와 타입 검사·ON/OFF 빌드·Worker dry-run을 통과했다. AI 전체1390통과/packaging1실패/POSIX1제외 이후 단일 allowlist 수정과 packaging1통과로 고유1391항목을 확인했다. 전체 재실행과 후속 집중 검증을 구분해 기록했다.
+
+실제 첨부 경기 영상의 로컬 등록·업로드 취소/동일 세션 재개·서버 재시작/새로고침 후 원본 재생·개별 클립2개 복원·자막OFF/한국어ON 실제 MP4 다운로드를 확인했다. 업로드 완료 뒤 최초 전사 GET200, 브라우저 콘솔 오류0이다. 새 추적·전사·추천 DB 작업0이며 Gemini 실호출0이다. 실제 GCS/Cloudflare/Cloud Run Linux 이미지 검증은 수행하지 않았다.
+
+**현재 배포 중이 아니고 운영 배포 잠금을 보유하지 않는다.** kjh/main 푸시·병합·Pages/Worker/Run 설정 변경0. 커밋 제목·상세 메시지의 사전 승인 규칙은 유지하며 실제 Gemini·모델 변경 보류도 유지한다. 승인 뒤에만 최신 원격/다른 담당 작업을 확인해 통합한다. 기존 운영 롤백 자료는 `.cache/branches-merge-release-20261209/`에 그대로 있다. 기능 flag OFF→직전 웹/Worker/Run 복원 절차를 새 보고서에 기록했다. 검증용 localhost 서버는 종료했고 시험 원본/출력/로그는 보존했다.
+
+구현·검증·운영 한계·다음 순서: [신규 보관·MP4 보완 기록](media-storage-mp4-20261210.md). 상세 증거는 공유 프로젝트 `.cache/media-persistence-export-20261210/`에 있으며 비밀번호·토큰·서명 URL을 인계 문서에 포함하지 않는다.

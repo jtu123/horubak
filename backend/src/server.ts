@@ -1,6 +1,7 @@
 import express from 'express';
 import type { ErrorRequestHandler, Express } from 'express';
 import { randomUUID } from 'node:crypto';
+import { mountCloudRender } from './cloud-render.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { audit, publicUser } from './database-contract.js';
@@ -48,10 +49,11 @@ export async function createApp(db: Database, options: ServerOptions) {
     assertNoReservedSourceChange: (...args) => { transcription.assertNoReservedSourceChange(...args); recommendations.assertNoReservedSourceChange(...args); },
   });
   options.mountSources?.(app, security);
+  if (!options.mountSources) mountCloudRender(app, db, security, options.analysis);
   mountAnalysis(app, db, security, options.analysis);
   mountTracking(app, db, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);
-  app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(options.mountSources && { sourceUploads: true }) }));
+  app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(options.mountSources && { sourceUploads: true }), resumableSourceUploads: fullTrackingConfigured(options.analysis) }));
   app.get('/api/auth/csrf', (req, res) => {
     const session = security.session(req);
     if (!session) security.rateAnonymousSession(req);

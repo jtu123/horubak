@@ -1,6 +1,7 @@
 import type { DemoUser, Project } from '../types';
 
 export const SERVER_AUTH = import.meta.env.VITE_AUTH_MODE !== 'demo';
+export const MP4_RENDER_ENABLED = import.meta.env.VITE_MP4_RENDER_ENABLED === 'true';
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
@@ -12,8 +13,10 @@ async function csrfToken() {
   await pendingCsrf;
 }
 export async function request<T>(path: string, options: RequestInit = {}, timeoutMs?: number): Promise<T> {
+  options.signal?.throwIfAborted();
   const mutating = !!options.method && !['GET', 'HEAD'].includes(options.method);
   if (mutating) await csrfToken();
+  options.signal?.throwIfAborted();
   let response: Response;
   try {
     const multipart = options.body instanceof FormData;
@@ -41,6 +44,54 @@ export async function request<T>(path: string, options: RequestInit = {}, timeou
   if (typeof body.csrfToken === 'string') csrf = body.csrfToken;
   return body as T;
 }
+export async function requestBlob(path: string, options: RequestInit = {}, timeoutMs = 180000, policy?: { maxBytes: number; protocol?: string }) {
+  options.signal?.throwIfAborted();
+  if (!MP4_RENDER_ENABLED) throw new ApiError(503, 'MP4_RENDER_NOT_CONNECTED', 'MP4 출력 서버가 아직 연결되지 않았어요. 자막과 편집 정보는 내려받을 수 있어요.');
+  const mutating = !!options.method && !['GET', 'HEAD'].includes(options.method);
+  if (mutating) await csrfToken();
+  options.signal?.throwIfAborted();
+  const headers = new Headers(options.headers);
+  if (mutating) { headers.set('X-CSRF-Token', csrf); if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json'); }
+  const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+  const response = await fetch(path, { ...options, credentials: 'same-origin', headers, signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const code = typeof body?.code === 'string' ? body.code : 'RENDER_FAILED';
+    const message = typeof body?.message === 'string' ? body.message : 'MP4 영상을 만들지 못했어요. 서버와 FFmpeg 상태를 확인해 주세요.';
+    if (code === 'CSRF_REJECTED' || response.status === 401) csrf = '';
+    throw new ApiError(response.status, code, message);
+  }
+  if (response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'video/mp4') {
+    await response.body?.cancel();
+    throw new ApiError(502, 'INVALID_RENDER_RESPONSE', '렌더 서버에서 MP4 영상을 받지 못했어요. 연결 설정을 확인해 주세요.');
+  }
+  if (!policy) return response.blob();
+  const declared = Number(response.headers.get('X-Horubak-Render-Bytes'));
+  if (policy.protocol && (response.headers.get('X-Horubak-Render-Protocol') !== policy.protocol
+    || !Number.isSafeInteger(declared) || declared <= 0 || declared > policy.maxBytes)) {
+    await response.body?.cancel();
+    throw new ApiError(502, 'INVALID_RENDER_RESPONSE', '출력 서버의 영상 응답을 확인하지 못했어요.');
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new ApiError(502, 'INVALID_RENDER_RESPONSE', 'MP4 영상을 받지 못했어요.');
+  const stopReading = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', stopReading, { once: true });
+  const chunks: BlobPart[] = []; let size = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > policy.maxBytes || policy.protocol && size > declared) throw new ApiError(502, 'INVALID_RENDER_RESPONSE', '출력 영상의 크기가 허용 범위를 넘었어요.');
+      chunks.push(part.value);
+    }
+    signal.throwIfAborted();
+    if (!size || policy.protocol && size !== declared) throw new ApiError(502, 'INVALID_RENDER_RESPONSE', '영상 다운로드가 완료되지 않았어요. 다시 시도해 주세요.');
+    return new Blob(chunks, { type: 'video/mp4' });
+  } catch (error) { await reader.cancel().catch(() => {}); throw error; }
+  finally { signal.removeEventListener('abort', stopReading); reader.releaseLock(); }
+}
 export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number }
 export type SocialProvider = 'naver' | 'google' | 'apple';
 export const authApi = {
@@ -55,8 +106,8 @@ export const authApi = {
   },
 };
 export const workspaceApi = {
-  sourceUploadsEnabled: async () => (await request<{ sourceUploads?: boolean }>('/api/health')).sourceUploads === true,
-  registerFile: async (file: File, project: Project, version: number, ownerId: string) => {
+  uploadCapabilities: (signal?: AbortSignal) => request<{ sourceUploads?: boolean; resumableSourceUploads?: boolean }>('/api/health', { signal }),
+  registerFile: async (file: File, project: Project, version: number, ownerId: string, signal?: AbortSignal) => {
     const form = new FormData();
     form.set('file', file);
     form.set('projectId', project.id);
@@ -65,7 +116,7 @@ export const workspaceApi = {
     form.set('inputType', 'FILE');
     if (project.contentProfile) form.set('contentProfile', JSON.stringify(project.contentProfile));
     const { data } = await request<{ data: { project: Project; version: number } }>('/api/projects', {
-      method: 'POST', body: form,
+      method: 'POST', body: form, signal,
       headers: { 'X-Workspace-Owner': ownerId, 'X-Workspace-Version': String(version) },
     });
     return data;

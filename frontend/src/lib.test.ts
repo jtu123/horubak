@@ -67,3 +67,14 @@ describe('shared fixture contract', () => {
     }
   });
 });
+
+describe('decimal clip endpoint limits', () => {
+  it('accepts exact decimal 30/60 second spans without rounding source bounds', () => {
+    expect(rangeError(14.001, 44.001, 100)).toBeUndefined();
+    expect(rangeError(14.001, 74.001, 100)).toBeUndefined();
+    expect(rangeError(14.001, 44.00099999999999, 100)).toBeTruthy();
+    expect(rangeError(14.001, 74.00100000000002, 100)).toBeTruthy();
+    expect(rangeError(14.001, 74.001, 74.00099999999999)).toBeTruthy();
+    expect(rangeError(-Number.MIN_VALUE, 30, 100)).toBeTruthy();
+  });
+});

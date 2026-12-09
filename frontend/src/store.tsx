@@ -4,6 +4,9 @@ import { refreshDefaultSamples, seedProjects } from './data';
 import { passwordDigest } from './lib';
 import { ApiError, authApi, SERVER_AUTH, workspaceApi } from './services/api';
 import type { ServerWorkspace } from './services/api';
+import { publishRegisteredProjects, registerResumableSource } from './services/project-registration';
+import type { RegistrationProgress } from './services/project-registration';
+import { sourceUploadKey } from './services/source-upload';
 import { addProjectClip, getProjectClips, loadProjectCollection, moveProjectClip, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
 import type { LoadedProjects } from './workspace-model';
 import { workspaceLimitError } from './workspace-limits';
@@ -106,6 +109,7 @@ interface Workspace {
   user: DemoUser | null; projects: Project[]; theme: 'light' | 'dark'; toasts: ToastMessage[]; storageError: boolean; storageNotice?: string;
   authLoading: boolean; authError: string; serverAuth: boolean;
   syncStatus: 'idle' | 'saving' | 'saved' | 'error' | 'conflict'; syncError: string;
+  hasUnsavedChanges: boolean;
   retrySave: () => void; reloadWorkspace: () => Promise<void>;
   enterDemo: () => void;
   login: (username: string, password: string) => Promise<void>;
@@ -113,7 +117,7 @@ interface Workspace {
   logout: (options?: { discardUnsaved?: boolean }) => Promise<void>;
   updateProject: (id: string, patch: Partial<Project>) => boolean;
   addProject: (project: Project, file?: File) => void;
-  registerProjectFile: (project: Project, file: File, signal?: AbortSignal) => Promise<Project>;
+  registerProjectFile: (project: Project, file: File, signal?: AbortSignal, onProgress?: (progress: RegistrationProgress) => void) => Promise<Project>;
   deleteProject: (id: string) => boolean;
   createClip: (projectId: string, candidate?: Candidate) => string;
   createClips: (projectId: string, candidates: Candidate[]) => boolean;
@@ -151,6 +155,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const renderSession = sessionRevision.current;
   const saveQueue = useRef<SaveQueue | null>(null);
   const sessionOperation = useRef<'logout' | 'reload' | 'upload' | null>(null);
+  const registration = useRef<AbortController | null>(null);
   const currentProjects = useRef(projects);
   const notify: Workspace['notify'] = (title, description, kind = 'success') => setToasts(old => [{ id: ++toastSeq.current, title, description, kind }, ...old].slice(0, 4));
   const disconnectVideos = () => { urls.current.forEach(url => URL.revokeObjectURL(url)); urls.current.clear(); setVideos({}); };
@@ -175,6 +180,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
   const replaceSaveQueue = (next: SaveQueue | null) => {
     sessionRevision.current++;
+    registration.current?.abort();
     saveQueue.current?.close();
     saveQueue.current = next;
   };
@@ -228,9 +234,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const saveWorkspace = async (queue: SaveQueue, payload: Project[]) => {
     try {
       const saved = await queue.enqueue(payload);
-      if (!saved || saveQueue.current !== queue) return;
+      if (!saved || saveQueue.current !== queue) return false;
       if (!queue.needsSave(currentProjects.current)) setSyncStatus('saved');
       setSyncError('');
+      return true;
     } catch (error) {
       if (saveQueue.current === queue) {
         setSyncStatus(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error');
@@ -415,35 +422,55 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (file) attachVideo(project.id, file);
     replaceProjects(next);
   };
-  const registerProjectFile: Workspace['registerProjectFile'] = async (project, file, signal) => {
-    signal?.throwIfAborted();
+  const registerProjectFile: Workspace['registerProjectFile'] = async (project, file, externalSignal, onProgress) => {
+    externalSignal?.throwIfAborted();
     if (!canEdit()) throw new Error('작업공간 상태가 바뀌었어요. 다시 시도해 주세요.');
-    if (!SERVER_AUTH || !user || user.guest || !await workspaceApi.sourceUploadsEnabled()) {
-      signal?.throwIfAborted();
-      addProject(project, file);
-      return project;
-    }
-
-    signal?.throwIfAborted();
-    if (!canEdit()) throw new Error('작업공간 상태가 바뀌었어요. 다시 시도해 주세요.');
+    if (!SERVER_AUTH || !user || user.guest) { addProject(project, file); return project; }
     const queue = saveQueue.current;
     if (!queue) throw new Error('작업공간을 다시 불러온 뒤 시도해 주세요.');
-    const normalized = normalizeProject({ ...project, sourceUploaded: true })!;
-    const current = currentProjects.current;
-    const error = limitError([normalized, ...current]);
-    if (error) throw new Error(error);
-
+    const revision = sessionRevision.current;
+    const ownerId = user.id;
+    const controller = new AbortController(); registration.current = controller;
+    const signal = externalSignal ? AbortSignal.any([controller.signal, externalSignal]) : controller.signal;
+    const expectedSource = sourceUploadKey(ownerId, project);
+    const current = () => revision === sessionRevision.current && saveQueue.current === queue
+      && !currentProjects.current.some(item => item.id === project.id && sourceUploadKey(ownerId, item) !== expectedSource);
+    const assertCurrent = () => {
+      signal.throwIfAborted();
+      if (!current()) throw new ApiError(409, 'WORKSPACE_ACCOUNT_CHANGED', '계정이나 원본이 바뀌었어요. 작업공간을 다시 불러와 주세요.');
+    };
+    const publish = (value: Project[]) => { replaceProjects(value); setSyncStatus('saved'); setSyncError(''); };
+    const persist = async (value: Project) => {
+      assertCurrent();
+      const existing = currentProjects.current.find(item => item.id === project.id);
+      const nextProject = existing ? { ...existing, ...(value.sourceUploaded ? { sourceUploaded: true } : {}) } : normalizeProject(value)!;
+      const next = existing ? currentProjects.current.map(item => item.id === project.id ? nextProject : item) : [nextProject, ...currentProjects.current];
+      const error = limitError(next); if (error) throw new Error(error);
+      setSyncStatus('saving');
+      await publishRegisteredProjects(next, value => saveWorkspace(queue, value), publish, current);
+      assertCurrent(); return nextProject;
+    };
     sessionOperation.current = 'upload';
     try {
-      await saveWorkspace(queue, current);
-      signal?.throwIfAborted();
-      const saved = await queue.registerFile(current, project.id, (version, ownerId) => workspaceApi.registerFile(file, normalized, version, ownerId));
-      if (saveQueue.current === queue) {
-        replaceProjects(saved.projects);
-        setSyncStatus('saved');
-        setSyncError('');
+      const capabilities = await workspaceApi.uploadCapabilities(signal); assertCurrent();
+      if (queue.isBlocked() && syncStatus === 'error') queue.retry();
+      if (capabilities.resumableSourceUploads === true) {
+        const saved = await registerResumableSource(project, file, { ownerId, signal, isCurrent: current, persist, onProgress });
+        assertCurrent(); return saved;
       }
-      return saved.project;
+      if (capabilities.sourceUploads !== true) {
+        onProgress?.({ phase: 'saving', bytes: 0, total: file.size });
+        const saved = await persist(project); assertCurrent(); attachVideo(project.id, file); return saved;
+      }
+      onProgress?.({ phase: 'uploading', bytes: 0, total: file.size });
+      const currentProjectsSnapshot = currentProjects.current;
+      if (!await saveWorkspace(queue, currentProjectsSnapshot)) throw new Error('작업공간 상태가 바뀌었어요.');
+      assertCurrent();
+      const normalized = normalizeProject({ ...project, sourceUploaded: true })!;
+      const error = limitError([normalized, ...currentProjectsSnapshot]); if (error) throw new Error(error);
+      const saved = await queue.registerFile(currentProjectsSnapshot, project.id, (version, owner) => workspaceApi.registerFile(file, normalized, version, owner, signal));
+      await publishRegisteredProjects(saved.projects, async () => true, publish, current);
+      assertCurrent(); return saved.project;
     } catch (error) {
       if (saveQueue.current === queue && queue.isBlocked()) {
         setSyncStatus(error instanceof ApiError && error.status === 409 ? 'conflict' : 'error');
@@ -451,11 +478,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       throw error;
     } finally {
-      sessionOperation.current = null;
-      setSaveAttempt(value => value + 1);
+      if (registration.current === controller) { registration.current = null; sessionOperation.current = null; setSaveAttempt(value => value + 1); }
     }
   };
-  return <Context.Provider value={{ user, projects, theme, toasts, storageError, storageNotice, authLoading, authError, serverAuth: SERVER_AUTH, syncStatus, syncError,
+  return <Context.Provider value={{ user, projects, theme, toasts, storageError, storageNotice, authLoading, authError, serverAuth: SERVER_AUTH, syncStatus, syncError, hasUnsavedChanges: !!saveQueue.current?.needsSave(projects),
     retrySave: () => { if (!sessionOperation.current) { saveQueue.current?.retry(); setSaveAttempt(value => value + 1); } }, reloadWorkspace,
     enterDemo: () => switchUser({ id: 'guest', name: '크리에이터', email: 'guest@moment.local', guest: true }),
     login, signup, logout, updateProject, videos, replaceVideoSource, createClip, createClips, selectClip, updateClip, renameClip, moveClip, duplicateClip, deleteClip,

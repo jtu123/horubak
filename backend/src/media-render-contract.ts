@@ -1,0 +1,92 @@
+import { HttpError } from './security.js';
+
+export const MEDIA_PROTOCOL = 'mp4-v1';
+export const MAX_RENDER_BYTES = 128 * 1024 * 1024;
+export const RENDER_TOTAL_MS = 180_000;
+export const mediaConfig = (mode: 'cloud' | 'local', enabled = true) => ({ protocol: MEDIA_PROTOCOL, enabled, mode,
+  maxClipSeconds: 60, maxOutputBytes: MAX_RENDER_BYTES, processingTimeoutSeconds: 120, totalTimeoutSeconds: 180, layouts: ['full', 'speaker'] });
+
+export function checkedMediaConfig(input: Record<string, unknown>) {
+  const expected = mediaConfig('cloud');
+  if (typeof input.enabled !== 'boolean' || Object.entries(expected).some(([key, value]) => key !== 'enabled' && JSON.stringify(input[key]) !== JSON.stringify(value))) {
+    throw new HttpError(502, 'MEDIA_CONFIG_INVALID', '출력 서버의 연결 규격이 맞지 않습니다.');
+  }
+  return { ...expected, enabled: input.enabled };
+}
+
+const invalid = () => new HttpError(422, 'MEDIA_RENDER_INVALID', '클립 구간과 자막 설정을 확인해 주세요.');
+export function record(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
+  return value as Record<string, unknown>;
+}
+function number(value: unknown): number { if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid(); return value; }
+function boolean(value: unknown): boolean { if (typeof value !== 'boolean') throw invalid(); return value; }
+function text(value: unknown, maximum: number): string {
+  if (typeof value !== 'string' || value.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) throw invalid();
+  return value;
+}
+function choice(value: unknown, values: string[]): string { if (typeof value !== 'string' || !values.includes(value)) throw invalid(); return value; }
+
+// Compare JSON decimal endpoints without introducing binary subtraction error.
+// Source bounds are separately strict; this does not admit out-of-source times.
+export function validSpan(start: number, end: number, minimum = 30, maximum = 60) {
+  const decimal = (value: number) => {
+    const [coefficient, exponent = '0'] = String(value).split(/e/i);
+    const [whole, fraction = ''] = coefficient!.split('.');
+    return { integer: BigInt(whole! + fraction), exponent: Number(exponent) - fraction.length };
+  };
+  const a = decimal(start), b = decimal(end), exponent = Math.min(a.exponent, b.exponent, 0);
+  const span = b.integer * 10n ** BigInt(b.exponent - exponent) - a.integer * 10n ** BigInt(a.exponent - exponent);
+  const unit = 10n ** BigInt(-exponent);
+  return span >= BigInt(minimum) * unit && span <= BigInt(maximum) * unit;
+}
+
+export function renderEdit(input: unknown, sourceDuration: number) {
+  const edit = record(input), startSeconds = number(edit.start), endSeconds = number(edit.end);
+  if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 || startSeconds < 0 || endSeconds > sourceDuration || !validSpan(startSeconds, endSeconds)) throw invalid();
+  const subtitleVisible = boolean(edit.subtitleVisible ?? true);
+  const subtitleHighlightKeywords = edit.subtitleHighlightKeywords ?? [];
+  if (!Array.isArray(subtitleHighlightKeywords) || subtitleHighlightKeywords.length > 100 || subtitleHighlightKeywords.some(item => typeof item !== 'string' || item.length > 200)) throw invalid();
+  const result = {
+    startSeconds, endSeconds, subtitle: text(edit.subtitle ?? '', 10_000), subtitleVisible,
+    subtitleSize: number(edit.subtitleSize ?? 26), subtitleColor: text(edit.subtitleColor ?? '#ffffff', 7),
+    subtitleBold: boolean(edit.subtitleBold ?? true), subtitlePosition: choice(edit.subtitlePosition ?? 'bottom', ['top', 'center', 'bottom']),
+    subtitleHighlightKeywords, subtitleHighlightColor: text(edit.subtitleHighlightColor ?? '#ffe18b', 7),
+    cropX: number(edit.cropX ?? 50), cropY: number(edit.cropY ?? 50), scale: number(edit.scale ?? 1),
+    layout: choice(edit.layout ?? 'speaker', ['speaker', 'full', 'material', 'split']), aspectRatio: choice(edit.aspectRatio ?? '9:16', ['9:16', '16:9', '1:1', '4:5']),
+  };
+  if (!Number.isInteger(result.subtitleSize) || result.subtitleSize < 8 || result.subtitleSize > 96 || !/^#[0-9a-f]{6}$/i.test(result.subtitleColor) || !/^#[0-9a-f]{6}$/i.test(result.subtitleHighlightColor)) throw invalid();
+  if (!['full', 'speaker'].includes(result.layout) || result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1 || subtitleVisible && subtitleHighlightKeywords.length) {
+    throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·중앙 채움과 기본 자막을 지원합니다. 위치·확대·단어 강조를 기본값으로 바꿔 주세요.');
+  }
+  return result;
+}
+export type RenderEdit = ReturnType<typeof renderEdit>;
+
+const timestamp = (seconds: number) => {
+  const ms = Math.floor(seconds * 1000);
+  return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
+};
+function srtTime(value: string) {
+  const match = /^(\d{2}):([0-5]\d):([0-5]\d),(\d{3})$/.exec(value);
+  if (!match) throw invalid();
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000;
+}
+export function renderCaptions(input: unknown, edit: RenderEdit): string {
+  if (!edit.subtitleVisible) return '';
+  const duration = edit.endSeconds - edit.startSeconds;
+  const source = input === undefined ? edit.subtitle.trim() ? `1\n00:00:00,000 --> ${timestamp(duration)}\n${edit.subtitle}\n` : '' : text(input, 200_000);
+  if (!source.trim()) return '';
+  if (source.includes('{\\')) throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '자막의 직접 스타일 명령은 지원하지 않습니다.');
+  const blocks = source.replace(/\r\n/g, '\n').trim().split(/\n[ \t]*\n/);
+  if (blocks.length > 1000) throw invalid();
+  let previous = -1;
+  for (const block of blocks) {
+    const lines = block.split('\n'), match = /^(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})$/.exec(lines[1] ?? '');
+    if (!/^\d{1,4}$/.test(lines[0] ?? '') || !match || lines.length < 3) throw invalid();
+    const start = srtTime(match[1]!), end = srtTime(match[2]!);
+    if (start < previous || start < 0 || end <= start || end > duration) throw invalid();
+    previous = start;
+  }
+  return source;
+}

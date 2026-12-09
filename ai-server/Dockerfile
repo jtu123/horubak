@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     HF_HOME=/home/analysis/.cache/huggingface WHISPER_DOWNLOAD_ROOT=/home/analysis/.cache/whisper \
     WHISPER_MODEL=small WHISPER_CPU_THREADS=1 WHISPER_LOCAL_FILES_ONLY=true HF_HUB_DISABLE_TELEMETRY=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 analysis
 
@@ -19,7 +19,7 @@ USER analysis
 RUN python preload_model.py
 RUN python preload_tracking_model.py
 ENV HF_HUB_OFFLINE=1
-COPY --chown=analysis:analysis main.py highlight.py settings.py subtitles.py stt_worker.py media_time.py ./
+COPY --chown=analysis:analysis main.py media_render.py highlight.py settings.py subtitles.py stt_worker.py media_time.py ./
 COPY --chown=analysis:analysis tracking*.py full_tracking*.py LICENSE-NANODET.txt NOTICE-NANODET.txt ./
 COPY --chown=analysis:analysis full_stt*.py media_time.py ./
 COPY --chown=analysis:analysis recommendation*.py ./

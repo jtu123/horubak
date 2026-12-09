@@ -8,26 +8,40 @@ import { describeProject } from '../project-presentation';
 import { VideoPreview } from '../components/VideoPreview';
 import { getOutputProfile } from '../output-profile';
 import { getClipSubtitleExport, loadClipSubtitleUtterances } from '../clip-subtitles';
+import type { FullSource } from '../full-tracking-model';
 import type { Utterance } from '../types';
 import { fullTrackingApi } from '../services/full-tracking';
 import { sourceUploadKey } from '../services/source-upload';
 import { recommendationSourceIssue } from '../recommendation-model';
 import { useProjectTranscript } from '../services/useProjectTranscript';
+import { MP4_RENDER_ENABLED } from '../services/api';
+import { mediaConfig, renderEditIssue, renderSubtitle, renderVideo } from '../services/media-render';
+import type { MediaConfig } from '../services/media-render';
 import '../styles/editor-v3.css';
 
 export function Results() {
   const { id } = useParams();
   const [params] = useSearchParams();
-  const { projects, notify, videos, storageError: localError, selectClip, updateProject, serverAuth, user, syncStatus } = useWorkspace();
+  const { projects, notify, videos, storageError: localError, selectClip, updateProject, serverAuth, user, syncStatus, hasUnsavedChanges } = useWorkspace();
   const storageError = localError || ['error', 'conflict'].includes(syncStatus);
   const serverUser = serverAuth && !!user && !user.guest;
   const storagePlace = serverUser ? (syncStatus === 'saving' ? '서버 저장 중' : '서버 DB') : '현재 브라우저';
+  const mediaKey = JSON.stringify([user?.id, serverUser]);
+  const [media, setMedia] = useState<{ key: string; config: MediaConfig | null; error: string }>({ key: '', config: null, error: '' });
+  const config = media.key === mediaKey ? media.config : null;
+  useEffect(() => {
+    const abort = new AbortController();
+    if (MP4_RENDER_ENABLED && serverUser) void mediaConfig(abort.signal).then(value => {
+      if (!abort.signal.aborted) setMedia({ key: mediaKey, config: value, error: '' });
+    }).catch(error => { if (!abort.signal.aborted) setMedia({ key: mediaKey, config: null, error: error instanceof Error ? error.message : '출력 서버를 확인하지 못했어요.' }); });
+    return () => abort.abort();
+  }, [mediaKey]);
   const project = projects.find(item => item.id === id);
   const clips = project ? getProjectClips(project) : [];
   const clip = clips.find(item => item.id === params.get('clip')) ?? (project ? getActiveClip(project) : undefined);
   const transcript = useProjectTranscript(project, serverUser, user?.id, clip?.edit.start ?? 0);
   const sourceKey = JSON.stringify([project ? sourceUploadKey(user?.id, project) : '', clip?.recommendationRef?.sourceUploadId]);
-  const [verifiedSource, setVerifiedSource] = useState<{ key: string; source: { uploadId: string } | null; error: string } | null>(null);
+  const [verifiedSource, setVerifiedSource] = useState<{ key: string; source: FullSource | null; error: string } | null>(null);
   const previewIssue = !clip ? null : verifiedSource?.key === sourceKey && verifiedSource.error
     || recommendationSourceIssue(clip, transcript.source ?? (verifiedSource?.key === sourceKey ? verifiedSource.source : null));
   const subtitleSourceIssue = !clip?.recommendationRef ? null : !transcript.job
@@ -58,18 +72,24 @@ export function Results() {
   }, [readKey, canReadTranscript]);
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [playing, setPlaying] = useState(false);
+  const [rendering, setRendering] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
   useEffect(() => { setPlaying(false); setTime(clip?.edit.start ?? 0); }, [id, clip?.id]);
   useEffect(() => { if (project && clip && project.activeClipId !== clip.id) selectClip(project.id, clip.id); }, [project?.id, project?.activeClipId, clip?.id, selectClip]);
   useEffect(() => {
-    if (!project || !clip?.recommendationRef || !serverUser) return;
+    if (!project || !serverUser || !clip?.recommendationRef && config?.mode !== 'cloud') return;
     const abort = new AbortController(); const expected = sourceKey;
     void fullTrackingApi.source(project.id, abort.signal).then(value => {
       if (!abort.signal.aborted) setVerifiedSource({ key: expected, source: value.source, error: '' });
     }).catch(reason => { if (!abort.signal.aborted) setVerifiedSource({ key: expected, source: null, error: reason instanceof Error ? reason.message : '원본을 확인하지 못했어요.' }); });
     return () => abort.abort();
-  }, [sourceKey, serverUser]);
+  }, [sourceKey, serverUser, config?.mode]);
+  const renderSource = verifiedSource?.key === sourceKey ? verifiedSource.source : transcript.source;
+  const renderKey = JSON.stringify([mediaKey, sourceKey, clip?.id, clip?.edit, renderSource?.uploadId, renderSource?.generation, config, syncStatus, hasUnsavedChanges, clip?.edit.subtitleVisible ? transcript.identity : null, clip?.edit.subtitleVisible ? clipTranscript.items : null]);
+  const currentRender = useRef(renderKey); currentRender.current = renderKey;
+  const renderAbort = useRef<AbortController | null>(null);
+  useEffect(() => { renderAbort.current?.abort(); return () => renderAbort.current?.abort(); }, [renderKey]);
   if (!project) return <div className="empty-state"><h1>프로젝트를 찾을 수 없어요</h1><Link className="btn primary" to="/projects">프로젝트 목록</Link></div>;
   if (!clip) return <div className="v3-hub-empty"><Layers3 size={32} /><h1>확인할 클립이 없어요</h1><p>프로젝트에서 클립을 먼저 만들어주세요.</p><Link className="btn primary" to={'/projects/' + project.id}>프로젝트로<ArrowRight size={15} /></Link></div>;
   const edit = clip.edit;
@@ -82,6 +102,11 @@ export function Results() {
   const baseSubtitles = getClipSubtitleExport(project, edit, subtitleItems, subtitleLoading);
   const subtitles = { ...baseSubtitles, available: baseSubtitles.available && !subtitleError && !transcript.analyzing,
     description: subtitleError || (transcript.analyzing ? '전체 전사가 완료된 뒤 받을 수 있어요' : baseSubtitles.description) };
+  const activeUtterance = subtitleItems.find(item => time >= item.start && time < item.end);
+  const hasTranscript = !!transcript.job || transcript.windowItems.length > 0;
+  const mp4Subtitles = renderSubtitle(edit, { content: subtitles.content, available: subtitles.available, loading: !!subtitleLoading || transcript.analyzing,
+    hasTranscript, error: hasTranscript ? subtitleError : previewIssue || transcript.error });
+  const previewEdit = edit.subtitleVisible && hasTranscript ? { ...edit, subtitle: activeUtterance?.text ?? '' } : edit;
   const editorPath = '/projects/' + project.id + '/editor?clip=' + encodeURIComponent(clip.id);
   const json = () => {
     if (!info.canDownloadJson) return;
@@ -94,13 +119,34 @@ export function Results() {
     downloadText(clip.title + subtitles.suffix, subtitles.content, 'application/x-subrip;charset=utf-8');
     notify(subtitles.sample ? '클립 구간의 샘플 자막을 내려받았어요' : '클립 구간의 원본 자막을 내려받았어요');
   };
+  const renderIssue = (() => {
+    if (!MP4_RENDER_ENABLED) return '출력 서버 연결 준비 중';
+    if (!serverUser) return '로그인 후 서버에 저장한 클립을 출력할 수 있어요.';
+    if (!config) return media.key === mediaKey && media.error || '출력 서버 확인 중…';
+    if (!config.enabled) return '출력 서버 연결 준비 중';
+    if (storageError || hasUnsavedChanges || syncStatus !== 'saved') return '편집 내용을 서버에 저장한 뒤 출력할 수 있어요.';
+    return info.rangeIssue || previewIssue || renderEditIssue(edit)
+      || (config.mode === 'cloud' && !renderSource ? '서버에 보관된 원본을 확인해 주세요.' : null) || mp4Subtitles.issue;
+  })();
+  const renderMp4 = async () => {
+    if (renderIssue || rendering || !config) return;
+    const expected = renderKey; const abort = new AbortController(); renderAbort.current = abort; setRendering(true);
+    const snapshot = { ...clip, edit: { ...edit, subtitleHighlightKeywords: [...edit.subtitleHighlightKeywords] } };
+    try {
+      const blob = await renderVideo(project.id, config, snapshot, renderSource ? { ...renderSource } : null, mp4Subtitles.content, abort.signal);
+      if (abort.signal.aborted || currentRender.current !== expected) return;
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = snapshot.title + '.mp4'; anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000); notify('MP4 영상을 만들고 내려받았어요');
+    } catch (error) { if (!abort.signal.aborted && currentRender.current === expected) notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); }
+    finally { if (renderAbort.current === abort) { renderAbort.current = null; setRendering(false); } }
+  };
   return <div className="results-page v3-results opus-results">
     <header className="opus-results-heading">
       <div><Link to={'/projects/' + project.id + '?tab=clips'} className="back-link"><ArrowLeft size={15} />클립 목록</Link><h1>{clip.title}</h1><p>{project.title}</p></div>
       <Link className="btn secondary" to={editorPath}><PencilLine size={15} />편집으로 돌아가기</Link>
     </header>
     <div className="results-layout">
-      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={edit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? transcript.source?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
+      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewEdit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? renderSource?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
       <section className="results-card" aria-label="출력과 다운로드">
         <div className="v3-output-heading"><h2>내보내기</h2><span className="tiny-tag">{serverUser ? '서버 작업공간' : '브라우저 데모'}</span></div>
         <div className="opus-output-spec"><span className="opus-output-ratio">{profile.ratio}</span><div><b>{profile.width} × {profile.height}</b><span>{formatTime(edit.end - edit.start)} · {info.sourceLabel}</span></div><Film size={20} /></div>
@@ -110,10 +156,11 @@ export function Results() {
         <div className="download-list">
           <button onClick={srt} disabled={!subtitles.available}><span className="download-icon"><FileText size={19} /></span><span><b>{subtitles.sample ? '샘플 자막' : '원본 전사 자막'}</b><small>{subtitles.description}</small></span><Download size={17} /></button>
           <button onClick={json} disabled={!info.canDownloadJson}><span className="download-icon"><FileJson size={19} /></span><span><b>편집 정보</b><small>JSON · 구간·자막·구도 설정</small></span><Download size={17} /></button>
-          <div className="download-unavailable"><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>렌더 서버 연결 후 제공</small></span><span className="tiny-tag">미연결</span></div>
+          <button onClick={renderMp4} disabled={!!renderIssue || rendering}><span className="download-icon"><Film size={19} /></span><span><b>MP4 영상</b><small>{rendering ? '영상 렌더링·다운로드 중…' : renderIssue || (mp4Subtitles.mode === 'off' ? '자막 없이 · 저장한 구도 적용' : mp4Subtitles.mode === 'manual' ? '저장한 수동 문구 · 구도 적용' : '저장된 전사 자막 · 구도 적용')}</small></span><Download size={17} /></button>
         </div>
+        {rendering && <button type="button" className="btn secondary" onClick={() => { renderAbort.current?.abort(); notify('MP4 출력을 취소했어요', '편집 내용과 원본은 유지됩니다.'); }}>MP4 출력 취소</button>}
         {subtitleError && <div className="opus-transcript-error" role="alert"><p>{subtitleError}</p><button type="button" className="text-link" onClick={transcript.reload}>전사 다시 불러오기</button></div>}
-        <p className="opus-output-note">SRT는 선택한 구간의 발화를 클립 시작 시점에 맞춰 저장합니다. 영상 합성은 아직 제공하지 않습니다.</p>
+        <p className="opus-output-note">{MP4_RENDER_ENABLED ? '30~60초 · 중앙 위치·확대 1배 · 원본 전체 또는 피사체 중심 · 기본 자막을 지원합니다. 렌더·전송은 최대 180초이며 초과하면 중단됩니다.' : 'MP4 출력은 아직 연결되지 않았어요. 자막과 편집 정보는 내려받을 수 있어요.'}</p>
         <div className="result-actions"><Link className="btn secondary" to={'/projects/' + project.id + '?tab=clips'}>클립 목록</Link><button className="btn primary" disabled={!!info.rangeIssue || !!previewIssue || storageError || project.status === 'completed'} onClick={() => { if (updateProject(project.id, { status: 'completed' })) notify('편집 확인을 완료했어요'); }}><Check size={15} />{project.status === 'completed' ? '편집 확인 완료' : '편집 확인 완료하기'}</button></div>
       </section>
     </div>

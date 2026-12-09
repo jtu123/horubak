@@ -1,19 +1,89 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import express from 'express';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Request } from 'express';
 import env from './config/env.js';
 import type { Database } from './database-contract.js';
 import { createProjectRouter } from './routes/project.routes.js';
 import { HttpError } from './security.js';
+import { MAX_RENDER_BYTES, mediaConfig, validSpan } from './media-render-contract.js';
 import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
-export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
+const execFileAsync = promisify(execFile);
+const RENDER_TIMEOUT_MS = 120_000;
+interface RenderProcessOptions { cwd: string; signal: AbortSignal; timeoutMs: number }
+export interface SourceRenderOptions {
+  timeoutMs?: number;
+  run?: (args: string[], options: RenderProcessOptions) => Promise<void>;
+}
+
+export async function runSourceRender(binary: string, args: string[], options: RenderProcessOptions) {
+  options.signal.throwIfAborted();
+  const operation = execFileAsync(binary, args, { cwd: options.cwd, signal: options.signal, encoding: 'utf8', windowsHide: true,
+    maxBuffer: 256 * 1024, timeout: options.timeoutMs, killSignal: 'SIGKILL' });
+  // Abort can reject before the child has closed. Keep the render slot and files
+  // until FFmpeg has exited and its streams are closed (Node child_process docs).
+  const closed = new Promise<void>(done => operation.child.once('close', () => done()));
+  try { await operation; } finally { await closed; }
+}
+
+function renderFilter(input: unknown, duration: number) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new HttpError(400, 'INVALID_RENDER', '렌더 입력을 확인해 주세요.');
+  const body = input as Record<string, unknown>;
+  const start = body.startSeconds; const end = body.endSeconds;
+  if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)
+    || !Number.isFinite(duration) || start < 0 || end > duration || !validSpan(start, end, 1, 60)) {
+    throw new HttpError(400, 'INVALID_RANGE', '원본 안에서 1초 이상 60초 이하 구간을 선택해 주세요.');
+  }
+  const ratio = body.aspectRatio ?? '9:16';
+  if (typeof ratio !== 'string' || !['9:16', '16:9', '1:1', '4:5'].includes(ratio)) throw new HttpError(400, 'INVALID_RENDER', '출력 화면 비율을 확인해 주세요.');
+  const [width, height] = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
+  const layout = body.layout ?? 'speaker';
+  if (typeof layout !== 'string' || !['full', 'speaker'].includes(layout) || (body.cropX ?? 50) !== 50 || (body.cropY ?? 50) !== 50 || (body.scale ?? 1) !== 1) {
+    throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '현재 렌더는 원본 전체 또는 중앙 채움만 지원합니다. 수동 위치와 확대를 기본값으로 바꿔 주세요.');
+  }
+  const visible = body.subtitleVisible ?? true;
+  if (typeof visible !== 'boolean' || body.subtitleSrt !== undefined && (typeof body.subtitleSrt !== 'string' || body.subtitleSrt.length > 200_000)) {
+    throw new HttpError(400, 'INVALID_RENDER', '자막 설정과 크기를 확인해 주세요.');
+  }
+  const keywords = body.subtitleHighlightKeywords ?? [];
+  if (!Array.isArray(keywords) || keywords.some(value => typeof value !== 'string')) throw new HttpError(400, 'INVALID_RENDER', '자막 강조 설정을 확인해 주세요.');
+  if (visible && keywords.length) throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '현재 렌더는 단어 강조를 지원하지 않습니다. 강조를 끈 뒤 다시 시도해 주세요.');
+  const subtitle = visible ? (body.subtitleSrt as string | undefined) ?? '' : '';
+  const size = body.subtitleSize ?? 26; const color = body.subtitleColor ?? '#ffffff';
+  const bold = body.subtitleBold ?? true; const position = body.subtitlePosition ?? 'bottom';
+  if (typeof size !== 'number' || !Number.isFinite(size) || size < 8 || size > 96
+    || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color) || typeof bold !== 'boolean'
+    || typeof position !== 'string' || !['top', 'center', 'bottom'].includes(position)) throw new HttpError(400, 'INVALID_RENDER', '자막 스타일을 확인해 주세요.');
+  const base = layout === 'full'
+    ? `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`
+    : `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${width}:${height}:(iw-ow)/2:(ih-oh)/2,setsar=1`;
+  const assColor = `&H00${color.slice(5, 7)}${color.slice(3, 5)}${color.slice(1, 3)}`;
+  const alignment = position === 'top' ? 8 : position === 'center' ? 5 : 2;
+  const filter = subtitle ? `${base},subtitles=filename='captions.srt':force_style='FontSize=${size},PrimaryColour=${assColor},Bold=${bold ? -1 : 0},Alignment=${alignment}'` : base;
+  return { start, end, subtitle, filter };
+}
+
+export function mountProjectSources(db: Database, directory = env.uploadDir, renderOptions: SourceRenderOptions = {}): NonNullable<ServerOptions['mountSources']> {
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
+  const rendered = join(uploadDir, 'rendered');
+  const timeoutMs = renderOptions.timeoutMs ?? RENDER_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new RangeError('Invalid render timeout');
+  const run = renderOptions.run ?? ((args, options) => runSourceRender(process.env.FFMPEG_BINARY ?? 'ffmpeg', args, options));
+  let activeRenders = 0;
   mkdirSync(originals, { recursive: true, mode: 0o700 });
+  mkdirSync(rendered, { recursive: true, mode: 0o700 });
 
   return (app, security) => {
+    app.get('/api/media/config', (req, res) => {
+      security.user(req);
+      res.json(mediaConfig('local'));
+    });
     function expectedOwner(req: Request) {
       const user = security.user(req);
       if (req.get('x-workspace-owner') !== user.id) throw new HttpError(409, 'WORKSPACE_ACCOUNT_CHANGED', '로그인한 계정을 다시 확인해 주세요.');
@@ -88,6 +158,76 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         if (status === 416) return next(new HttpError(416, 'INVALID_RANGE', '영상의 요청 구간을 확인해 주세요.'));
         next(error);
       });
+    });
+    app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
+      let temporary: string | undefined;
+      let acquired = false;
+      let timer: NodeJS.Timeout | undefined;
+      const abort = new AbortController();
+      const disconnect = () => { if (!res.writableEnded) abort.abort(); };
+      try {
+        const user = security.user(req);
+        security.verifyMutation(req);
+        const id = String(req.params.id);
+        const row = db.prepare(`SELECT p.document, s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { document: string; filename: string } | undefined;
+        if (!row || !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(row.filename)) throw new HttpError(404, 'NOT_FOUND', '원본 영상을 찾을 수 없습니다.');
+        const edit = renderFilter(req.body, JSON.parse(row.document).duration);
+        if (activeRenders) throw new HttpError(503, 'RENDER_BUSY', '서버가 다른 영상을 만들고 있어요. 잠시 후 다시 시도해 주세요.');
+        activeRenders++; acquired = true;
+        res.once('close', disconnect);
+        timer = setTimeout(() => {
+          abort.abort(new DOMException('Render deadline exceeded', 'TimeoutError'));
+          if (res.headersSent) res.destroy();
+        }, timeoutMs);
+        timer.unref();
+        if (res.destroyed) abort.abort();
+        abort.signal.throwIfAborted();
+        temporary = await mkdtemp(join(rendered, 'render-'));
+        if (edit.subtitle) await writeFile(join(temporary, 'captions.srt'), edit.subtitle, { encoding: 'utf8', mode: 0o600 });
+        abort.signal.throwIfAborted();
+        const args = ['-nostdin', '-v', 'error', '-y', '-max_alloc', '67108864', '-threads', '1',
+          '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
+          '-ss', String(edit.start), '-i', join(originals, row.filename), '-t', String(edit.end - edit.start),
+          '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-vf', edit.filter,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', 'output.mp4'];
+        await run(args, { cwd: temporary, signal: abort.signal, timeoutMs });
+        abort.signal.throwIfAborted();
+        const output = await stat(join(temporary, 'output.mp4'));
+        if (!output.isFile() || output.size === 0) throw new HttpError(502, 'RENDER_OUTPUT_INVALID', '생성된 영상이 비어 있거나 올바른 파일이 아닙니다. 다시 시도해 주세요.');
+        if (output.size > MAX_RENDER_BYTES) throw new HttpError(413, 'RENDER_OUTPUT_TOO_LARGE', '생성된 영상이 128MiB 출력 한도를 초과했습니다. 더 짧은 구간을 선택해 주세요.');
+        abort.signal.throwIfAborted();
+        await new Promise<void>((complete, fail) => {
+          const stop = () => fail(abort.signal.reason);
+          abort.signal.addEventListener('abort', stop, { once: true });
+          if (abort.signal.aborted) { stop(); return; }
+          res.download('output.mp4', `${id}.mp4`, { root: temporary! }, error => {
+            abort.signal.removeEventListener('abort', stop);
+            if (abort.signal.aborted) fail(abort.signal.reason);
+            else if (error) fail(error);
+            else complete();
+          });
+        });
+      } catch (error) {
+        if (!res.destroyed) {
+          if (abort.signal.reason instanceof DOMException && abort.signal.reason.name === 'TimeoutError') next(new HttpError(504, 'RENDER_TIMEOUT', '영상 생성 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.'));
+          else if (error instanceof HttpError) next(error);
+          else {
+            console.error('MP4 render failed:', (error as NodeJS.ErrnoException).code ?? 'unknown');
+            next(new HttpError(500, 'RENDER_FAILED', '서버에서 영상을 만들지 못했어요. 렌더 설정과 FFmpeg 상태를 확인해 주세요.'));
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+        res.off('close', disconnect);
+        try {
+          if (temporary) {
+            if (dirname(resolve(temporary)) !== rendered) throw new Error('Unexpected render directory');
+            await rm(temporary, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+          }
+        } catch (error) {
+          console.error('Render cleanup failed:', (error as NodeJS.ErrnoException).code ?? 'unknown');
+        } finally { if (acquired) activeRenders--; }
+      }
     });
   };
 }
