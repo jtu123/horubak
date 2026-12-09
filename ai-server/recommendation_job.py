@@ -536,7 +536,12 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
         published, _ = store.read_json(key(job_id, 'state.json'))
         has_candidates = bool(published and published.get('candidateCount', 0) > 0)
         partial = (analyzed or has_candidates) if 'analysisRange' in plan['input'] else bool(checkpoint['manifest'])
-        terminal = 'paused' if error.code == 'RESOURCE_BUSY' else 'partial' if partial else 'failed'
+        if error.code == 'RESOURCE_BUSY':
+            terminal = 'paused'
+        elif partial:
+            terminal = 'partial'
+        else:
+            terminal = 'failed'
         update_state(store, job_id, {'state': terminal, 'error': {'code': error.code, 'message': error.message}}, run_id=run_id, allowed=ACTIVE)
     except Exception:
         update_state(store, job_id, {'state': 'failed', 'error': {'code': 'RECOMMENDATION_FAILED', 'message': '추천 원본·근거·결과를 처리하지 못했습니다.'}}, run_id=run_id, allowed=ACTIVE)

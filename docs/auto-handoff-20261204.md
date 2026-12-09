@@ -1,3 +1,27 @@
+# SFR-007 kjh 통합 검증 완료 — 2026-12-09
+
+사용자가 승인한 두 제목·본문을 유지해 기능 보완과 코드 정리를 분리했다. 최신 kjh `4da6847`에 겹친 16개 공통 파일을 통합했으며 SFR-008 평가·v2·E4 관계/행동 게이트·공유 캐시·기존 UI를 보존했다. 기존 실행기 구성 불일치는 최신 kjh의 failed/CONFIG_CHANGED 계약으로 정합했고, 미디어·모델·평가 호출 전에 거부되는 검증은 유지했다.
+
+최종 게시용 worktree의 전체 로컬 회귀 **1347 passed / 기존 POSIX 1 skipped / 271.92초**. 테스트 보강이 실제 게시용 폴더에 들어갔는지 101개 Python 전수 대조 후 실행했다. Python101개 AST·빌드입력 포함106개 SHA를 동결·재확인했고, 독립 통합 리뷰는 Critical0/Required0이다. 새 v2+영구거부 복구16개 및 E4 후속 오류4개, reviewer 별도6개와 schema544조합 동등성도 확인했다. 묶음은 서로 중복되므로 전체 수에 합산하지 않는다.
+
+네이티브 TIMEOUT fixture 두 곳은 이미 끝난 FFprobe의 실행 속도에 좌우되지 않도록 실행 중 분기 진입을 결정적으로 고정했다. 실제 subprocess·기존 deadline·오류·취소·회수 assertion은 유지했고 제품의 시간 초과 처리 코드는 바꾸지 않았다.
+
+**실제 Gemini·경기 AI·원격 기능 시험·main 병합·배포·클라우드 설정·기능 활성화는 계속 보류**한다. 원격 kjh 푸시 전 현재 Pages branch control을 확인하며, 그 확인 전에는 푸시를 완료로 표시하지 않는다. 원본·DB·클립·로그·기존 예산·롤백 자료를 보존하고 배포 잠금을 보유하지 않는다. 자동 배포 설정은 변경하지 않는다. 아래 SFR-008의 과거 실제 AI 허용은 이번 작업의 승인으로 재사용하지 않는다.
+
+실행 근거는 원래 프로젝트 루트 `.cache/sfr007-kjh-publish-20261209/`의 `final-full-local.log`, `final-publish-manifest.json`, `final-publish-freeze-check.json`, `job-integration.md`, `media-integration.md`, `artifact/ai-integration.md`, `integration-independent-review.md`, `artifact/integrated-refactor-equivalence.json`에 있다. 승인 메시지 원문은 `commit1.txt`, `commit2.txt`이며 실제 최종 SHA·원격 확인은 `local-commits.json`과 후속 푸시 결과에 기록한다.
+
+---
+
+# SFR-007 동작 보존 간소화 — 2026-12-09
+
+사용자가 Agent Skills `code-simplification` 적용을 요청해 r3 통과본에서 제품2파일의 작은3곳을 정리했다. Job terminal과 schema별 범위 선택의 중첩 삼항을 명시 분기로 풀고, scan의 미사용 인덱스/enumerate를 제거했다. 호출과 실패·CAS 의미가 있는 helper는 보존했다. 이전88개 입력 중 나머지86개와 기존 테스트는 변경하지 않았다.
+
+단계별 집중검사310통과,129통과/1제외,144통과/1제외와 동등성 schema180·terminal18조합을 확인했다. 독립 최종 리뷰는 **Critical 0 / Required 0**, 집중428통과/1제외·schema75조합·조건변이8개검출/정상8개재실행을 통과했다. 간소화 후 최종 전체 로컬 회귀도 **1,001통과/기존POSIX1제외·258.10초**로 완료했다. Python83개 AST 오류0이며 88입력은 간소화 동결 후 변경이 없다. [간소화 내역](sfr007-simplification-20261209.md), 프로젝트 루트 `.cache/sfr007-simplification-20261209/`의 원문/patch/독립 리뷰/로그 참조. 이전 r3의 변경0·해시는 그 당시 입력 기록이다.
+
+실제 Gemini·지정 경기 AI·원격 웹·커밋/푸시/main 병합·이미지 빌드·클라우드 변경·배포·활성화는 계속 보류한다. 배포 중인 작업과 보유 잠금은 없고 원본·DB·클립·로그·기존 예산·롤백을 보존한다. 아래 기록은 각 시점의 이력이다.
+
+---
+
 # SFR-007 kjh 통합 준비 — 2026-12-09
 
 승인된 두 메시지로 기능 보완과 정리를 분리해 최신 kjh `4da6847` 위에 통합한다. 이번 채팅은 실제 Gemini·경기 AI·원격 웹 시험·main 병합·배포·설정 변경을 계속 보류한다. 아래 SFR-008 채팅의 과거 실제 AI 허용은 이 작업의 승인으로 재사용하지 않는다. 기존 평가·v2·E4·관계·UI와 사용자 데이터를 보존하며 공통 파일 충돌만 로컬에서 통합·재검증한다. 새 원격 푸시 전 자동 배포 설정을 확인한다.

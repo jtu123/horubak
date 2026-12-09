@@ -228,10 +228,16 @@ def _observation(value, evidence, duration, analysis_range=None):
 
 def response_schema(schema, extra, evidence=None):
     wire = copy.deepcopy(schema.model_json_schema())
-    interval = (extra.get('scanRange') if schema in {ScanResponse, LocalDiscoveryResponse} else
-                extra.get('sourceRange') if schema is ActionGateResponse else
-                extra.get('targetRange') if schema is TargetVerificationResponse else
-                extra.get('candidateRange') if schema is VerificationResponse else None)
+    if schema in {ScanResponse, LocalDiscoveryResponse}:
+        interval = extra.get('scanRange')
+    elif schema is ActionGateResponse:
+        interval = extra.get('sourceRange')
+    elif schema is TargetVerificationResponse:
+        interval = extra.get('targetRange')
+    elif schema is VerificationResponse:
+        interval = extra.get('candidateRange')
+    else:
+        interval = None
     if interval is not None:
         left, right = interval['start'], interval['end']
         definition_name = {ScanResponse: 'Observation', LocalDiscoveryResponse: 'LocalObservation',
@@ -781,7 +787,7 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
             release()
     all_events, observations, errors_found = [], [], []
     provider_failures = _ProviderFailures()
-    for span_index, (left, right) in enumerate(scan_spans(start, end, plan['source']['duration'], selected)):
+    for left, right in scan_spans(start, end, plan['source']['duration'], selected):
         guard()
         _dependency_refs(store, plan, left, right, offset)
         span_fingerprint = digest({'input': neutral_fingerprint, 'range': [left, right]})
