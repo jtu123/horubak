@@ -41,6 +41,10 @@ def model(calls, target=(60., 65.), reference=(70., 72.), *, derive=False, repai
             assert not pack['parts'] and not query
             return schema(status='relational', relation='after' if 'after' in plan['input']['purpose'] else 'before',
                 targetAction='prepare', referenceQuery='reveal', adjacent=True, reason='원문 구절')
+        if schema is relations.ReferenceRankingResponse:
+            assert query is not None and query.role=='reference'
+            return schema(matches=[{'eventId':event['eventId'],'relevance':90 if event['action']=='reveal'else 0}
+                                   for event in extra['observations']])
         if schema is scan.MatchResponse:
             assert query is not None
             action = 'reveal' if query.role == 'reference' else 'prepare'
@@ -232,7 +236,7 @@ def test_successful_relation_does_not_complete_an_unobserved_outer_scan_range(mo
     assert len(result['candidates'])==1 and result['errorCode']=='PROVIDER_RETRYABLE'
 
 
-@pytest.mark.parametrize('kind',['intent','quoted_intent','reference_match','action_gate','reference_context','relation_context'])
+@pytest.mark.parametrize('kind',['intent','quoted_intent','reference_match','reference_rank','action_gate','reference_context','relation_context'])
 def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generation_schema(monkeypatch,kind):
     import json
     from types import SimpleNamespace
@@ -251,6 +255,10 @@ def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generatio
     elif kind=='reference_match':
         schema=scan.MatchResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'reference')
         extra={'observations':[]};response={'matches':[]}
+    elif kind=='reference_rank':
+        schema=relations.ReferenceRankingResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'reference')
+        extra={'observations':[{'eventId':'event-a'},{'eventId':'event-b'}]}
+        response={'matches':[{'eventId':'event-a','relevance':0},{'eventId':'event-b','relevance':30}]}
     elif kind=='action_gate':
         schema=refinement.ActionGateResponse;scope=relations.QueryScope.from_intent(plan['input']['purpose'],intent,'action')
         extra={'anchorRange':{'start':60.,'end':65.},'sourceRange':{'start':59.,'end':66.}}
@@ -279,6 +287,9 @@ def test_new_stages_use_the_single_budgeted_sdk_gateway_and_same_count_generatio
                 assert 'anyOf'not in captured['schema']['properties']['literalQuote']
             if kind=='quoted_intent':
                 assert {row['type']for row in captured['schema']['properties']['literalQuote']['anyOf']}=={'string','null'}
+            if kind=='reference_rank':
+                assert captured['schema']['properties']['matches']['minItems']==captured['schema']['properties']['matches']['maxItems']==2
+                assert captured['schema']['$defs']['ReferenceRankedEvent']['properties']['eventId']['enum']==['event-a','event-b']
             if scope:
                 assert payload['queryScope']=={'role':scope.role,'intentDigest':scope.intentDigest}
                 assert plan['input']['purpose'] not in json.dumps(payload)
@@ -447,7 +458,7 @@ def test_actual_overlapping_reference_hints_do_not_hide_rank_three_real_window_o
             result=base(store,plan,pack,schema,instruction,extra,fps,guard,query=query)
             result.events.append(refinement.LocalObservation.model_validate(observed(pack,182.,184.,'separate observed motion')))
             return result
-        if schema is scan.MatchResponse and query.role=='reference':
+        if schema in {scan.MatchResponse,relations.ReferenceRankingResponse}and query.role=='reference':
             calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query})
             return schema(matches=[{'eventId':row['eventId'],'relevance':95 if row['eventStartSeconds']<100 else 55}
                                    for row in extra['observations']if row['action']=='reveal'])
@@ -483,7 +494,7 @@ def test_each_reference_window_reaches_actual_av_even_when_its_child_text_match_
             calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query,'pack':copy.deepcopy(pack)})
             row=observation_payload(pack,75.45,77.45);row['action']='unrelated commentary'
             return schema(status='observed',events=[row],reason='Purpose-blind original observation')
-        if schema is scan.MatchResponse and query.role=='reference':
+        if schema in {scan.MatchResponse,relations.ReferenceRankingResponse}and query.role=='reference':
             calls.append({'schema':schema,'extra':copy.deepcopy(extra),'query':query,'pack':copy.deepcopy(pack)})
             coarse=all(row['eventId'].startswith('event-')for row in extra['observations'])
             return schema(matches=[{'eventId':row['eventId'],'relevance':95 if row['eventStartSeconds']<100 else 55}

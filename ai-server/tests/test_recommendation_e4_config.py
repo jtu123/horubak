@@ -14,7 +14,7 @@ from tracking_worker import TrackingFailure
 def test_e4_operator_flag_changes_only_private_policy_and_keeps_neutral_observations_equivalent(current,monkeypatch):
     assert current['refinementPolicy']['version'] == 'fresh-local-v2'
     monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
-    assert new['refinementPolicy']['version'] == 'fresh-local-v6'
+    assert new['refinementPolicy']['version'] == 'fresh-local-v7'
     assert new['refinementPolicy']['citationRepairVersion'] == 'same-av-once-v1'
     assert new['refinementPolicy']['relationVersion'] == 'structured-bound-v1'
     assert {key:value for key,value in current.items() if key!='refinementPolicy'} == {key:value for key,value in new.items() if key!='refinementPolicy'}
@@ -44,11 +44,11 @@ def test_old_pending_v2_cannot_execute_models_under_new_e4_policy(current,monkey
     assert jobs.plan_for(store,identity)==old and not any(key.endswith('/budget.json')for key in store.objects)
 
 
-@pytest.mark.parametrize('previous',['fresh-local-v3','fresh-local-v4','fresh-local-v5'])
+@pytest.mark.parametrize('previous',['fresh-local-v3','fresh-local-v4','fresh-local-v5','fresh-local-v6'])
 def test_old_pending_private_policy_cannot_resume_under_current_policy(current,monkeypatch,previous):
     monkeypatch.setenv('RECOMMENDATION_E4_ENABLED','true');new=configuration()
     old=copy.deepcopy(new);old['refinementPolicy']['version']=previous
-    assert new['refinementPolicy']['version']=='fresh-local-v6'and not compatible_configuration(old,new)
+    assert new['refinementPolicy']['version']=='fresh-local-v7'and not compatible_configuration(old,new)
     store=MemoryStore();identity=str(uuid.uuid4())
     monkeypatch.setattr(jobs,'configuration',lambda:old)
     jobs.create_job(store,identity,source(60),{'purpose':'prepare before reveal','signals':['visual']})
@@ -61,7 +61,7 @@ def test_old_pending_private_policy_cannot_resume_under_current_policy(current,m
     assert jobs.plan_for(store,identity)==original and not any(key.endswith('/budget.json')for key in store.objects)
 
 
-@pytest.mark.parametrize('previous',['fresh-local-v3','fresh-local-v4','fresh-local-v5'])
+@pytest.mark.parametrize('previous',['fresh-local-v3','fresh-local-v4','fresh-local-v5','fresh-local-v6'])
 def test_published_private_result_and_adoption_hash_remain_exact_under_current_policy(current,monkeypatch,previous):
     from full_tracking_job import digest
     from test_recommendation_job import collect,recommend

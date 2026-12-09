@@ -20,7 +20,8 @@ from recommendation_model import _FORBIDDEN_CONTROL, _PUBLIC_WHITESPACE, _settle
 from recommendation_range import analysis_bounds, validate_range_evidence
 from recommendation_schema import describe_choices, provider_schema
 from recommendation_relations import (QueryScope, TemporalIntentResponse, TemporalContextResponse,
-                                      INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION, constrain_intent_schema)
+                                      INTENT_INSTRUCTION, RELATION_CONTEXT_INSTRUCTION, constrain_intent_schema,
+                                      ReferenceRankingResponse, constrain_reference_ranking_schema)
 from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, LocalDiscoveryResponse, TargetVerificationResponse,
     ACTION_GATE_INSTRUCTION, CONTEXT_INSTRUCTION, ActionGateResponse, ContextResponse, DirectAction, media_only,
     anchor_id, combine_packs, media_proof, require_video_coverage, split_interval, target_bounds, validate_media_proof, validate_target_event)
@@ -238,15 +239,18 @@ def response_schema(schema, extra, evidence=None):
         ids = sorted({item['id'] for item in evidence or []})
         if ids:
             describe_choices(definition['evidenceIds']['items'], ids)
-    elif schema is MatchResponse:
+    elif schema in {MatchResponse, ReferenceRankingResponse}:
         ids = sorted({item['eventId'] for item in extra.get('observations', [])})
         if ids:
-            describe_choices(wire['$defs']['MatchedEvent']['properties']['eventId'], ids)
+            definition = 'MatchedEvent' if schema is MatchResponse else 'ReferenceRankedEvent'
+            describe_choices(wire['$defs'][definition]['properties']['eventId'], ids)
     elif schema in {ContextResponse, TemporalContextResponse}:
         describe_choices(wire['properties']['evidenceIds']['items'], sorted({item['id'] for item in evidence or []}))
         if schema is TemporalContextResponse:
             describe_choices(wire['properties']['referenceEvidenceIds']['items'], extra['reference']['evidenceIds'])
-    return provider_schema(wire)
+    projected = provider_schema(wire)
+    return (constrain_reference_ranking_schema(projected, extra['observations'])
+            if schema is ReferenceRankingResponse else projected)
 
 
 def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=None):
@@ -264,9 +268,11 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
     scoped_purpose = None
     if query is not None:
         if (not isinstance(query, QueryScope) or query.role not in {'reference', 'action'}
-                or schema not in {MatchResponse, ActionGateResponse, ContextResponse}):
+                or schema not in {MatchResponse, ReferenceRankingResponse, ActionGateResponse, ContextResponse}):
             raise ValueError('Only internal typed matching/action contexts may scope a user clause')
         scoped_purpose = query.validate(plan['input']['purpose'])
+    if schema is ReferenceRankingResponse and (query is None or query.role != 'reference'):
+        raise ValueError('Reference ranking requires a grounded reference clause')
     selected = plan['input'].get('analysisRange')
     if selected is not None:
         lower, upper = analysis_bounds(plan['source'], plan['input'])
@@ -281,6 +287,7 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
     if selected is not None:
         payload['analysisRange'] = selected
     stage = {ScanResponse: 'discovery', LocalDiscoveryResponse: 'local_discovery', MatchResponse: 'purpose_match',
+             ReferenceRankingResponse: 'reference_ranking',
              VerificationResponse: 'verification', TargetVerificationResponse: 'target_verification',
              ActionGateResponse: 'direct_action', ContextResponse: 'context_resolution',
              TemporalIntentResponse: 'temporal_intent', TemporalContextResponse: 'temporal_context'}[schema]
@@ -444,15 +451,31 @@ class _ProviderFailures:
                 raise error
 
 
-def _match_events(store, plan, index, events, fingerprint, guard, model_request):
+def _match_events(store, plan, index, events, fingerprint, guard, model_request, *, validate_matches=None):
     selected, failures = {}, []
     provider_failures = _ProviderFailures()
     batch_size = plan['configuration']['coverage'].get('matchBatchEvents', 8)
+    cached = {}
+    if validate_matches is not None:
+        # Validate all immutable hits before spending on any missing batch.
+        for offset in range(0, len(events), batch_size):
+            guard()
+            batch = events[offset:offset + batch_size]
+            identity = digest({'input': fingerprint, 'events': batch})
+            saved = _read(store, _cache_path(plan, index, 'matched', identity), identity)
+            if saved is not None:
+                try:
+                    validate_matches(saved['matches'], batch)
+                except (ValueError, KeyError, TypeError) as error:
+                    record_failure(store, plan, 'purpose_match.cache', error,
+                                   raw_response=json.dumps(saved, ensure_ascii=False), context={'batchStart': offset})
+                    raise TrackingFailure('MODEL_RESPONSE_INVALID', '기준 순위 캐시의 전체 원본 ID를 확인하지 못했습니다.') from error
+            cached[offset] = saved
     for offset in range(0, len(events), batch_size):
         batch = events[offset:offset + batch_size]
         identity = digest({'input': fingerprint, 'events': batch})
         path = _cache_path(plan, index, 'matched', identity)
-        saved = _read(store, path, identity)
+        saved = cached[offset] if validate_matches is not None else _read(store, path, identity)
         if saved is None:
             response = None
             try:
@@ -464,6 +487,8 @@ def _match_events(store, plan, index, events, fingerprint, guard, model_request)
                 ids = [row['eventId'] for row in matches]
                 if len(ids) != len(set(ids)) or any(identity not in allowed for identity in ids):
                     raise ValueError('Purpose matcher invented or duplicated an event ID')
+                if validate_matches is not None:
+                    validate_matches(matches, batch)
                 saved = {'matches': matches}
                 _save(store, path, identity, saved, guard)
             except TrackingFailure as error:

@@ -12,6 +12,8 @@ from recommendation_relations import (INTENT_INSTRUCTION, RELATION_CONTEXT_INSTR
     TemporalIntentResponse, TemporalContextResponse, has_temporal_cue, validate_intent,
     create_reference_proof, validate_reference_proof, relation_bounds, derived_window,
     relation_dependency_digest, validate_relation)
+from recommendation_relations import (ReferenceRankingResponse, REFERENCE_RANKING_INSTRUCTION,
+                                      REFERENCE_RANKING_WIRE_VERSION, validate_reference_matches)
 from tracking_worker import TrackingFailure
 
 
@@ -49,6 +51,13 @@ def _select_reference_seeds(engine, plan, ranked):
 def _scoped(request, scope):
     def call(store, plan, pack, schema, instruction, extra, fps, guard):
         return request(store, plan, pack, schema, instruction, extra, fps, guard, query=scope)
+    return call
+
+
+def _reference_ranking(request, scope):
+    def call(store, plan, pack, schema, instruction, extra, fps, guard):
+        return request(store, plan, pack, ReferenceRankingResponse, REFERENCE_RANKING_INSTRUCTION,
+                       extra, fps, guard, query=scope)
     return call
 
 
@@ -232,6 +241,8 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
         scope_action = QueryScope.from_intent(plan['input']['purpose'], intent, 'action')
         base = digest({'fingerprint': fingerprint, 'intent': intent.model_dump(), 'policy': policy})
         reference_base = digest({'intent': intent_key, 'source': source_sha, 'policy': policy,
+            'rankingInstruction': REFERENCE_RANKING_INSTRUCTION, 'rankingSchema': ReferenceRankingResponse.model_json_schema(),
+            'rankingWireVersion': REFERENCE_RANKING_WIRE_VERSION,
             'actionInstruction': engine.ACTION_GATE_INSTRUCTION, 'actionSchema': engine.ActionGateResponse.model_json_schema(),
             'contextInstruction': CONTEXT_INSTRUCTION, 'contextSchema': ContextResponse.model_json_schema()})
         reference_path = f'recommendation-jobs/{plan["id"]}/temporal-reference-{reference_base}.json'
@@ -239,7 +250,8 @@ def generate_relative(store, plan, source_sha, index, all_events, observations, 
         if pointer is None:
             reference_pool = _available_reference_events(engine, store, plan, neutral_fingerprint, all_events, guard, audio_metadata)
             ref_seeds, errors = engine._match_events(store, plan, index, reference_pool, digest({'base': reference_base, 'role': 'reference'}),
-                                                    guard, _scoped(request, scope_ref))
+                                                    guard, _reference_ranking(request, scope_ref),
+                                                    validate_matches=validate_reference_matches)
             failures.extend(errors)
             ref_seeds = _select_reference_seeds(engine, plan, ref_seeds)
         else:
