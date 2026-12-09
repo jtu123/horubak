@@ -70,9 +70,11 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       {active && <button type="button" className="text-link" disabled={busy || state.job.state === 'cancelling'} onClick={() => void state.cancel()}>추천 중단</button>}
       {state.job.resumeAllowed && <button type="button" className="btn secondary" disabled={busy || state.configured !== true || !!state.job.input.analysisRange && !rangeSupported} onClick={() => void state.resume()}>저장된 지점부터 재개</button>}
       {state.job.error && <p className="field-error">{state.job.error.message}</p>}</div>}
-    {state.showingPrevious && <p className="muted">새 추천을 분석하는 동안 이전 후보를 표시합니다.</p>}
-    {state.result?.evaluation && <div className="recommendation-evaluation" aria-label="표시한 후보 평가" role="status">
-      <p><strong>{state.result.evaluation.state === 'completed' ? '목적 평가 완료' : state.result.evaluation.state === 'partial' ? '일부 후보 평가됨' : '목적 적합도 미평가'}</strong> · {state.result.evaluation.purpose}</p>
+    {state.showingPrevious && <p className="muted">{active ? '새 추천을 분석하는 동안 이전 후보를 표시합니다.' : '저장된 이전 추천 결과를 표시합니다.'}</p>}
+    {state.result?.evaluation && <div className="recommendation-evaluation" aria-label="표시한 후보 평가" role="status"
+      data-evaluation-job-id={state.result.jobId} data-evaluation-result-version={state.result.resultVersion}>
+      {state.showingPrevious && <p className="muted">이전 추천 결과 · 버전 v{state.result.resultVersion}</p>}
+      <p><strong>{state.showingPrevious && '이전 추천 · '}{state.result.evaluation.state === 'completed' ? '목적 평가 완료' : state.result.evaluation.state === 'partial' ? '일부 후보 평가됨' : '목적 적합도 미평가'}</strong> · {state.result.evaluation.purpose}</p>
       <p className="muted">평가 {state.result.evaluation.coverage.evaluated} / 전체 {state.result.evaluation.coverage.total}개
         {' · '}미평가 {state.result.evaluation.coverage.unevaluated}개
         {' · '}중복 정리 {state.result.evaluation.coverage.duplicates}개

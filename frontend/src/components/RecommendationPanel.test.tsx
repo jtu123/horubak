@@ -41,17 +41,63 @@ describe('purpose-based recommendation controls', () => {
     expect(running).toContain('추천 중단'); expect(running).not.toContain('저장된 지점부터 재개');
   });
   it('binds the displayed evaluation purpose and coverage to the published result while a new job runs', () => {
-    const result = { evaluation: { purpose: '이전 목적의 핵심 답변', state: 'partial',
+    const result = { jobId: 'previous-result-job', resultVersion: 3, evaluation: { purpose: '이전 목적의 핵심 답변', state: 'partial',
       coverage: { total: 20, evaluated: 15, unevaluated: 5, duplicates: 3, targetLimited: 12, pairsConsidered: 10, pairsEvaluated: 8, truncatedPairs: true } } } as State['result'];
     const html = render(state({ result, showingPrevious: true, job: { state: 'running', input: { purpose: '새로운 목적' }, duration: 36000,
       scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']> }));
     expect(html).toContain('일부 후보 평가됨');
+    expect(html).toContain('새 추천을 분석하는 동안 이전 후보를 표시합니다.');
+    expect(html).toContain('이전 추천 · 일부 후보 평가됨');
+    expect(html).toContain('이전 추천 결과 · 버전 v3');
+    expect(html).toContain('data-evaluation-job-id="previous-result-job"');
+    expect(html).toContain('data-evaluation-result-version="3"');
     expect(html).toContain('이전 목적의 핵심 답변');
     expect(html).toContain('미평가 5개');
     expect(html).toContain('중복 정리 3개');
     expect(html).toContain('목표 개수 제한 12개');
     expect(html).toContain('일부 후보 쌍은 중복 여부를 확인하지 못했어요');
     expect(html).not.toContain('새로운 목적');
+  });
+  it.each([
+    ['cancelled', '추천 중단됨'], ['failed', '추천 실패'], ['interrupted', '실행 중단됨'],
+  ] as const)('identifies the preserved evaluation after a new v0 job is %s', (jobState, label) => {
+    const result = { jobId: 'previous-completed-job', resultVersion: 1, evaluation: { purpose: '이전 동점골의 빌드업', state: 'completed',
+      coverage: { total: 0, evaluated: 0, unevaluated: 0, duplicates: 0, targetLimited: 0, pairsConsidered: 0, pairsEvaluated: 0, truncatedPairs: false } } } as State['result'];
+    const job = { id: 'new-v0-job', resultVersion: 0, state: jobState, input: { purpose: '새롭게 요청한 선방' }, duration: 36000,
+      scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']>;
+    const html = render(state({ result, showingPrevious: true, job }));
+    expect(html).toContain(label);
+    expect(html).toContain('data-recommendation-job-id="new-v0-job" data-result-version="0"');
+    expect(html).toContain('저장된 이전 추천 결과를 표시합니다.');
+    expect(html).not.toContain('새 추천을 분석하는 동안');
+    expect(html).toContain('이전 추천 · 목적 평가 완료');
+    expect(html).toContain('이전 추천 결과 · 버전 v1');
+    expect(html).toContain('이전 동점골의 빌드업');
+    expect(html).toContain('평가 0 / 전체 0개');
+    expect(html).toContain('data-evaluation-job-id="previous-completed-job"');
+    expect(html).toContain('data-evaluation-result-version="1"');
+    expect(html).not.toContain('data-evaluation-job-id="new-v0-job"');
+    expect(html).not.toContain('새롭게 요청한 선방');
+  });
+  it('does not render an evaluation for a cancelled v0 job without a published result', () => {
+    const job = { id: 'cancelled-no-result', resultVersion: 0, state: 'cancelled', input: { purpose: '장면' }, duration: 36000,
+      scanRanges: [], analyzedRanges: [], failedRanges: [], resumeAllowed: false, error: null } as unknown as NonNullable<State['job']>;
+    const html = render(state({ job }));
+    expect(html).toContain('추천 중단됨');
+    expect(html).not.toContain('표시한 후보 평가');
+    expect(html).not.toContain('목적 평가 완료');
+    expect(html).not.toContain('이전 추천 결과');
+  });
+  it('keeps the current published evaluation distinct from a preserved previous result', () => {
+    const result = { jobId: 'current-completed-job', resultVersion: 2, evaluation: { purpose: '현재 목적의 평가', state: 'completed',
+      coverage: { total: 1, evaluated: 1, unevaluated: 0, duplicates: 0, targetLimited: 0, pairsConsidered: 0, pairsEvaluated: 0, truncatedPairs: false } } } as State['result'];
+    const html = render(state({ result }));
+    expect(html).toContain('목적 평가 완료');
+    expect(html).toContain('현재 목적의 평가');
+    expect(html).toContain('data-evaluation-job-id="current-completed-job"');
+    expect(html).toContain('data-evaluation-result-version="2"');
+    expect(html).not.toContain('이전 추천 ·');
+    expect(html).not.toContain('이전 추천 결과');
   });
   it('defaults to whole source and disables unsupported custom-range selection', () => {
     const html = render(state({ analysisRangeVersion: 0 }));

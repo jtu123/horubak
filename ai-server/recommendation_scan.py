@@ -25,7 +25,7 @@ from recommendation_relations import (QueryScope, TemporalIntentResponse, Tempor
 from recommendation_refinement import (LOCAL_INSTRUCTION, TARGET_INSTRUCTION, LocalDiscoveryResponse, TargetVerificationResponse,
     ACTION_GATE_INSTRUCTION, CONTEXT_INSTRUCTION, ActionGateResponse, ContextResponse, DirectAction, media_only,
     anchor_id, combine_packs, media_proof, require_video_coverage, split_interval, target_bounds, validate_media_proof, validate_target_event)
-from settings import GEMINI_TIMEOUT_MS, gemini_settings
+from settings import RECOMMENDATION_SCAN_TIMEOUT_MS, gemini_settings
 from tracking_worker import TrackingFailure
 
 BUDGET_STOP_CODES = {'GENERATION_BUDGET_EXHAUSTED', 'BUDGET_EXHAUSTED', 'DAILY_BUDGET_EXHAUSTED'}
@@ -312,7 +312,7 @@ def request(store, plan, pack, schema, instruction, extra, fps, guard, *, query=
         wire_schema = constrain_intent_schema(wire_schema, plan['input']['purpose'])
     raw = None
     try:
-        with genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=GEMINI_TIMEOUT_MS, api_version='v1',
+        with genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=RECOMMENDATION_SCAN_TIMEOUT_MS, api_version='v1',
                           retry_options=types.HttpRetryOptions(attempts=1))) as client:
             guard()
             reserve(store, plan['id'], owner, config)
