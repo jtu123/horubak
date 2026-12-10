@@ -1,3 +1,4 @@
+import { revision } from './analysis.js';
 import type { Express } from 'express';
 import { audit } from './database-contract.js';
 import type { Database, SqlValue, UserRow } from './database-contract.js';
@@ -79,7 +80,7 @@ function validTimestamp(value: unknown) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
-export function mountAdmin(app: Express, db: Database, security: ReturnType<typeof createSecurity>) {
+export function mountAdmin(app: Express, db: Database, security: ReturnType<typeof createSecurity>, beforeArchive?: (ownerId: string, projectId: string, sourceRevision: string) => void) {
   app.use('/api/admin', (req, _res, next) => { security.admin(req); next(); });
   app.get('/api/admin/overview', (_req, res) => {
     const now = Date.now();
@@ -162,7 +163,9 @@ export function mountAdmin(app: Express, db: Database, security: ReturnType<type
     const reason = validate.text(body.reason, 300, '변경 사유', 5);
     if (typeof body.archived !== 'boolean') throw new HttpError(400, 'INVALID_INPUT', '보관 상태를 확인해 주세요.');
     db.transaction(() => {
-      if (!db.prepare('SELECT id FROM projects WHERE owner_id=? AND id=?').get(ownerId, id)) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      const project = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(ownerId, id);
+      if (!project) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      if (body.archived) beforeArchive?.(ownerId, id, revision(JSON.parse(String(project.document))));
       db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(body.archived ? new Date().toISOString() : null, ownerId, id);
       db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(ownerId);
       audit(db, actor.id, body.archived ? 'project.archive' : 'project.restore', ownerId + '/' + id, reason);

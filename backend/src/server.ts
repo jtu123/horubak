@@ -1,4 +1,6 @@
+import { mountInformationJobs } from './information-jobs.js';
 import express from 'express';
+import { mountInformation } from './information.js';
 import type { ErrorRequestHandler, Express } from 'express';
 import { randomUUID } from 'node:crypto';
 import { mountCloudRender } from './cloud-render.js';
@@ -44,12 +46,14 @@ export async function createApp(db: Database, options: ServerOptions) {
   mountAnalysisConnectivity(app, security, options.analysis);
   const transcription = mountFullTranscription(app, db, security, { analysis: options.analysis, origin: options.origin });
   const recommendations = mountRecommendations(app, db, security, { analysis: options.analysis, origin: options.origin });
+  const informationJobs = mountInformationJobs(app, db, security, options.analysis);
   mountFullTracking(app, db, security, { analysis: options.analysis, origin: options.origin,
-    beforeSourceChange: async req => { await transcription.beforeSourceChange(req); await recommendations.beforeSourceChange(req); },
-    assertNoReservedSourceChange: (...args) => { transcription.assertNoReservedSourceChange(...args); recommendations.assertNoReservedSourceChange(...args); },
+    beforeSourceChange: async req => { await transcription.beforeSourceChange(req); await recommendations.beforeSourceChange(req); await informationJobs.beforeSourceChange(req); },
+    assertNoReservedSourceChange: (...args) => { transcription.assertNoReservedSourceChange(...args); recommendations.assertNoReservedSourceChange(...args); informationJobs.assertNoReservedSourceChange(...args); },
   });
   options.mountSources?.(app, security);
   if (!options.mountSources) mountCloudRender(app, db, security, options.analysis);
+  mountInformation(app, db, security, options.analysis);
   mountAnalysis(app, db, security, options.analysis);
   mountTracking(app, db, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);
@@ -144,6 +148,7 @@ export async function createApp(db: Database, options: ServerOptions) {
       validateRecommendationClips(db, owner.id, document.id as string, document);
       if (existing && revision(JSON.parse(existing.document)) !== revision(document as unknown as import('./analysis.js').ProjectSource)) {
         recommendations.assertNoReservedSourceChange(owner.id, document.id as string, revision(JSON.parse(existing.document)));
+        informationJobs.assertNoReservedSourceChange(owner.id, document.id as string, revision(JSON.parse(existing.document)));
       }
       return document;
     }); const ids = documents.map(doc => doc.id as string);
@@ -165,7 +170,11 @@ export async function createApp(db: Database, options: ServerOptions) {
         db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?) ON CONFLICT(owner_id,id) DO UPDATE SET document=excluded.document').run(owner.id, doc.id as string, JSON.stringify(doc));
       }
       const active = db.prepare('SELECT id FROM projects WHERE owner_id=? AND archived_at IS NULL').all(owner.id) as { id: string }[];
-      for (const row of active) if (!ids.includes(row.id)) db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(new Date().toISOString(), owner.id, row.id);
+      for (const row of active) if (!ids.includes(row.id)) {
+        const previous = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(owner.id, row.id)!;
+        informationJobs.assertNoReservedSourceChange(owner.id, row.id, revision(JSON.parse(String(previous.document))));
+        db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(new Date().toISOString(), owner.id, row.id);
+      }
       db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(owner.id);
       return current.workspace_version + 1;
     });
@@ -177,7 +186,7 @@ export async function createApp(db: Database, options: ServerOptions) {
     if (!row) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
     res.json({ project: JSON.parse(row.document) });
   });
-  mountAdmin(app, db, security);
+  mountAdmin(app, db, security, informationJobs.assertNoReservedSourceChange);
   app.use('/api', (_req, _res) => { throw new HttpError(404, 'NOT_FOUND', 'API를 찾을 수 없습니다.'); });
   if (options.staticDirectory) {
     const directory = resolve(options.staticDirectory);

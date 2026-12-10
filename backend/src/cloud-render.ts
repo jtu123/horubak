@@ -23,7 +23,8 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
     const input = record(req.body), requestedEdit = assembly ? null : record(input.edit);
     const styled = !!requestedEdit && (requestedEdit.autoCrop !== undefined || requestedEdit.subtitleVisible !== false
       && (requestedEdit.subtitleWordHighlight === true || Array.isArray(requestedEdit.subtitleHighlightKeywords) && requestedEdit.subtitleHighlightKeywords.length > 0));
-    const mode: RenderMode = assembly ? 'assembly' : styled ? 'styled' : 'base';
+    const information = !!requestedEdit && ['material','split'].includes(String(requestedEdit.layout));
+    const mode: RenderMode = assembly ? 'assembly' : styled || information ? 'styled' : 'base';
     const getSnapshot = () => renderSnapshot(db, security.user(req).id, String(req.params.id), input, mode);
     const expected = getSnapshot();
     const recheck = () => { if (getSnapshot().fingerprint !== expected.fingerprint) throw renderChanged(); };
@@ -63,6 +64,16 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
       } else {
         const { subtitle: _manual, subtitleHighlightColor: _color, subtitleWordHighlight: _words, ...edit } = expected.clips[0]!.edit;
         payload = { ownerId: expected.ownerId, projectId: expected.projectId, clipId: expected.clips[0]!.clipId, source: expected.source, edit: { ...edit, subtitleSrt } };
+      }
+      if (expected.clips.some(clip => clip.informationAnalysis)) {
+        const config = checkedMediaConfig(await renderProviderJson(analysis, '/api/media/config', undefined, abort.signal, recheck, 4096)); recheck();
+        if (config.informationLayoutVersion !== 1) throw new HttpError(422, 'UNSUPPORTED_RENDER_CAPABILITY', '출력 서버가 자료·분할 화면을 지원하지 않습니다.');
+        const inputPayload = payload as { edit: Record<string, unknown> };
+        delete (payload as Record<string, unknown>).informationAnalysis;
+        inputPayload.edit.informationAnalysis = expected.clips[0]!.informationAnalysis;
+        delete inputPayload.edit.informationAnalysisId;
+      } else if (payload && typeof payload === 'object' && 'edit' in payload) {
+        delete (payload as { edit: Record<string, unknown> }).edit.informationAnalysisId;
       }
       const body = JSON.stringify(payload);
       if (mode !== 'base' && Buffer.byteLength(body, 'utf8') > MAX_INTERNAL_RENDER_BYTES) throw new HttpError(413, 'MEDIA_RENDER_INPUT_LIMIT', '출력 자막이 요청 한도를 초과했습니다.');

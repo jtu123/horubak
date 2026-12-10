@@ -16,6 +16,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   }
   const assembly = input.assembly;
   if (input.autoCropVersion !== undefined && input.autoCropVersion !== 1
+    || input.informationLayoutVersion !== undefined && input.informationLayoutVersion !== 1
     || input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
     || assembly !== undefined && (!assembly || typeof assembly !== 'object' || Array.isArray(assembly)
       || Object.keys(assembly).length !== Object.keys(assemblyCapability).length
@@ -25,6 +26,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   return { ...expected, enabled: input.enabled,
     ...(input.autoCropVersion === 1 ? { autoCropVersion: 1 as const } : {}),
     ...(input.wordHighlightVersion === 1 ? { wordHighlightVersion: 1 as const } : {}),
+    ...(input.informationLayoutVersion === 1 ? { informationLayoutVersion: 1 as const } : {}),
     ...(input.assembly !== undefined ? { assembly: assemblyCapability } : {}) };
 }
 
@@ -76,10 +78,15 @@ export function renderEdit(input: unknown, sourceDuration: number, extended = fa
     subtitleHighlightKeywords, subtitleHighlightColor: text(edit.subtitleHighlightColor ?? '#ffe18b', 7),
     subtitleWordHighlight: boolean(edit.subtitleWordHighlight ?? false),
     cropX: number(edit.cropX ?? 50), cropY: number(edit.cropY ?? 50), scale: number(edit.scale ?? 1),
+    ...(edit.informationAnalysisId !== undefined ? { informationAnalysisId: text(edit.informationAnalysisId, 100) } : {}),
     layout: choice(edit.layout ?? 'speaker', ['speaker', 'full', 'material', 'split']), aspectRatio: choice(edit.aspectRatio ?? '9:16', ['9:16', '16:9', '1:1', '4:5']),
   };
   if (!Number.isInteger(result.subtitleSize) || result.subtitleSize < 8 || result.subtitleSize > 96 || !/^#[0-9a-f]{6}$/i.test(result.subtitleColor) || !/^#[0-9a-f]{6}$/i.test(result.subtitleHighlightColor)) throw invalid();
-  if (!['full', 'speaker'].includes(result.layout) || !autoCrop && (result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1) || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
+  const information = ['material','split'].includes(result.layout);
+  if (autoCrop && information) throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '자료·분할 화면에서는 자동 구도를 끈 뒤 출력해 주세요.');
+  if (information && result.subtitleVisible && result.subtitlePosition !== 'bottom') throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '자료 화면의 자막은 아래쪽에 배치해 주세요.');
+  if (information && (typeof result.informationAnalysisId !== 'string' || !/^[a-f0-9-]{36}$/.test(result.informationAnalysisId) || result.aspectRatio !== '9:16')) throw invalid();
+  if (!information && !['full', 'speaker'].includes(result.layout) || !autoCrop && (result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1) || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
     throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·중앙 채움과 기본 자막을 지원합니다. 위치·확대·단어 강조를 기본값으로 바꿔 주세요.');
   }
   return result;

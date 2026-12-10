@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { resolveInformation } from './information.js';
 import { ownedProject, revision, type ProjectSource } from './analysis.js';
 import type { Database } from './database-contract.js';
 import { sameSource, sourceResult } from './full-tracking-contract.js';
@@ -52,7 +53,9 @@ export function renderSnapshot(db: Database, ownerId: string, projectId: string,
     if (edit.endSeconds > source.duration) throw invalid();
     if (mode !== 'assembly' && semanticHash(edit) !== semanticHash(renderEdit(input.edit, project.duration, mode !== 'base'))) throw renderChanged();
     if (clip.recommendationRef !== undefined && record(clip.recommendationRef).sourceUploadId !== source.uploadId) throw renderChanged();
-    return { clipId: id, edit, ...(clip.recommendationRef !== undefined ? { recommendationRef: clip.recommendationRef, recommendationCandidate: clip.recommendationCandidate } : {}) };
+    const informationAnalysis = ['material','split'].includes(edit.layout) ? resolveInformation(db, ownerId, projectId, id, source, edit.startSeconds, edit.endSeconds, edit.informationAnalysisId) : undefined;
+    if (mode === 'assembly' && informationAnalysis) throw new HttpError(422, 'UNSUPPORTED_RENDER_CAPABILITY', '자료·분할 화면은 단일 클립 출력으로 이용해 주세요.');
+    return { clipId: id, edit, ...(informationAnalysis ? { informationAnalysis } : {}), ...(clip.recommendationRef !== undefined ? { recommendationRef: clip.recommendationRef, recommendationCandidate: clip.recommendationCandidate } : {}) };
   });
   if (mode !== 'base') validateRecommendationClips(db, ownerId, projectId, { clips: clips.map(clip => ({ ...clip, id: clip.clipId })) });
   // Each validated clip is at most 60 seconds, so 20 clips also bounds the

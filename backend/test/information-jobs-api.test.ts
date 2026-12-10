@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import express from 'express';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { createApp } from '../src/server.js';
+import { openDatabase } from '../src/database.js';
+import { revision } from '../src/analysis.js';
+import { INFORMATION_FULL_POLICY } from '../src/information-jobs-contract.js';
+
+test('full information HTTP owns jobs, coalesces creation, preserves cancellation intent, restores short windows and clip snapshots',async()=>{
+ const db=openDatabase(':memory:');const provider=express();provider.use(express.json());
+ let current:any=null,creates=0,nativeCalls=0,windowCalls=0,cancels=0,holdCreate=false,holdStatus=false;
+ let createEntered:(()=>void)|undefined,createRelease:(()=>void)|undefined,statusEntered:(()=>void)|undefined,statusRelease:(()=>void)|undefined;
+ let digest='a'.repeat(64),holdWindows=false,windowEntered:(()=>void)|undefined,windowRelease:(()=>void)|undefined;
+ const config={enabled:true,protocol:'information-full-v1',chunkSeconds:60,sampleFps:2,maxSourceSeconds:36000,maxSourceBytes:4294967296};
+ provider.get('/api/information/jobs/config',(_q,s)=>s.json(config));
+ provider.post('/api/information/jobs/create',async(q,s)=>{creates++;const b=q.body;current={version:1,id:b.jobId,source:b.source,sourceUploadId:b.source.uploadId,sourceGeneration:b.source.generation,policyVersion:INFORMATION_FULL_POLICY,duration:b.source.duration,chunkSeconds:60,sampleFps:2,totalChunks:Math.ceil(b.source.duration/60),completedChunks:0,processedSeconds:0,regionCount:0,state:'queued',error:null,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};if(holdCreate){createEntered?.();await new Promise<void>(r=>{createRelease=r;});}s.json({job:current});});
+ provider.post('/api/information/jobs/status',async(_q,s)=>{const snapshot=structuredClone(current);if(holdStatus){statusEntered?.();await new Promise<void>(r=>{statusRelease=r;});}s.json({job:snapshot});});
+ provider.post('/api/information/jobs/cancel',(_q,s)=>{cancels++;current={...current,state:'cancelled'};s.json({job:current});});
+ provider.post('/api/information/jobs/resume',(_q,s)=>{current={...current,state:'queued',error:null};s.json({job:current});});
+ provider.post('/api/information/jobs/window',async(q,s)=>{windowCalls++;if(holdWindows){windowEntered?.();await new Promise<void>(r=>{windowRelease=r;});}const start=Math.floor(q.body.start/60)*60,end=Math.min(start+60,current.duration);s.json({job:current,result:end>current.processedSeconds?null:{version:1,id:randomUUID(),sourceUploadId:current.sourceUploadId,sourceGeneration:current.sourceGeneration,startSeconds:start,endSeconds:end,state:'completed',coverage:[{start,end}],regions:[{id:'material',kind:'slide',start,end,box:{x:.1,y:.1,width:.6,height:.5},confidence:.9}],failedRanges:[]},digest:end>current.processedSeconds?null:digest});});
+ provider.post('/api/information/analyze',(q,s)=>{nativeCalls++;const b=q.body;s.json({version:1,id:b.analysisId,sourceUploadId:b.source.uploadId,sourceGeneration:b.source.generation,startSeconds:b.startSeconds,endSeconds:b.endSeconds,state:'completed',coverage:[{start:b.startSeconds,end:b.endSeconds}],regions:[],failedRanges:[]});});
+ const stub=provider.listen(0,'127.0.0.1');await new Promise<void>(r=>stub.once('listening',r));const p=stub.address();assert.ok(p&&typeof p!=='string');
+ const origin='http://127.0.0.1:5173',app=await createApp(db,{origin,secureCookies:false,rateLimit:1000,analysis:{baseUrl:'http://127.0.0.1:'+p.port,serviceToken:'local-full-information-only-service-token',fullTrackingEnabled:true}});
+ const server=app.listen(0,'127.0.0.1');await new Promise<void>(r=>server.once('listening',r));const a=server.address();assert.ok(a&&typeof a!=='string');const base='http://127.0.0.1:'+a.port;
+ class Client{cookie='';csrf='';async send(path:string,method='GET',body?:unknown,csrf=true){const r=await fetch(base+path,{method,headers:{Cookie:this.cookie,Origin:origin,...(method==='GET'?{}:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':this.csrf}:{})})},...(body===undefined?{}:{body:JSON.stringify(body)})});const c=r.headers.get('set-cookie');if(c)this.cookie=c.split(';')[0]!;const value=await r.json();if(value.csrfToken)this.csrf=value.csrfToken;return {status:r.status,value};}async signup(username:string){await this.send('/api/auth/csrf');return this.send('/api/auth/username/signup','POST',{username,password:'LocalCheck123',name:'전체 자료',email:username+'@example.invalid'});}}
+ try{
+ const owner=new Client(),other=new Client();const account=await owner.signup('ifullown');assert.equal(account.status,201);const otherAccount=await other.signup('ifullother');db.prepare("UPDATE users SET role='admin' WHERE id=?").run(otherAccount.value.user.id);const ownerId=account.value.user.id;
+ const projectId=randomUUID(),uploadId=randomUUID(),stamp=new Date().toISOString();
+ const edit={candidateId:'manual',start:45,end:90,subtitle:'',subtitleVisible:false,subtitleSize:26,subtitleColor:'#ffffff',subtitleBold:true,subtitlePosition:'bottom',subtitleHighlightKeywords:[],subtitleHighlightColor:'#ffe18b',cropX:50,cropY:50,scale:1,layout:'full',aspectRatio:'9:16'};
+ const project={id:projectId,title:'전체 자료',genre:'lecture',source:'file',sourceName:'fixture.mp4',fileSize:5000,duration:125,status:'ready',progress:100,favorite:false,createdAt:stamp,updatedAt:stamp,clips:[{id:'A',title:'교차 창',edit,createdAt:stamp,updatedAt:stamp}]};
+ assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:0,projects:[project]})).status,200);
+ const source={uploadId,filename:'fixture.mp4',size:5000,duration:125,width:640,height:360,objectKey:`originals/${ownerId}/${projectId}/${uploadId}`,generation:'1',checksum:'fixture'};
+ db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,projectId,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
+ const root='/api/information/projects/'+projectId,path=root+'/jobs';
+ assert.deepEqual((await owner.send(path+'/config')).value,config);
+ assert.equal((await owner.send(path+'/latest')).value.job,null);
+ assert.equal((await other.send(path,'POST',{})).status,404);
+ assert.equal((await owner.send(path,'POST',{},false)).status,403);
+ assert.equal((await owner.send(path,'POST',{source})).status,400);assert.equal(creates,0);
+ holdCreate=true;let entered!:()=>void;const ready=new Promise<void>(r=>{entered=r;});createEntered=entered;
+ const creation=owner.send(path,'POST',{});await Promise.race([ready,creation.then(x=>{throw new Error("Create returned before provider: "+JSON.stringify(x));})]);
+ const joined=await owner.send(path,'POST',{});assert.equal(joined.status,202);assert.equal(creates,1);const jobId=joined.value.job.id;
+ assert.equal('source' in joined.value.job,false);
+ assert.equal((await other.send(path+'/'+jobId)).status,404);
+ assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:true,reason:'활성 작업 확인'})).status,409);
+ const cancel=await owner.send(path+'/'+jobId+'/cancel','POST',{});assert.equal(cancel.value.job.state,'cancelling');
+ const mutated={...project,sourceName:'other.mp4'};
+ assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[mutated]})).status,409);
+ createRelease?.();assert.equal((await creation).value.job.state,'cancelled');assert.equal(cancels,1);
+ holdCreate=false;
+ assert.equal((await owner.send(path+'/'+jobId+'/resume','POST',{})).value.job.state,'queued');
+ current={...current,state:'failed',error:{code:'TEST_FAILED',message:'local'}};
+ assert.equal((await owner.send(path+'/'+jobId)).value.job.state,'failed');
+ holdStatus=true;let staleFailedEntered!:()=>void;const staleFailedReady=new Promise<void>(r=>{staleFailedEntered=r;});statusEntered=staleFailedEntered;
+ const staleFailed=owner.send(path+'/'+jobId);await staleFailedReady;holdStatus=false;
+ assert.equal((await owner.send(path+'/'+jobId+'/resume','POST',{})).value.job.state,'queued');statusRelease?.();
+ assert.equal((await staleFailed).value.job.state,'queued');
+ assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[mutated]})).status,409);
+ holdStatus=true;let oldPrefixEntered!:()=>void;const oldPrefixReady=new Promise<void>(r=>{oldPrefixEntered=r;});statusEntered=oldPrefixEntered;
+ const oldPrefix=owner.send(path+'/'+jobId);await oldPrefixReady;holdStatus=false;
+ current={...current,state:'running',processedSeconds:120,completedChunks:2,regionCount:2};
+ assert.equal((await owner.send(path+'/'+jobId)).value.job.processedSeconds,120);statusRelease?.();
+ assert.equal((await oldPrefix).value.job.processedSeconds,120);
+ assert.equal((await owner.send(path+'/'+jobId+'/window?start=124')).value.result,null);
+ assert.equal((await owner.send(path+'/'+jobId+'/window?start=125')).status,422);
+ const reused=await owner.send(root+'/analyze','POST',{clipId:'A'});assert.equal(reused.status,200);assert.equal(reused.value.analysis.startSeconds,45);assert.equal(nativeCalls,0);assert.equal(reused.value.analysis.regions.length,2);
+ const before=windowCalls;assert.equal((await owner.send(root+'/analyze','POST',{clipId:'A'})).value.analysis.id,reused.value.analysis.id);assert.equal(windowCalls,before);
+ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM information_analysis_origins').get()!.n,1);
+ current={...current,state:'completed',processedSeconds:125,completedChunks:3,regionCount:3};
+ assert.equal((await owner.send(path+'/latest')).value.job.state,'completed');
+ const tail=await owner.send(path+'/'+jobId+'/window?start=124');assert.equal(tail.status,200);assert.equal(tail.value.result.startSeconds,120);assert.equal(tail.value.result.endSeconds,125);
+ // A persisted digest may never change for the same published source window.
+ digest='b'.repeat(64);assert.equal((await owner.send(path+'/'+jobId+'/window?start=124')).status,502);digest='a'.repeat(64);
+ // The old clip snapshot survives background progress/cache reads; fractional starts take the existing decoder path.
+ const fractional={...project,clips:[{...project.clips[0]!,edit:{...edit,start:14.001,end:74.001}}]};
+ assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[fractional]})).status,200);
+ const exact=await owner.send(root+'/analyze','POST',{clipId:'A'});assert.equal(exact.status,200);assert.equal(nativeCalls,1);assert.equal(exact.value.analysis.startSeconds,14.001);
+ holdStatus=true;const waiting=new Promise<void>(r=>{statusEntered=r;});const stale=owner.send(path+'/'+jobId);await Promise.race([waiting,stale.then(x=>{throw new Error("Status returned before provider: "+JSON.stringify(x));})]);
+ db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'2'}),uploadId);statusRelease?.();assert.equal((await stale).status,409);holdStatus=false;
+ assert.equal((await owner.send(path+'/latest')).value.job,null);
+ assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:true,reason:'완료 작업 보관'})).status,200);
+ assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:false,reason:'완료 작업 복원'})).status,200);
+ }finally{createRelease?.();statusRelease?.();windowRelease?.();server.closeAllConnections();stub.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));await new Promise<void>(r=>stub.close(()=>r()));db.close();}
+});

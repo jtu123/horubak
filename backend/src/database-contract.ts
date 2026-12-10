@@ -28,6 +28,28 @@ export function publicUser(row: UserRow, username?: string) {
 }
 
 export const DATABASE_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS information_full_jobs (
+    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, project_id TEXT NOT NULL, source_revision TEXT NOT NULL,
+    source_json TEXT NOT NULL CHECK(json_valid(source_json)), job_json TEXT NOT NULL CHECK(json_valid(job_json)),
+    provisioned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id,project_id) REFERENCES projects(owner_id,id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS information_jobs_project ON information_full_jobs(owner_id,project_id,source_revision,created_at);
+  CREATE TABLE IF NOT EXISTS information_window_digests (
+    job_id TEXT NOT NULL REFERENCES information_full_jobs(id) ON DELETE CASCADE,
+    start_seconds INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(job_id,start_seconds)
+  );
+  CREATE TABLE IF NOT EXISTS information_analysis_origins (
+    analysis_id TEXT PRIMARY KEY REFERENCES information_analyses(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES information_full_jobs(id) ON DELETE CASCADE,
+    windows_json TEXT NOT NULL CHECK(json_valid(windows_json))
+  );
+  CREATE TABLE IF NOT EXISTS information_analyses (
+    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, project_id TEXT NOT NULL, clip_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL, result_json TEXT NOT NULL CHECK(json_valid(result_json)), created_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id,id) ON DELETE CASCADE,
+    UNIQUE(owner_id,project_id,clip_id,fingerprint)
+  );
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin')),
