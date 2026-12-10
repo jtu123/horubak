@@ -1,5 +1,5 @@
 import { ApiError, request } from './api';
-import type { Utterance } from '../types';
+import type { EditState, Utterance } from '../types';
 
 export interface SavedTranscriptSegment {
   id: string | number;
@@ -16,6 +16,8 @@ export interface ContextResult {
   suggestion: { startSeconds: number; endSeconds: number; durationSeconds: number } | null;
 }
 export interface ContextTranscriptIdentity { expectedJobId: string; expectedSourceSha256: string }
+export interface NaturalEditCommand { target: 'subtitle' | 'video' | 'canvas' | 'clip'; property: 'position' | 'size' | 'aspectRatio' | 'range'; value: string; summary: string; needsConfirmation: boolean; clarification?: string | null; startSeconds?: number | null; endSeconds?: number | null }
+export interface NaturalEditCurrent extends Pick<EditState, 'subtitlePosition' | 'subtitleSize' | 'aspectRatio' | 'start' | 'end'> { sourceDuration?: number }
 const invalid = () => new ApiError(502, 'INVALID_ANALYSIS_RESPONSE', '분석 결과의 형식을 확인하지 못했어요. 다시 요청해 주세요.');
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
@@ -47,6 +49,11 @@ function contextResult(value: unknown, start: number, end: number, duration: num
 }
 
 export const analysisApi = {
+  interpretEdit: (instruction: string, current: NaturalEditCurrent, signal?: AbortSignal) => {
+    const { subtitlePosition, subtitleSize, aspectRatio, start, end, sourceDuration } = current;
+    return request<NaturalEditCommand>('/api/edit/interpret', { method: 'POST', body: JSON.stringify({ instruction,
+      current: { subtitlePosition, subtitleSize, aspectRatio, start, end, ...(finite(sourceDuration) && sourceDuration > 0 ? { sourceDuration } : {}) } }), signal }, 120000);
+  },
   transcript: async (projectId: string, duration: number, signal?: AbortSignal) => transcriptResult(await request<unknown>(`/api/transcripts/projects/${encodeURIComponent(projectId)}`, { signal }), duration),
   transcribe: async (projectId: string, duration: number, file: File, signal?: AbortSignal) => {
     const body = new FormData(); body.set('file', file);

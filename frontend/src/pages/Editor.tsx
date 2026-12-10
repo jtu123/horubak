@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, ChevronRight, FileText, Info, Keyboard, Layers3, MessageSquare, Plus, Redo2, ScanLine, Search, ShieldCheck, SlidersHorizontal, Undo2 } from 'lucide-react';
 import { getProjectCandidates, getProjectEvidence, getProjectLabel } from '../data';
@@ -23,8 +23,11 @@ import { TranscriptAnalysis } from '../components/TranscriptAnalysis';
 import { ClipTimeline } from '../components/ClipTimeline';
 import { TrackingPanel } from '../components/TrackingPanel';
 import { recommendationContextIssue, recommendationSourceIssue, savedClipCandidate } from '../recommendation-model';
+import { createNaturalEditRequests, parseNaturalEditCommand, validateNaturalEditCommand } from '../natural-edit-command';
 import '../styles/editor-v3.css';
 import '../styles/editor-history.css';
+
+const NATURAL_COMMAND_PENDING = '편집 요청을 해석하고 있어요.';
 
 export function Editor() {
   const { id } = useParams();
@@ -40,6 +43,14 @@ export function Editor() {
   const [leftTab, setLeftTab] = useState<'clips' | 'source'>('clips');
   const [rightTab, setRightTab] = useState<'subtitles' | 'crop' | 'tracking' | 'ai'>('subtitles');
   const [aiMode, setAiMode] = useState<'context' | 'command' | 'screen'>('context');
+  const [naturalCommand, setNaturalCommand] = useState('');
+  const [naturalCommandMessage, setNaturalCommandMessage] = useState('');
+  const [naturalCommandLoading, setNaturalCommandLoading] = useState(false);
+  const [naturalRequests] = useState(createNaturalEditRequests);
+  const cancelNaturalCommand = useCallback(() => {
+    naturalRequests.invalidate(); setNaturalCommandLoading(false);
+    setNaturalCommandMessage(message => message === NATURAL_COMMAND_PENDING ? '편집 상태가 바뀌어 이전 요청을 취소했어요. 다시 요청해 주세요.' : message);
+  }, [naturalRequests]);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [histories, setHistories] = useState<EditHistories>({});
@@ -63,11 +74,16 @@ export function Editor() {
     return () => contextAbort.current?.abort();
   }, [contextKey, transcriptState.identity]);
   const currentTranscript = useRef(transcriptState.identity); currentTranscript.current = transcriptState.identity;
+  useLayoutEffect(() => {
+    cancelNaturalCommand();
+    return () => naturalRequests.invalidate();
+  }, [cancelNaturalCommand, naturalRequests, user?.id, user?.guest, id, clipId, clip?.edit, previewSourceKey, previewSourceVersion, videos[id ?? '']]);
   const sourceReady = useCallback((uploadId: string) => {
+    if (uploadId !== previewSourceVersion) cancelNaturalCommand();
     setReadySource(current => current?.key === previewSourceKey && current.uploadId === uploadId ? current : { key: previewSourceKey, uploadId });
     if (project && !project.sourceUploaded) updateProject(project.id, { sourceUploaded: true });
     transcriptState.syncSource(uploadId);
-  }, [previewSourceKey, project?.id, project?.sourceUploaded, updateProject, transcriptState.syncSource]);
+  }, [previewSourceKey, previewSourceVersion, cancelNaturalCommand, project?.id, project?.sourceUploaded, updateProject, transcriptState.syncSource]);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
   const onTime = useCallback((value: number) => setTime(value), []);
   useEffect(() => {
@@ -79,18 +95,21 @@ export function Editor() {
   const commit = useCallback((patch: Partial<EditState>) => {
     if (!project || !clip || !Object.entries(patch).some(([key, value]) => clip.edit[key as keyof EditState] !== value)) return false;
     const snapshot = { ...clip.edit, aspectRatio: getOutputProfile(clip.edit.aspectRatio).ratio, showSafeArea: clip.edit.showSafeArea ?? false };
+    cancelNaturalCommand();
     if (!updateClip(project.id, clip.id, patch)) return false;
     setHistories(old => rememberEdit(old, historyKey, snapshot));
     return true;
-  }, [project, clip, historyKey, updateClip]);
+  }, [project, clip, historyKey, updateClip, cancelNaturalCommand]);
   const stepHistory = useCallback((direction: 'undo' | 'redo') => {
     if (!project || !clip) return;
     const snapshot = { ...clip.edit, aspectRatio: getOutputProfile(clip.edit.aspectRatio).ratio, showSafeArea: clip.edit.showSafeArea ?? false };
     const result = stepEditHistory(histories, historyKey, snapshot, direction);
-    if (!result.edit || !updateClip(project.id, clip.id, result.edit)) return;
+    if (!result.edit) return;
+    cancelNaturalCommand();
+    if (!updateClip(project.id, clip.id, result.edit)) return;
     setHistories(result.histories);
     setTime(result.edit.start); setPlaying(false);
-  }, [project, clip, histories, historyKey, updateClip]);
+  }, [project, clip, histories, historyKey, updateClip, cancelNaturalCommand]);
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       const target = event.target;
@@ -129,7 +148,34 @@ export function Editor() {
   const match = getSportsSample(project);
   const error = describeProject(project, edit, !!videos[project.id]).rangeIssue;
   const seek = (value: number) => { setTime(value); setPlaying(false); };
-  const switchClip = (nextId: string) => { selectClip(project.id, nextId); setParams({ clip: nextId }); };
+  const applyNaturalCommand = async () => {
+    const instruction = naturalCommand.trim();
+    if (!instruction) { setNaturalCommandMessage('편집 요청을 입력해 주세요.'); return; }
+    const pending = naturalRequests.begin();
+    setNaturalCommandLoading(true); setNaturalCommandMessage(NATURAL_COMMAND_PENDING);
+    try {
+      const command = await analysisApi.interpretEdit(instruction, {
+        subtitlePosition: edit.subtitlePosition, subtitleSize: edit.subtitleSize, aspectRatio: output.ratio,
+        start: edit.start, end: edit.end, sourceDuration: project.duration,
+      }, pending.signal);
+      if (!pending.isCurrent()) return;
+      const result = validateNaturalEditCommand(command, edit, project.duration);
+      if ('patch' in result) {
+        if (!commit(result.patch)) { setNaturalCommandMessage('변경 사항을 적용하지 않았어요. 현재 편집 상태와 저장 권한을 확인해 주세요.'); return; }
+        setNaturalCommandMessage(result.summary); notify('AI 자연어 편집 적용', result.summary);
+      } else {
+        setNaturalCommandMessage('message' in result ? result.message : result.error);
+      }
+    } catch (reason) {
+      if (!pending.isCurrent()) return;
+      const result = parseNaturalEditCommand(instruction, edit);
+      if ('patch' in result) {
+        if (commit(result.patch)) setNaturalCommandMessage(`${result.summary} (로컬 보조 해석)`);
+        else setNaturalCommandMessage('변경 사항을 적용하지 않았어요. 현재 편집 상태와 저장 권한을 확인해 주세요.');
+      } else setNaturalCommandMessage('message' in result ? result.message : reason instanceof Error ? reason.message : result.error);
+    } finally { if (pending.isCurrent()) setNaturalCommandLoading(false); }
+  };
+  const switchClip = (nextId: string) => { cancelNaturalCommand(); selectClip(project.id, nextId); setParams({ clip: nextId }); };
   const checkContext = async () => {
     if (!canAnalyze || !transcriptState.contextReady || transcriptState.analyzing || contextLoading || error || pinnedContextIssue) return;
     contextAbort.current?.abort();
@@ -391,7 +437,7 @@ export function Editor() {
         {rightTab === 'tracking' && <TrackingPanel key={project.id} project={project} clip={clip} enabled={canAnalyze} ownerId={user?.id} videoUrl={videos[project.id]} onSourceReady={sourceReady} />}
         {rightTab === 'ai' && <><div className="v3-ai-modes" role="group" aria-label="AI 기능"><button aria-pressed={aiMode === 'context'} onClick={() => setAiMode('context')}>맥락</button><button aria-pressed={aiMode === 'command'} onClick={() => setAiMode('command')}>자연어</button><button aria-pressed={aiMode === 'screen'} onClick={() => setAiMode('screen')}>화면 보존</button></div>{aiMode === 'context' ? <div className="v3-ai-content"><ShieldCheck size={26} /><h3>{edit.contextApplied ? '보정안을 적용했어요' : '앞뒤 맥락을 확인해요'}</h3>
           {sample ? <><p>{selected?.warning?.description ?? '샘플의 원본 근거를 확인하고 구간을 결정해 주세요.'}</p>{selected?.warning && <button className="btn secondary full" onClick={() => setReview(selected)}>보정 전후 비교<ArrowRight size={14} /></button>}</> : <><p>전사와 현재 클립의 앞뒤 발화를 함께 검토합니다.</p><button type="button" className="btn secondary full" disabled={!canAnalyze || !transcriptState.contextReady || transcriptState.analyzing || contextLoading || !!error || !!pinnedContextIssue} onClick={() => void checkContext()}>{contextLoading ? '맥락 검토 중…' : '현재 구간 맥락 확인'}<ShieldCheck size={14} /></button>{!transcriptState.contextReady && <span className="v3-tool-footnote">원본 근거에서 한국어 전사를 먼저 생성해 주세요.</span>}{error && <p className="field-error">{error}</p>}{pinnedContextIssue && <p className="field-error" role="status">{pinnedContextIssue}</p>}{contextError && <p className="field-error" role="alert">{contextError}</p>}</>}
-          <button className="text-link" onClick={() => setLeftTab('source')}>원본 근거 열기<ArrowRight size={13} /></button></div> : aiMode === 'command' ? <div className="v3-ai-content"><MessageSquare size={26} /><h3>말로 편집하기</h3><p>구간·자막·스타일·구도를 요청하고 변경 내용을 확인하는 기능입니다.</p><label className="field-label" htmlFor="natural-command">편집 요청</label><textarea id="natural-command" className="text-input" rows={3} disabled placeholder="질문부터 포함하고 자막을 작게 바꿔줘" /><button className="btn secondary full" disabled>명령 해석 연결 전</button></div> : <div className="v3-ai-content"><ScanLine size={26} /><h3>핵심 화면 보존</h3><p>자료 중심·분할 화면 구성은 준비 중입니다. 현재는 수동 구도로 중요한 영역을 유지할 수 있어요.</p><button className="btn secondary full" onClick={() => { setRightTab('crop'); commit({ layout: 'full' }); }}>원본 전체 화면 적용</button><span className="v3-tool-footnote">수동 구도로 중요한 영역을 유지할 수 있어요.</span></div>}</>}
+          <button className="text-link" onClick={() => setLeftTab('source')}>원본 근거 열기<ArrowRight size={13} /></button></div> : aiMode === 'command' ? <div className="v3-ai-content" aria-busy={naturalCommandLoading}><MessageSquare size={26} /><h3>말로 편집하기</h3><p>구간·자막 위치·자막 크기·화면 비율을 한 번에 한 가지씩 요청해 주세요.</p><label className="field-label" htmlFor="natural-command">편집 요청</label><textarea id="natural-command" className="text-input" rows={3} maxLength={500} disabled={naturalCommandLoading} value={naturalCommand} onChange={event => setNaturalCommand(event.target.value)} placeholder="예: 자막을 위로 옮겨줘" aria-describedby="natural-command-status" /><button type="button" className="btn secondary full" disabled={naturalCommandLoading || !naturalCommand.trim()} onClick={() => void applyNaturalCommand()}>{naturalCommandLoading ? '명령 해석 중…' : '명령 해석·적용'}</button><p id="natural-command-status" className="v3-tool-footnote" role="status" aria-live="polite">{naturalCommandMessage}</p></div> : <div className="v3-ai-content"><ScanLine size={26} /><h3>핵심 화면 보존</h3><p>자료 중심·분할 화면 구성은 준비 중입니다. 현재는 수동 구도로 중요한 영역을 유지할 수 있어요.</p><button className="btn secondary full" onClick={() => { setRightTab('crop'); commit({ layout: 'full' }); }}>원본 전체 화면 적용</button><span className="v3-tool-footnote">수동 구도로 중요한 영역을 유지할 수 있어요.</span></div>}</>}
       </div></aside>
     </div>
     {contextReview?.key === contextKey && contextReview.identity === transcriptState.identity && <Modal title="맥락 확인 결과" onClose={() => setContextReview(null)}>

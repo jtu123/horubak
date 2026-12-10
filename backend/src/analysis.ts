@@ -3,6 +3,7 @@ import express from 'express';
 import type { Express, Request } from 'express';
 import type { Database } from './database-contract.js';
 import { createSecurity, HttpError } from './security.js';
+import { naturalEditCommand, naturalEditRequest } from './natural-edit-contract.js';
 
 export interface AnalysisOptions { baseUrl?: string; serviceToken?: string; fullTrackingEnabled?: boolean }
 export interface ProjectSource { source: string; sourceName: string; duration: number; fileSize?: number; sourceUrl?: string; sportsSampleId?: string }
@@ -70,6 +71,7 @@ async function responseJson(response: globalThis.Response, maximumBytes = MAX_RE
       } catch { /* Internal failure text is deliberately never exposed. */ }
       finally { await reader.cancel().catch(() => undefined); }
     }
+    if (response.status === 503 && detailCode === 'EDIT_INTERPRET_BUSY') throw new HttpError(503, 'EDIT_INTERPRET_BUSY', '다른 편집 요청을 해석 중입니다. 잠시 후 다시 시도해 주세요.', retryAfter ?? 5);
     if (response.status === 503 && (retryAfter || detailCode === 'ANALYSIS_BUSY')) throw new HttpError(503, 'ANALYSIS_BUSY', '다른 영상을 분석 중입니다. 잠시 후 다시 시도해 주세요.', retryAfter ?? 15);
     if (response.status === 503 && detailCode === 'MODEL_UNAVAILABLE') throw new HttpError(503, 'MODEL_UNAVAILABLE', '분석 모델이 준비되지 않았습니다. 서버 설정을 확인해 주세요.');
     const providerFailures: Record<string, [number, string]> = {
@@ -230,6 +232,19 @@ export function contextResult(payload: Record<string, unknown>, start: number, e
 export function mountAnalysis(app: Express, db: Database, security: Security, options?: AnalysisOptions) {
   const inFlight = new Set<string>();
   const prefix = '/api/transcripts/projects/:id';
+  app.post('/api/edit/interpret', (req, _res, next) => {
+    security.user(req); security.verifyMutation(req);
+    if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.');
+    const length = Number(req.get('content-length'));
+    if (Number.isFinite(length) && length > 16 * 1024) throw new HttpError(413, 'EDIT_REQUEST_TOO_LARGE', '편집 요청 크기가 너무 큽니다.');
+    next();
+  }, express.json({ limit: '16kb', strict: false }), async (req, res) => {
+    // Also enforce the cap when this router is mounted after an existing parser.
+    if (Buffer.byteLength(JSON.stringify(req.body) ?? '', 'utf8') > 16 * 1024) throw new HttpError(413, 'EDIT_REQUEST_TOO_LARGE', '편집 요청 크기가 너무 큽니다.');
+    const request = naturalEditRequest(req.body);
+    const payload = await callService(options, '/api/edit/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }, 120_000, 32 * 1024);
+    res.json(naturalEditCommand(payload, request.current.sourceDuration));
+  });
   app.get(prefix, (req, res) => {
     const owner = security.user(req); const projectId = String(req.params.id); const source = ownedProject(db, owner.id, projectId);
     const row = db.prepare('SELECT source_revision,source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as unknown as TranscriptRow | undefined;

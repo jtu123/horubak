@@ -24,6 +24,7 @@ from full_tracking_control import create_full_tracking_router
 from full_stt_control import create_full_stt_router
 from recommendation_control import create_recommendation_router
 from media_render import create_media_router
+from natural_edit import router as natural_edit_router
 
 logger = logging.getLogger(__name__)
 _analysis_lock = threading.Lock()
@@ -82,6 +83,7 @@ app.include_router(create_full_tracking_router())
 app.include_router(create_full_stt_router())
 app.include_router(create_recommendation_router())
 app.include_router(create_media_router(_analysis_lock))
+app.include_router(natural_edit_router)
 
 
 @app.get("/health")

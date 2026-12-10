@@ -347,3 +347,11 @@ Agent Skills 계획 → Council 검토 → Agency 역할별 구현 → 독립 co
 역사2044+phase원문·기존cache80·C12파일75/부분집합62·기존금융25는 독립보존PASS다. 기존C12 replay218초를LIVE178초로 바꾸지 않고 A/B의 옛수락·실패를 덮어쓰지 않는다. 사용자보류는 추가원본·사람라벨의T01/T08정량평가이며 실제등록1/24/incomplete·qualityAccepted=false, 원격활성프로필 미인증도 유지한다. [최종 구현·범위·원시근거](sfr-008-remaining-20261210.md)를 참조한다.
 
 현재배포중아님/소유모델서비스0, main/운영·스테이징·원격앱기능시험·Pages/Worker/CloudRun서비스/Job/설정변경0이다. 최종문서독립검토뒤 전달HEAD제목의 맨앞에 `[CF-Pages-Skip] [skip ci]`를 사용해 kjh만일반push한다. main병합·commit·push계획없음, 외부배포내역조회로주장하지않는다. 실제producer97e·최종문서commit/원격ref·전달후보존은불변delivery영수증으로구분한다.
+
+## 2026-12-10 lee·kjh 최신 기능 통합 — 현재 진행 상태
+
+사용자의 최신 요청으로 이번 통합의 main 병합·사이트 갱신을 준비한다. 이전 작업의 main/배포 금지 기록은 그 시점의 이력으로 보존하며, 현재 작업은 **커밋 제목 `자연어편집 + 요구사항 보완` 및 상세 본문 사전 승인**을 따른다. 승인 전 새 커밋·main 푸시·운영 변경0이다.
+
+기준 main af0e32e / kjh 5ade758 / lee cb43b38을 격리 `codex/merge-lee-kjh-20261210`에서 통합했다. 실제 신규 기능을 보존해 main.py/Editor 충돌을 해소했고 자연어 명령 검증·비동기 무효화·Docker 업로드 누락을 보완했다. 독립 리뷰의 부정/후속 복합 표현과 정확한 소수점 구간 경계2건을 보완했고 제품 재리뷰 Critical0/Required0·간소화 No-op을 통과했다. 최종 frontend363/Editor22/Python자연어42 및 수정 영향 BFF5+Worker1 통과, 최종 저장 A/B/전체채택/원본재생 복원9개와 모델호출0·SDK990109bytes/JSON673/DB/MP4 불변을 확인했다. 배포 도구/패키지 검증은 별도 단계다. 현재 운영 배포 중이 아니고 배포 잠금을 보유하지 않는다.
+
+전체 변경과 검증 경계, 활성화 제안은 [통합 준비 기록](branch-integration-20261210.md)에 있다. 공유 원시근거 `.cache/merge-lee-kjh-20261210/`를 보존한다. 모델·실서비스 검증0인 이번 통합과 과거 지정 원본 실제 검증을 구분한다. 추가 원본/사람 라벨의 다장르 품질평가는 계속 보류한다. 승인 뒤 최신 원격과 동시 배포/Job/queue/예산을 재확인하고 API/Job/Worker/Pages를 순차 반영한다. 기존 데이터·Secret/IAM·모델·예산 한도·MP4 활성화·과거 증거는 보존한다.
