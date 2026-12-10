@@ -25,3 +25,8 @@
 T02~T07·T09·기존 T10은 원래 수락 범위를 유지한다. 새 본방 전용 시험과 기존 일반 목적 수락을 혼합하지 않는다. 다장르 실자료 평가는 사용자 보류 상태이며 도구/합성 시험이나 한 스포츠 사례로 T01/T08 전체를 마감하지 않는다.
 
 Agent Skills와 Agency Data Engineer·Statistician·API Tester·AI Engineer·Test Automation Engineer·비구현 Code Reviewer를 적용한다. main 병합·커밋·push·배포·원격 앱 기능 시험은 금지한다. 로컬 원시 근거는 `.cache/sfr008-remaining-20261210`에 별도로 보존하며 기존 T10·원본·작업·채택·예산을 덮어쓰지 않는다.
+
+
+## 실행 결과 · 2026-12-10
+
+R1~R5 구현·로컬 호환 검증과 확인 지점 A/B/C를 마쳤다. R6은 97e0709의 단일 새 B(87be1b7b…/v1) completed/실제 SDK28·38~68초 후보의57초 선방+61초 클로즈업 후검수·정상종료를 통과했다. 기존 C12/v3 이후 현재 Python 실제 조회/BFF/새 로그인 A/B·채택 복원9검사와 SDK/ALL store JSON 불변도 확인했다. 새 C 생성은0이다. B1 준비 실패0job/0SDK와 예외정리1건은 보존한다. R7 제품/실행 도구/실제QA는C0/R0, 간소화No-op·전체AI1708/기존POSIX1제외다. 최종 문서 검토·kjh만 전달을 마무리한다. T01/T08 추가원본·사람라벨 정량평가는 사용자보류이며 원격 활성 프로필도 미인증이다.

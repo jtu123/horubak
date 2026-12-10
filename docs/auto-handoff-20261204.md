@@ -332,3 +332,18 @@ Agent Skills 계획 → Council 검토 → Agency 역할별 구현 → 독립 co
 기존 T10 역사2044·phase원문·SDK947018B/1196행/SHAc7e398…·금융25와 af0e handoff 전체 prefix 보존을 새 읽기 전용 검사로 확인했다. 제품 Python45개 중 리뷰한 scan/config2개 이외는 바이트 동일하다. [구현·검증·완료 경계](sfr-008-remaining-20261210.md), [잔여 계획](../tasks/sfr-008-remaining-plan.md), 새 원시 근거 `.cache/sfr008-remaining-20261210/`를 참조한다.
 
 현재 배포 중이 아니며 운영 배포 잠금도 보유하지 않는다. 다음은 최종 제품/문서 독립 검토→skip CI/Pages 체크포인트 커밋→새 실제 실행 도구 독립 검토·고정→승인된 지정 원본만 실제 검증→결과 재검토→kjh에만 정상 푸시다. main/운영 배포 계획은 없다. 실제 실행이 공급자·예산·장면 조건을 충족하지 못하면 해당 검증을 미완료로 기록한다.
+
+
+### SFR-008 추가57초 선방·현재코드 읽기 복원 완료 — 2026-12-10 KST
+
+실제 생산 커밋은 `97e07091d1ff7ef80c6887b21ec03da328329be7`다. 위 준비 단계의 새SDK0/실제실행대기는 당시 체크포인트이며 현재 결과는 아래와 같다. 14:29:08~14:32:46 KST 새 B `87be1b7b-1a7e-4172-b015-d77c9b641f5d`가 동일 지정 원본 전체·정답시각 없는 자연어 조건에서 completed/v1(schema2)으로 게시됐다. 후보2/평가2/쌍1/중복0이며 1위38~68초에57.75초 선방 동작과61초 후속 골키퍼 클로즈업이 들어 있음을 독립 원본 프레임 검수로 확인했다. child matched=[] 뒤 bounded ordinary AV 배정 경로도 지문/캐시 재계산으로 확인했다. 두 번째 후보의 부분 불일치·전체정확성 미인증은 남긴다.
+
+실제 SDK28쌍=생성24+평가4·오류/pending0·입력94486/출력4572·예약0.504USD다. 기존3.5 Flash Lite·프로필·상한·한도 유지/create1/dispatch1/resume0, 현재UTC12-10원장 정상 누적이며 옛 지출을 초기화하지 않았다. 정확 SDK caller∪redirector∪API/launcher unique5 종료·queue0·포트10061·정상 stop-request SHA 결속·예외종료0으로 끝났다. 독립 실제QA C0/R0/O0/N0 SHA `a0b2c4dcb72ed7451c43805ece24e45c321246e5739e0f89360db9adabace1df`.
+
+앞선 B1은 Node C:경로 로더와 Windows venv redirector/실제host PID 구분 오류로 새job0/SDK0에서 실패했다. quiet확인 뒤 소유API1개 예외정리·normalShutdown=false 이력을 보존한다. B1 원로그의 정상종료 문구를 전체실행의 정상PASS로 해석하지 않는다. 실제host-ready·원자 제어파일·정상종료 관측/소비자검증·file URI로 보완했고 비밀 없는 실제 프로브와 독립 fake82/PS13·재리뷰·간소화No-op 뒤 B2를 실행했다.
+
+현재 코드의 실제 Python job_status/read_result·STT 조회를 읽기 전용 stdio 어댑터로 정상 BFF/새 SQLite clone/Chrome에 연결해 첫로그인·reload·새context 정상 재로그인9검사를 통과했다. HTTP status reconcile 쓰기와 실제provider연결은 실행하지 않았다. 저장 A/B의 schema2/result1·목적·job/version·순서·comparisonv2 및 A 전체채택/편집·근거·원본재생이 exact이고 기존 C12 completed/v3도 실제 읽었다. 새C0·생성/dispatch/resume/cancel0, 읽기worker의모델/자격/파일쓰기/연결/자식실행카운터0이다. 전역SDK990109B/SHA `0c6099d75a09e65b2e9e53ab8c98bff2331deb3be03b61bb2e82a7c19964558e`·ALL store JSON673(금융포함)·원본DB/MP4·제품소스SHA 전후exact, workerexit0·서버/브라우저/clone close·cleanup오류0. 초기import 과도socket차단과h3/h4 선택자실패의증거는 별도 보존했다.
+
+역사2044+phase원문·기존cache80·C12파일75/부분집합62·기존금융25는 독립보존PASS다. 기존C12 replay218초를LIVE178초로 바꾸지 않고 A/B의 옛수락·실패를 덮어쓰지 않는다. 사용자보류는 추가원본·사람라벨의T01/T08정량평가이며 실제등록1/24/incomplete·qualityAccepted=false, 원격활성프로필 미인증도 유지한다. [최종 구현·범위·원시근거](sfr-008-remaining-20261210.md)를 참조한다.
+
+현재배포중아님/소유모델서비스0, main/운영·스테이징·원격앱기능시험·Pages/Worker/CloudRun서비스/Job/설정변경0이다. 최종문서독립검토뒤 전달HEAD제목의 맨앞에 `[CF-Pages-Skip] [skip ci]`를 사용해 kjh만일반push한다. main병합·commit·push계획없음, 외부배포내역조회로주장하지않는다. 실제producer97e·최종문서commit/원격ref·전달후보존은불변delivery영수증으로구분한다.
