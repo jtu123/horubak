@@ -1,4 +1,5 @@
 import express from 'express';
+import { loadCropPlan } from './auto-crop.js';
 import { once } from 'node:events';
 import type { Express, Request, Response } from 'express';
 import { callService, service, type AnalysisOptions } from './analysis.js';
@@ -20,8 +21,8 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
   const authenticate = (req: Request, _res: unknown, next: () => void) => { security.user(req); next(); };
   const render = (assembly: boolean) => async (req: Request, res: Response) => {
     const input = record(req.body), requestedEdit = assembly ? null : record(input.edit);
-    const styled = !!requestedEdit && requestedEdit.subtitleVisible !== false
-      && (requestedEdit.subtitleWordHighlight === true || Array.isArray(requestedEdit.subtitleHighlightKeywords) && requestedEdit.subtitleHighlightKeywords.length > 0);
+    const styled = !!requestedEdit && (requestedEdit.autoCrop !== undefined || requestedEdit.subtitleVisible !== false
+      && (requestedEdit.subtitleWordHighlight === true || Array.isArray(requestedEdit.subtitleHighlightKeywords) && requestedEdit.subtitleHighlightKeywords.length > 0));
     const mode: RenderMode = assembly ? 'assembly' : styled ? 'styled' : 'base';
     const getSnapshot = () => renderSnapshot(db, security.user(req).id, String(req.params.id), input, mode);
     const expected = getSnapshot();
@@ -41,13 +42,24 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
       if (mode !== 'base') {
         const config = checkedMediaConfig(await renderProviderJson(analysis, '/api/media/config', undefined, abort.signal, recheck, 4096)); recheck();
         const needsWordStyle = expected.clips.some(clip => clip.edit.subtitleVisible && (clip.edit.subtitleWordHighlight || clip.edit.subtitleHighlightKeywords.length));
-        if (!config.enabled || assembly && !config.assembly || needsWordStyle && config.wordHighlightVersion !== 1) {
+        if (!config.enabled || assembly && !config.assembly || needsWordStyle && config.wordHighlightVersion !== 1
+          || expected.clips.some(clip => clip.edit.autoCrop) && config.autoCropVersion !== 1) {
           throw new HttpError(422, 'UNSUPPORTED_RENDER_CAPABILITY', '출력 서버가 합본 또는 어절 강조를 지원하지 않습니다.');
         }
         const prepared = await prepareRenderCaptions(expected, analysis, abort.signal, recheck); recheck();
         reverify = prepared.reverify;
         payload = assembly ? { ownerId: expected.ownerId, projectId: expected.projectId, source: expected.source, aspectRatio: expected.aspectRatio, clips: prepared.clips }
           : { ownerId: expected.ownerId, projectId: expected.projectId, source: expected.source, ...prepared.clips[0] };
+        if (expected.clips[0]!.edit.autoCrop) {
+          const crop = await loadCropPlan(db, expected, analysis, abort.signal, recheck); recheck();
+          if (input.cropPlanFingerprint !== crop.fingerprint) throw renderChanged();
+          payload = { ...(payload as Record<string, unknown>), cropPlan: crop.plan };
+          reverify = async () => {
+            await prepared.reverify(); recheck();
+            const current = await loadCropPlan(db, expected, analysis, abort.signal, recheck);
+            if (current.fingerprint !== crop.fingerprint) throw renderChanged();
+          };
+        }
       } else {
         const { subtitle: _manual, subtitleHighlightColor: _color, subtitleWordHighlight: _words, ...edit } = expected.clips[0]!.edit;
         payload = { ownerId: expected.ownerId, projectId: expected.projectId, clipId: expected.clips[0]!.clipId, source: expected.source, edit: { ...edit, subtitleSrt } };
@@ -92,6 +104,18 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
       abort.abort(); await reader?.cancel().catch(() => undefined);
     }
   };
+  app.post('/api/projects/:id/crop-plan', authenticate, express.json({ limit: '256kb' }), security.mutation, async (req, res) => {
+    const ownerId=security.user(req).id, input=record(req.body);
+    const getSnapshot=()=>renderSnapshot(db,ownerId,String(req.params.id),input,'styled');
+    const expected=getSnapshot(), recheck=()=>{if(getSnapshot().fingerprint!==expected.fingerprint) throw renderChanged();};
+    if(!fullTrackingConfigured(analysis)) throw new HttpError(503,'MEDIA_RENDER_NOT_CONFIGURED','출력 서버가 아직 연결되지 않았습니다.');
+    security.rate(req,'crop-plan:'+ownerId);
+    const abort=new AbortController(), disconnect=()=>{if(!res.writableEnded) abort.abort();};
+    req.once('aborted',disconnect); res.once('close',disconnect);
+    const timer=setTimeout(()=>abort.abort(),60_000);
+    try {const result=await loadCropPlan(db,expected,analysis,abort.signal,recheck); recheck(); res.set('Cache-Control','no-store').json(result);}
+    finally {clearTimeout(timer); req.off('aborted',disconnect); res.off('close',disconnect); abort.abort();}
+  });
   app.post('/api/projects/:id/render', authenticate, express.json({ limit: '256kb' }), security.mutation, render(false));
   app.post('/api/projects/:id/render-assembly', authenticate, express.json({ limit: '16kb' }), security.mutation, render(true));
 }

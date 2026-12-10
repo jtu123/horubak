@@ -383,3 +383,15 @@ Agent Skills·Agency AI/API/Frontend/Code Reviewer 및 Council FULL3라운드·�
 이전 구현 중 Required0 판정 이후, 사용자가 새 독립 리뷰를 요청했다. 최신 판정은 Critical0 / Required P2 2 / Optional1, Request changes다. 발화 경계에서 클립 밖 어절만 제거해 문구 대응이 깨지는 문제와 저프레임 합본에서 자막 후 FPS 변환으로 강조가 남는 문제를 재현했으며 아직 수정하지 않았다. 같은 경계 문제를 프런트/API/Python 중복 건수로 세지 않는다. 관련 집중 UI43/API27/Python92통과는 새 반례를 기각하지 않는다. 실제 모델·원격 시험은0이고 리뷰 중 제품 소스/불변391파일은 보존됐다.
 
 현재 사용자의 ‘일단 구현한 기능 커밋할 준비’에 따라 최신 미해결 상태를 포함한 제목/본문과 파일 목록만 준비한다. 스테이징/커밋/push/브랜치 이동/main/배포/추가Gemini는 실행하지 않는다. 로컬kjh와origin/kjh 기록도 서로 달라 승인 후 최신 원격·자동 배포·다른 작업을 재확인해야 하며 덮어쓰거나 강제push하지 않는다. [최신 리뷰](../tasks/owned-remaining-20261210/review-20261210.md), [현재 메시지 초안](../tasks/owned-remaining-20261210/commit-proposal.md)을 따른다. 운영/스테이징·사용자 데이터·기존 롤백은 유지한다.
+
+
+## 2026-12-11 · SFR-014 4순위 자동 구도 · 로컬 완료
+
+- 기준 커밋: ee5bf40ce53c614fc129eed5dc46d905531ec4fc. 작업 브랜치 codex/sfr014-autocrop-20261211, 최종 신규 커밋 없음(미커밋 구현 보존).
+- 범위: 서버 생성 크롭 계획/저장 ACK·선택·원본 지문, 편집기·결과의 native 표시 프레임 구도, 단일 MP4 동일 계획, legacy/합본 지원 경계와 Docker 패키징. SFR-015/016 다른 작업공간의 변경은 수정하지 않았다.
+- Agent Skills 계획→일반 Council v2 검토→Agency 전문가 구현→독립 리뷰4건 수정→재리뷰0Critical/0Required→code-simplification→골든7개/지문 보존→최종185/488/100회귀·native8·브라우저52·인증10흐름을 완료했다.
+- 실제 경기 원본 SHA 전후 동일. 크롭 가능 사전 표본4/4 보존, 전체 보기618/900을 구분 기록했다. 복원 시 모델 호출0건. 지정 원본 로컬 NanoDet 추론120프레임1회, Gemini 등 원격 모델 호출0건.
+- 미해결 Required/Critical 없음. 품질 수락은 지정 fixture·실영상 표본 범위이며 모든 장르 일반화나 의미상 골키퍼 인식 성공을 주장하지 않는다.
+- 현재 배포 중 아님. main/kjh/lee 원격 쓰기 및 운영·스테이징 시험/설정/배포0건. 이전 완료 배포나 사용자 원본/데이터를 롤백하지 않았다.
+- 다음 병합·배포 계획 없음. 후속 요청 시 현재 격리 변경을 검토하고 커밋 상세 승인 등 해당 지시를 따른다.
+- 근거: docs/sfr014-implementation-20261211.md, docs/sfr014-review-20261211.md, docs/sfr014-simplification-20261211.md, docs/sfr014-real-validation-20261211.md.

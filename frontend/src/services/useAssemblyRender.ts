@@ -45,6 +45,7 @@ export function useAssemblyRender({ project, source, config, configError, enable
     if (!project || !source) return '서버 원본을 먼저 확인해 주세요.';
     const selectionIssue = sceneSelectionIssue(snapshot.project, source); if (selectionIssue) return selectionIssue;
     const selected = getProjectClips(snapshot.project).filter(clip => snapshot.project.sceneSelection!.clipIds.includes(clip.id));
+    if (selected.some(clip => clip.edit.autoCrop)) return '자동 구도 클립은 단일 MP4로 출력해 주세요. 합본에서는 자동 구도를 지원하지 않아요.';
     for (const clip of selected) { const editIssue = renderEditIssue(clip.edit, config); if (editIssue) return editIssue; }
     const captions = selected.filter(clip => clip.edit.subtitleVisible);
     if (captions.length) {

@@ -61,6 +61,7 @@ export interface EditState {
   subtitlePosition: SubtitlePosition;
 
   // 화면 구도
+  autoCrop?: { version: 1; jobId: string };
   cropX: number;
   cropY: number;
   scale: number;

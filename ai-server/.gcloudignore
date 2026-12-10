@@ -5,6 +5,7 @@
 !main.py
 !natural_edit.py
 !media_render.py
+!auto_crop_render.py
 !media_render_*.py
 !highlight.py
 !settings.py

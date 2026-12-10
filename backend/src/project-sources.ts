@@ -39,6 +39,7 @@ function renderFilter(input: unknown, duration: number) {
     || !Number.isFinite(duration) || start < 0 || end > duration || !validSpan(start, end, 1, 60)) {
     throw new HttpError(400, 'INVALID_RANGE', '원본 안에서 1초 이상 60초 이하 구간을 선택해 주세요.');
   }
+  if (body.autoCrop !== undefined || body.cropPlan !== undefined) throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '자동 구도를 지원하는 출력 서버에서 단일 MP4로 출력해 주세요.');
   const ratio = body.aspectRatio ?? '9:16';
   if (typeof ratio !== 'string' || !['9:16', '16:9', '1:1', '4:5'].includes(ratio)) throw new HttpError(400, 'INVALID_RENDER', '출력 화면 비율을 확인해 주세요.');
   const [width, height] = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];

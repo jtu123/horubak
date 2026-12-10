@@ -26,11 +26,16 @@ async function fixture(t: TestContext, duration = 120) {
   const db = openDatabase(':memory:');
   const received: any[] = [];
   const settings: { config: unknown; bytes: number; declared?: number; before?: () => void; beforeChunk?: () => void; hold?: boolean; closed: boolean;
-    window?: (start: number) => unknown; beforeWindow?: () => void; beforeConfig?: () => void; requests: string[] } = { config, bytes: 64, closed: false, requests: [] };
+    window?: (start: number) => unknown; beforeWindow?: () => void; trackingStatus?: any; trackingWindow?: (start:number)=>unknown; beforeTrackingWindow?:()=>void; beforeConfig?: () => void; requests: string[] } = { config, bytes: 64, closed: false, requests: [] };
   const upstream = createServer(async (req, res) => {
     if (req.headers.authorization !== 'Bearer ' + 'q'.repeat(32)) { res.writeHead(401).end(); return; }
     settings.requests.push(req.url!);
     if (req.url === '/api/media/config') { settings.beforeConfig?.(); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(settings.config)); return; }
+    if (req.url === '/api/full-tracking/jobs/status') { res.setHeader('Content-Type','application/json'); res.end(JSON.stringify(settings.trackingStatus)); return; }
+    if (req.url === '/api/full-tracking/jobs/window') {
+      let json=''; for await(const chunk of req) json+=chunk;
+      const {start}=JSON.parse(json); settings.beforeTrackingWindow?.(); res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({result:settings.trackingWindow?.(start)??null})); return;
+    }
     if (req.url === '/api/transcripts/full/jobs/window') {
       let json = ''; for await (const chunk of req) json += chunk;
       const { start } = JSON.parse(json); settings.beforeWindow?.();
@@ -394,4 +399,50 @@ test('actual Node assembly JSON is accepted by Python for OFF, mixed ON/OFF, and
     { input: JSON.stringify(captured), encoding: 'utf8', timeout: 15000, env: { ...env, PYTHONDONTWRITEBYTECODE: '1' } });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   assert.deepEqual(JSON.parse(result.stdout), { assemblies: 3, clips: 6, accepted: true });
+});
+
+
+function cropFixture(f: Awaited<ReturnType<typeof fixture>>) {
+  const jobId=randomUUID(), now=new Date().toISOString();
+  const job={id:jobId,state:'completed',source:f.source,processedSeconds:120,duration:120,sampleFps:2,chunkSeconds:60,completedChunks:2,totalChunks:2,sourceSha256:'a'.repeat(64),error:null,createdAt:now,updatedAt:now};
+  f.settings.trackingStatus=job; f.settings.config={...config,autoCropVersion:1};
+  f.input.edit.autoCrop={version:1,jobId}; f.input.edit.layout='speaker'; f.save();
+  f.db.prepare('INSERT INTO tracking_full_jobs(id,owner_id,project_id,source_revision,upload_id,source_json,job_json,provisioned,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(jobId,f.user.id,f.project.id,revision(f.project),f.source.uploadId,JSON.stringify(f.source),JSON.stringify(job),1,now,now);
+  f.settings.trackingWindow=(start:number)=>({schemaVersion:1,sourceSha256:'a'.repeat(64),source:{width:1920,height:1080,duration:120},range:{start,end:start+60,sampleFps:2},model:{name:'fixture',version:'1',sha256:'b'.repeat(64)},scenes:[{id:'scene',start,end:start+60}],tracks:[{id:'target',sceneId:'scene',classId:0,label:'person',start,end:start+59.5,meanConfidence:.9,observations:Array.from({length:120},(_,n)=>({time:start+n/2,bbox:[.1,.2,.1,.6],confidence:.9})),gaps:[]}],recommendations:[{sceneId:'scene',trackId:'target',reason:'fixture'}],warnings:[]});
+  const input={...f.input,workspaceVersion:0,transcript:null};
+  const plan=(body:unknown=input)=>fetch(f.base+'/api/projects/'+f.project.id+'/crop-plan',{method:'POST',headers:f.headers,body:JSON.stringify(body)});
+  const select=(track:string)=>f.db.prepare('INSERT INTO tracking_full_selections(job_id,scene_id,track_id,updated_at) VALUES(?,?,?,?) ON CONFLICT(job_id,scene_id) DO UPDATE SET track_id=excluded.track_id').run(jobId,'scene',track,now);
+  return {jobId,input,plan,select};
+}
+test('auto crop returns a deterministic authenticated saved plan, renders exact plan, and does no model work',async t=>{
+  const f=await fixture(t), c=cropFixture(f);
+  assert.equal((await fetch(f.base+'/api/projects/'+f.project.id+'/crop-plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c.input)})).status,401);
+  assert.equal((await c.plan({...c.input,workspaceVersion:1})).status,409);
+  const response=await c.plan(); assert.equal(response.status,200); const crop=await response.json();
+  assert.equal(crop.plan.frames.length,900); assert.ok(crop.plan.frames.every((r:any)=>r.mode==='crop'));
+  assert.deepEqual(await (await c.plan()).json(),crop);
+  assert.equal((await f.send(c.input)).status,409);
+  const out=await f.send({...c.input,cropPlanFingerprint:crop.fingerprint}); assert.equal(out.status,200); await out.arrayBuffer();
+  assert.deepEqual(f.received[0].cropPlan,crop.plan); assert.equal(f.received[0].edit.autoCrop.jobId,c.jobId);
+  assert.ok(f.settings.requests.every(path=>['/api/media/config','/api/media/render','/api/full-tracking/jobs/status','/api/full-tracking/jobs/window'].includes(path)));
+});
+test('explicit absent subject stays full; changing selections or semantic windows invalidates old plan',async t=>{
+  const f=await fixture(t), c=cropFixture(f); const first=await(await c.plan()).json();
+  c.select('absent'); const full=await(await c.plan()).json(); assert.ok(full.plan.frames.every((r:any)=>r.mode==='full'&&r.reason==='missing_subject'));
+  assert.notEqual(full.fingerprint,first.fingerprint); assert.equal((await f.send({...c.input,cropPlanFingerprint:first.fingerprint})).status,409); assert.equal(f.received.length,0);
+  c.select('target'); const accepted=await(await c.plan()).json(); const original=f.settings.trackingWindow!;
+  f.settings.before=()=>{f.settings.trackingWindow=(start:number)=>{const w:any=original(start); w.tracks[0].observations[0].bbox[0]=.11; return w;};};
+  const changed=await f.send({...c.input,cropPlanFingerprint:accepted.fingerprint}); assert.equal(changed.status,409); assert.match(changed.headers.get('content-type')! , /json/);
+});
+test('auto crop rejects mixed selection reads, missing windows, old renderer, and assembly before MP4 bytes',async t=>{
+  const f=await fixture(t), c=cropFixture(f); f.settings.beforeTrackingWindow=()=>c.select('absent');
+  assert.equal((await c.plan()).status,409); f.settings.beforeTrackingWindow=undefined;
+  f.settings.trackingWindow=()=>null; assert.equal((await c.plan()).status,409);
+  f.settings.config=config; assert.equal((await f.send({...c.input,cropPlanFingerprint:'a'.repeat(64)})).status,422);
+  const assembly=assemblyInput(f); assert.equal((await f.assembly(assembly)).status,422); assert.equal(f.received.length,0);
+});
+test('selection change after private headers is rejected before first MP4 byte',async t=>{
+  const f=await fixture(t), c=cropFixture(f); const plan=await(await c.plan()).json();
+  f.settings.beforeChunk=()=>c.select('absent');
+  const response=await f.send({...c.input,cropPlanFingerprint:plan.fingerprint}); assert.equal(response.status,409); assert.match(response.headers.get('content-type')!,/json/);
 });

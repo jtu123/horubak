@@ -16,8 +16,8 @@ interface SelectedFile { key: string; file: File; url: string }
 const failure = (error: unknown) => error instanceof Error ? error.message : '전체 추적 정보를 확인하지 못했어요.';
 const JOB_LABELS = { queued: '분석 대기', running: '전체 영상 추적 중', cancelling: '분석 중단 중', cancelled: '분석 중단됨', interrupted: '실행이 중단됐어요', failed: '분석 실패', completed: '전체 영상 추적 완료' };
 
-export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady }: {
-  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void;
+export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady, onTrackingChange }: {
+  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void; onTrackingChange?: () => void;
 }) {
   const key = sourceUploadKey(ownerId, project);
   const active = useRef(key); active.current = key;
@@ -144,7 +144,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
         setOperation('start');
       }
       const next = await fullTrackingApi.create(project.id, request.abort.signal); requireJobSource(next, original);
-      if (request.current()) { setRemote(current => current.key === key ? { ...current, source: original, job: next } : current); setNotice('원본 전체 추적을 시작했어요. 이 창을 닫아도 서버 작업은 계속됩니다.'); }
+      if (request.current()) { setRemote(current => current.key === key ? { ...current, source: original, job: next } : current); setNotice('원본 전체 추적을 시작했어요. 이 창을 닫아도 서버 작업은 계속됩니다.'); onTrackingChange?.(); }
     } catch (reason) { if (request.current()) setError(failure(reason)); }
     finally { if (request.current()) setOperation(null); }
   };
@@ -162,7 +162,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
     const expected = windowKey; const request = begin('save');
     try {
       const selections = await fullTrackingApi.select(project.id, data, sceneId, trackId, request.abort.signal);
-      if (request.current() && currentWindowKey.current === expected) { setRecord({ key: expected, data: { ...data, selections } }); setNotice('주요 대상을 저장했어요. 자동 크롭은 별도 기능입니다.'); }
+      if (request.current() && currentWindowKey.current === expected) { setRecord({ key: expected, data: { ...data, selections } }); setNotice('주요 대상을 저장했어요. 자동 구도를 다시 확인해 주세요.'); onTrackingChange?.(); }
     } catch (reason) { if (request.current()) setError(failure(reason)); }
     finally { if (request.current()) setOperation(null); }
   };
@@ -230,7 +230,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
       })}</div>
       {operation === 'save' && <p role="status">주요 대상 선택 저장 중…</p>}
       {result.warnings.length > 0 && <details className="tracking-warnings"><summary>분석 안내 {result.warnings.length}개</summary><ul>{result.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}</ul></details>}
-      <p className="tracking-help">가림·작은 대상·빠른 움직임은 놓칠 수 있어요. 관측 공백에는 상자를 표시하지 않습니다. 선택은 자동 저장되며 자동 크롭은 별도 기능입니다.</p>
+      <p className="tracking-help">가림·작은 대상·빠른 움직임은 놓칠 수 있어요. 관측 공백에는 상자를 표시하지 않습니다. 선택은 자동 저장됩니다. 구도 탭에서 자동 구도를 켜면 저장한 대상을 사용해요.</p>
     </>}
   </section>;
 }

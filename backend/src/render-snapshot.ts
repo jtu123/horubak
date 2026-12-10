@@ -48,6 +48,7 @@ export function renderSnapshot(db: Database, ownerId: string, projectId: string,
     if (matches.length !== 1) throw new HttpError(404, 'NOT_FOUND', '프로젝트 또는 클립을 찾을 수 없습니다.');
     const clip = matches[0]!;
     const edit = renderEdit(clip.edit, project.duration, mode !== 'base');
+    if (mode === 'assembly' && edit.autoCrop) throw new HttpError(422,'UNSUPPORTED_RENDER_EDIT','자동 구도 클립은 개별 MP4로 출력해 주세요.');
     if (edit.endSeconds > source.duration) throw invalid();
     if (mode !== 'assembly' && semanticHash(edit) !== semanticHash(renderEdit(input.edit, project.duration, mode !== 'base'))) throw renderChanged();
     if (clip.recommendationRef !== undefined && record(clip.recommendationRef).sourceUploadId !== source.uploadId) throw renderChanged();
@@ -83,6 +84,6 @@ export function renderSnapshot(db: Database, ownerId: string, projectId: string,
   const identity = { ownerId, projectId, sourceRevision, source, clips, aspectRatio, savedEdits: ids.map(id => project.clips!.find(clip => clip.id === id)!.edit),
     ...(mode !== 'base' ? { workspaceVersion, transcript: transcript && { id: transcript.id, state: transcript.state, source: transcript.source,
       sourceSha256: transcript.sourceSha256, segmentCount: transcript.segmentCount, processedSeconds: transcript.processedSeconds } } : {}) };
-  return { ownerId, projectId, source, clips, aspectRatio, transcript, fingerprint: semanticHash(identity) };
+  return { ownerId, projectId, sourceRevision, source, clips, aspectRatio, transcript, fingerprint: semanticHash(identity) };
 }
 export type RenderSnapshot = ReturnType<typeof renderSnapshot>;

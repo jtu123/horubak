@@ -1,3 +1,4 @@
+import { autoCropEdit } from './media-render-contract.js';
 import { HttpError } from './security.js';
 import { validateSceneSelection } from './scene-selection.js';
 
@@ -64,6 +65,7 @@ export function project(value: unknown, existingSource?: Record<string, unknown>
   }
   function edit(value: unknown) {
     const item = object(value);
+    autoCropEdit(item.autoCrop);
     // Draft edits can temporarily fall outside the source range while the editor inputs change.
     for (const time of [item.start, item.end]) {
       if (typeof time !== 'number' || !Number.isFinite(time) || Math.abs(time) > maximumSeconds) throw new HttpError(400, 'INVALID_PROJECT', '편집 구간을 확인해 주세요.');

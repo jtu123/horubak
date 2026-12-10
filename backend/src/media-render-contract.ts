@@ -15,13 +15,15 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
     throw new HttpError(502, 'MEDIA_CONFIG_INVALID', '출력 서버의 연결 규격이 맞지 않습니다.');
   }
   const assembly = input.assembly;
-  if (input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
+  if (input.autoCropVersion !== undefined && input.autoCropVersion !== 1
+    || input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
     || assembly !== undefined && (!assembly || typeof assembly !== 'object' || Array.isArray(assembly)
       || Object.keys(assembly).length !== Object.keys(assemblyCapability).length
       || Object.entries(assemblyCapability).some(([key, value]) => (assembly as Record<string, unknown>)[key] !== value))) {
     throw new HttpError(502, 'MEDIA_CONFIG_INVALID', '출력 서버의 연결 규격이 맞지 않습니다.');
   }
   return { ...expected, enabled: input.enabled,
+    ...(input.autoCropVersion === 1 ? { autoCropVersion: 1 as const } : {}),
     ...(input.wordHighlightVersion === 1 ? { wordHighlightVersion: 1 as const } : {}),
     ...(input.assembly !== undefined ? { assembly: assemblyCapability } : {}) };
 }
@@ -53,14 +55,22 @@ export function validSpan(start: number, end: number, minimum = 30, maximum = 60
   return span >= BigInt(minimum) * unit && span <= BigInt(maximum) * unit;
 }
 
+export function autoCropEdit(value: unknown): {version:1; jobId:string}|undefined {
+  if(value === undefined) return undefined;
+  const auto=record(value);
+  if(Object.keys(auto).length!==2||auto.version!==1||typeof auto.jobId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(auto.jobId)) throw invalid();
+  return {version:1,jobId:auto.jobId};
+}
 export function renderEdit(input: unknown, sourceDuration: number, extended = false) {
   const edit = record(input), startSeconds = number(edit.start), endSeconds = number(edit.end);
   if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 || startSeconds < 0 || endSeconds > sourceDuration || !validSpan(startSeconds, endSeconds)) throw invalid();
+  const autoCrop=autoCropEdit(edit.autoCrop);
+  if(autoCrop&&(edit.aspectRatio??'9:16')!=='9:16') throw new HttpError(422,'UNSUPPORTED_RENDER_EDIT','자동 구도는 단일 9:16 클립에서 지원합니다.');
   const subtitleVisible = boolean(edit.subtitleVisible ?? true);
   const subtitleHighlightKeywords = edit.subtitleHighlightKeywords ?? [];
   if (!Array.isArray(subtitleHighlightKeywords) || subtitleHighlightKeywords.length > 100 || subtitleHighlightKeywords.some(item => typeof item !== 'string' || item.length > 200)) throw invalid();
   const result = {
-    startSeconds, endSeconds, subtitle: text(edit.subtitle ?? '', 10_000), subtitleVisible,
+    startSeconds, endSeconds, ...(autoCrop?{autoCrop}:{}), subtitle: text(edit.subtitle ?? '', 10_000), subtitleVisible,
     subtitleSize: number(edit.subtitleSize ?? 26), subtitleColor: text(edit.subtitleColor ?? '#ffffff', 7),
     subtitleBold: boolean(edit.subtitleBold ?? true), subtitlePosition: choice(edit.subtitlePosition ?? 'bottom', ['top', 'center', 'bottom']),
     subtitleHighlightKeywords, subtitleHighlightColor: text(edit.subtitleHighlightColor ?? '#ffe18b', 7),
@@ -69,7 +79,7 @@ export function renderEdit(input: unknown, sourceDuration: number, extended = fa
     layout: choice(edit.layout ?? 'speaker', ['speaker', 'full', 'material', 'split']), aspectRatio: choice(edit.aspectRatio ?? '9:16', ['9:16', '16:9', '1:1', '4:5']),
   };
   if (!Number.isInteger(result.subtitleSize) || result.subtitleSize < 8 || result.subtitleSize > 96 || !/^#[0-9a-f]{6}$/i.test(result.subtitleColor) || !/^#[0-9a-f]{6}$/i.test(result.subtitleHighlightColor)) throw invalid();
-  if (!['full', 'speaker'].includes(result.layout) || result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1 || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
+  if (!['full', 'speaker'].includes(result.layout) || !autoCrop && (result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1) || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
     throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·중앙 채움과 기본 자막을 지원합니다. 위치·확대·단어 강조를 기본값으로 바꿔 주세요.');
   }
   return result;

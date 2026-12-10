@@ -82,6 +82,7 @@ scale: finite(value.scale, 1),
 contextApplied: value.contextApplied === true,
 layout: value.layout === 'speaker' || value.layout === 'material' || value.layout === 'split' ? value.layout : 'full',
     ...(Object.hasOwn(value, 'aspectRatio') ? { aspectRatio: getOutputProfile(value.aspectRatio).ratio } : {}),
+    ...(Object.hasOwn(value, 'autoCrop') ? { autoCrop: object(value.autoCrop) && value.autoCrop.version === 1 && typeof value.autoCrop.jobId === 'string' && /^[a-f0-9-]{36}$/i.test(value.autoCrop.jobId) ? { version: 1 as const, jobId: value.autoCrop.jobId } : undefined } : {}),
     ...(Object.hasOwn(value, 'showSafeArea') ? { showSafeArea: value.showSafeArea === true } : {}),
     ...(Object.hasOwn(value, 'subtitleWordHighlight') ? { subtitleWordHighlight: value.subtitleWordHighlight === true } : {}),
   };

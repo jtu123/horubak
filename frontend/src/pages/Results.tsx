@@ -6,6 +6,8 @@ import { getActiveClip, getProjectClips } from '../workspace-model';
 import { downloadText, formatTime, rangeError } from '../lib';
 import { describeProject } from '../project-presentation';
 import { VideoPreview } from '../components/VideoPreview';
+import { AutoCropStatus } from '../components/AutoCropControls';
+import { useAutoCrop } from '../services/useAutoCrop';
 import { buildClipWordTiming, transcriptPreview } from '../transcript-words';
 import { getOutputProfile } from '../output-profile';
 import { getClipSubtitleExport, loadClipSubtitleUtterances } from '../clip-subtitles';
@@ -87,10 +89,11 @@ export function Results() {
     }).catch(reason => { if (!abort.signal.aborted) setVerifiedSource({ key: expected, source: null, error: reason instanceof Error ? reason.message : '원본을 확인하지 못했어요.' }); });
     return () => abort.abort();
   }, [sourceKey, serverUser, config?.mode]);
-  const renderSource = verifiedSource?.key === sourceKey ? verifiedSource.source : transcript.source;
+  const automaticCrop = useAutoCrop(project, clip, config, transcriptExpectation(transcript.job));
+  const renderSource = verifiedSource?.key === sourceKey ? verifiedSource.source : transcript.source ?? automaticCrop.source;
   const acknowledged = project && serverUser ? getRenderSnapshot(project.id) : null;
   const snapshotReader = useRef(getRenderSnapshot); snapshotReader.current = getRenderSnapshot;
-  const renderKey = JSON.stringify([mediaKey, sourceKey, project, acknowledged?.version, renderSource, config, syncStatus, hasUnsavedChanges, clip?.edit.subtitleVisible ? transcript.identity : null, clip?.edit.subtitleVisible ? clipTranscript.items : null]);
+  const renderKey = JSON.stringify([mediaKey, sourceKey, project, acknowledged?.version, renderSource, config, automaticCrop.result?.fingerprint, automaticCrop.issue, syncStatus, hasUnsavedChanges, clip?.edit.subtitleVisible ? transcript.identity : null, clip?.edit.subtitleVisible ? clipTranscript.items : null]);
   const currentRender = useRef(renderKey); currentRender.current = renderKey;
   const renderAbort = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -143,7 +146,7 @@ export function Results() {
     if (!config) return media.key === mediaKey && media.error || '출력 서버 확인 중…';
     if (!config.enabled) return '출력 서버 연결 준비 중';
     if (storageError || hasUnsavedChanges || syncStatus !== 'saved') return '편집 내용을 서버에 저장한 뒤 출력할 수 있어요.';
-    return info.rangeIssue || previewIssue || renderEditIssue(edit, config)
+    return info.rangeIssue || previewIssue || renderEditIssue(edit, config) || automaticCrop.issue
       || (styledRender(edit) && !acknowledged ? '편집 내용을 서버에 저장한 뒤 출력할 수 있어요.' : null)
       || (edit.subtitleVisible && edit.subtitleWordHighlight === true && !wordTimingAvailable ? '말하는 어절 강조는 현재 클립의 서버 어절 시간이 필요해요.' : null)
       || (config.mode === 'cloud' && !renderSource ? '서버에 보관된 원본을 확인해 주세요.' : null) || mp4Subtitles.issue;
@@ -154,7 +157,7 @@ export function Results() {
     const storedClip = acknowledged ? getProjectClips(acknowledged.project).find(item => item.id === clip.id) : null;
     if (styledRender(edit) && (!acknowledged || acknowledged.ownerId !== user?.id || !storedClip)) { setRendering(false); renderAbort.current = null; return; }
     const snapshot = structuredClone(styledRender(edit) ? storedClip! : clip);
-    const expectation = styledRender(edit) && acknowledged ? { workspaceVersion: acknowledged.version, transcript: transcriptExpectation(transcript.job) } : undefined;
+    const expectation = styledRender(edit) && acknowledged ? { workspaceVersion: acknowledged.version, transcript: transcriptExpectation(transcript.job), ...(edit.autoCrop ? { cropPlanFingerprint: automaticCrop.result?.fingerprint } : {}) } : undefined;
     try {
       const blob = await renderVideo(project.id, config, snapshot, renderSource ? { ...renderSource } : null, mp4Subtitles.content, abort.signal, expectation);
       if (abort.signal.aborted || currentRender.current !== expected) return;
@@ -172,7 +175,7 @@ export function Results() {
       <Link className="btn secondary" to={editorPath}><PencilLine size={15} />편집으로 돌아가기</Link>
     </header>
     <div className="results-layout">
-      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewCaption.edit} words={previewCaption.words} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? renderSource?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
+      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewCaption.edit} words={previewCaption.words} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? renderSource?.uploadId} cropPlan={automaticCrop.result?.plan} cropIssue={automaticCrop.issue} />}<AutoCropStatus state={automaticCrop} /><div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
       <section className="results-card" aria-label="출력과 다운로드">
         <div className="v3-output-heading"><h2>내보내기</h2><span className="tiny-tag">{serverUser ? '서버 작업공간' : '브라우저 데모'}</span></div>
         <div className="opus-output-spec"><span className="opus-output-ratio">{profile.ratio}</span><div><b>{profile.width} × {profile.height}</b><span>{formatTime(edit.end - edit.start)} · {info.sourceLabel}</span></div><Film size={20} /></div>

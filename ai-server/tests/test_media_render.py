@@ -38,7 +38,7 @@ def test_default_disabled_and_exact_flag(monkeypatch):
             assert response.json() == {"protocol": "mp4-v1", "enabled": value == "1", "mode": "cloud",
                                        "maxClipSeconds": 60, "maxOutputBytes": 134217728,
                                        "processingTimeoutSeconds": 120, "totalTimeoutSeconds": 180,
-                                       "layouts": ["full", "speaker"], "wordHighlightVersion": 1,
+                                       "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1,
                                        "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
                                                     "maxOutputBytes": 134217728, "maxTemporaryBytes": 268435456,
                                                     "processingTimeoutSeconds": 900, "totalTimeoutSeconds": 960}}

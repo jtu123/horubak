@@ -215,3 +215,9 @@ test('프로세스 실행기는 취소·시간 제한에서 실제 자식 종료
     assert.throws(() => process.kill(pid, 0), (error: NodeJS.ErrnoException) => error.code === 'ESRCH');
   }
 });
+
+test('로컬 구형 출력은 자동 구도 요청을 정적 크롭으로 출력하지 않는다',async t=>{
+  const f=await fixture(t);
+  const response=await f.send({...f.input,autoCrop:{version:1,jobId:randomUUID()}});
+  assert.equal(response.status,400); assert.equal((await response.json()).code,'UNSUPPORTED_RENDER_EDIT'); assert.equal(f.calls.length,0);
+});
