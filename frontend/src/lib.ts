@@ -28,7 +28,14 @@ function srtTime(sec: number) {
   return `${String(Math.floor(ms / 3600000)).padStart(2, '0')}:${String(Math.floor(ms / 60000) % 60).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')},${String(ms % 1000).padStart(3, '0')}`;
 }
 export function buildSrt(utterances: Utterance[], edit: Pick<EditState, 'start' | 'end'>): string {
-  return utterances.filter(u => u.end > edit.start && u.start < edit.end).map((u, i) => `${i + 1}\n${srtTime(Math.max(0, u.start - edit.start))} --> ${srtTime(Math.min(edit.end, u.end) - edit.start)}\n${u.text}\n`).join('\n');
+  const seen = new Set<string>();
+  const items = utterances
+    .filter(u => u.end > edit.start && u.start < edit.end && u.text.trim())
+    .map(u => ({ start: Math.max(edit.start, u.start) - edit.start, end: Math.min(edit.end, u.end) - edit.start, text: u.text.trim() }))
+    .filter(u => u.end > u.start)
+    .sort((a, b) => a.start - b.start || a.end - b.end)
+    .filter(u => { const key = `${u.start.toFixed(3)}|${u.end.toFixed(3)}|${u.text}`; if (seen.has(key)) return false; seen.add(key); return true; });
+  return items.map((u, i) => `${i + 1}\n${srtTime(u.start)} --> ${srtTime(u.end)}\n${u.text}\n`).join('\n');
 }
 export function downloadText(name: string, content: string, type = 'text/plain;charset=utf-8') {
   const url = URL.createObjectURL(new Blob([content], { type }));

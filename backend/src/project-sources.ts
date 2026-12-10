@@ -13,6 +13,30 @@ import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 
+
+function srtTimestampToAss(value: string) {
+  const match = value.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/);
+  if (!match) return '0:00:00.00';
+  const [, h, m, s, ms] = match;
+  return `${Number(h)}:${m}:${s}.${ms.slice(0, 2)}`;
+}
+
+function srtToAss(srt: string, width: number, height: number, fontSize: number, color: string, alignment: number, marginV: number, bold: number) {
+  const events: string[] = [];
+  const blocks = srt.replace(/\r/g, '').split(/\n\s*\n/);
+  for (const block of blocks) {
+    const lines = block.split('\n');
+    const timingIndex = lines.findIndex(line => line.includes('-->'));
+    if (timingIndex < 0) continue;
+    const timing = lines[timingIndex].split('-->');
+    if (timing.length !== 2) continue;
+    const text = lines.slice(timingIndex + 1).join('\\N').trim();
+    if (!text) continue;
+    events.push(`Dialogue: 0,${srtTimestampToAss(timing[0])},${srtTimestampToAss(timing[1])},Default,,0,0,${marginV},,${text}`);
+  }
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\nStyle: Default,Arial,${fontSize},${color},&H00000000,&H00000000,&H99000000,${bold},0,1,2,1,${alignment},40,40,${marginV},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${events.join('\n')}\n`;
+}
+
 export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
@@ -108,55 +132,32 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start < 1 || end - start > 60) throw new HttpError(400, 'INVALID_RANGE', '영상 구간은 1초 이상 60초 이하로 설정해 주세요.');
         const ratio = body.aspectRatio === '1:1' ? '1:1' : body.aspectRatio === '16:9' ? '16:9' : body.aspectRatio === '4:5' ? '4:5' : '9:16';
         const dimensions = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
-        const outputName = `${id}-${Date.now()}.mp4`;
-const subtitleName = `${id}-${Date.now()}.srt`;
-
-const output = join(rendered, outputName);
-const subtitlePath = join(rendered, subtitleName);
-
-const subtitle =
-  typeof body.subtitleSrt === 'string'
-    ? body.subtitleSrt.slice(0, 200_000)
-    : '';
-
-if (subtitle) {
-  writeFileSync(subtitlePath, subtitle, 'utf8');
-}
-
-const sourcePath = join(originals, row.filename);
-
-const vf =
-  `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=increase,` +
-  `crop=${dimensions[0]}:${dimensions[1]}:(iw-ow)/2:(ih-oh)/2`;
-
-const subtitleFilter = `subtitles='${subtitleName}'`;
-
-const args = [
-  '-y',
-  '-ss',
-  String(start),
-  '-i',
-  sourcePath,
-  '-t',
-  String(end - start),
-  '-vf',
-  subtitle ? `${vf},${subtitleFilter}` : vf,
-  '-c:v',
-  'libx264',
-  '-preset',
-  'veryfast',
-  '-crf',
-  '23',
-  '-c:a',
-  'aac',
-  '-movflags',
-  '+faststart',
-  outputName,
-];
+        const stamp = Date.now();
+        const output = join(rendered, `${id}-${stamp}.mp4`);
+        const subtitleName = `${id}-${stamp}.ass`;
+        const subtitlePath = join(rendered, subtitleName);
+        const subtitle = typeof body.subtitleSrt === 'string' ? body.subtitleSrt.slice(0, 200_000) : '';
+        const sourcePath = join(originals, row.filename);
+        const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
+        const requestedSubtitleSize = Number(body.subtitleSize) || 28;
+        // ASS/FFmpeg font units scale with the rendered frame. Keep the
+        // apparent size close to the CSS preview across output ratios.
+        const scaledSubtitleSize = ratio === '16:9'
+          ? requestedSubtitleSize * 0.58
+          : ratio === '4:5'
+            ? requestedSubtitleSize * 0.85
+            : requestedSubtitleSize;
+        const subtitleSize = Math.max(12, Math.min(96, Math.round(scaledSubtitleSize)));
+        const subtitlePosition = body.subtitlePosition === 'top' ? 8 : body.subtitlePosition === 'center' ? 5 : 2;
+        const subtitleMargin = body.subtitlePosition === 'top' || body.subtitlePosition === 'bottom' ? 80 : 0;
+        const subtitleBold = body.subtitleBold === false ? 0 : 1;
+        const subtitleColor = typeof body.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.subtitleColor)
+          ? `&H00${body.subtitleColor.slice(5, 7)}${body.subtitleColor.slice(3, 5)}${body.subtitleColor.slice(1, 3)}` : '&H00FFFFFF';
+        const subtitleFilter = subtitle ? `subtitles=filename='${subtitleName}':force_style='Fontsize=${subtitleSize},PrimaryColour=${subtitleColor},Alignment=${subtitlePosition},MarginV=${subtitleMargin},Bold=${subtitleBold},Outline=2,Shadow=1'` : '';
+        if (subtitle) writeFileSync(subtitlePath, srtToAss(subtitle, dimensions[0], dimensions[1], subtitleSize, subtitleColor, subtitlePosition, subtitleBold), 'utf8');
+        const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},${subtitleFilter}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
         try {
-          //await execFileAsync('ffmpeg', args, { maxBuffer: 4 * 1024 * 1024 });
-          await execFileAsync('ffmpeg', args, {
-          cwd: rendered,maxBuffer: 4 * 1024 * 1024,});
+          await execFileAsync('ffmpeg', args, { cwd: rendered, maxBuffer: 4 * 1024 * 1024 });
         } catch (error) {
           if (subtitle) rmSync(subtitlePath, { force: true });
           const detail = error as NodeJS.ErrnoException & { stderr?: string };
