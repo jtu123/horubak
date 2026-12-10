@@ -13,7 +13,6 @@ import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 
-
 function srtTimestampToAss(value: string) {
   const match = value.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/);
   if (!match) return '0:00:00.00';
@@ -134,6 +133,10 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end - start < 1 || end - start > 60) throw new HttpError(400, 'INVALID_RANGE', '영상 구간은 1초 이상 60초 이하로 설정해 주세요.');
         const ratio = body.aspectRatio === '1:1' ? '1:1' : body.aspectRatio === '16:9' ? '16:9' : body.aspectRatio === '4:5' ? '4:5' : '9:16';
         const dimensions = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
+        const cropX = Math.max(0, Math.min(100, Number(body.cropX) || 50));
+        const cropY = Math.max(0, Math.min(100, Number(body.cropY) || 50));
+        const cropScale = Math.max(1, Math.min(3, Number(body.scale) || 1));
+        const layout = body.layout === 'full' ? 'full' : 'cropped';
         const stamp = Date.now();
         const output = join(rendered, `${id}-${stamp}.mp4`);
         const subtitleName = `${id}-${stamp}.ass`;
@@ -145,7 +148,9 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
   filename: subtitleName,
 });
         const sourcePath = join(originals, row.filename);
-        const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
+        const vf = layout === 'full'
+          ? `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`
+          : `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=increase,scale=iw*${cropScale}:ih*${cropScale},crop=${dimensions[0]}:${dimensions[1]}:(iw-${dimensions[0]})*${cropX / 100}:(ih-${dimensions[1]})*${cropY / 100}`;
         const requestedSubtitleSize = Number(body.subtitleSize) || 28;
         // ASS/FFmpeg font units scale with the rendered frame. Keep the
         // apparent size close to the CSS preview across output ratios.
