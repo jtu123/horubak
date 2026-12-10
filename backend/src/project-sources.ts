@@ -34,7 +34,9 @@ function srtToAss(srt: string, width: number, height: number, fontSize: number, 
     if (!text) continue;
     events.push(`Dialogue: 0,${srtTimestampToAss(timing[0])},${srtTimestampToAss(timing[1])},Default,,0,0,${marginV},,${text}`);
   }
-  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, TertiaryColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, AlphaLevel, Encoding\nStyle: Default,Arial,${fontSize},${color},&H00000000,&H00000000,&H99000000,${bold},0,1,2,1,${alignment},40,40,${marginV},0,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${events.join('\n')}\n`;
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nScaledBorderAndShadow: yes\n\n[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,${fontSize},${color},&H00000000,&H00000000,&H99000000,${bold},0,0,0,100,100,0,0,1,2,1,${alignment},40,40,${marginV},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${events.join('\n')}\n`;
 }
 
 export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
@@ -137,21 +139,27 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         const subtitleName = `${id}-${stamp}.ass`;
         const subtitlePath = join(rendered, subtitleName);
         const subtitle = typeof body.subtitleSrt === 'string' ? body.subtitleSrt.slice(0, 200_000) : '';
+        console.log('subtitle render:', {
+  visible: body.subtitleVisible,
+  length: subtitle.length,
+  filename: subtitleName,
+});
         const sourcePath = join(originals, row.filename);
         const vf = `scale=${dimensions[0]}:${dimensions[1]}:force_original_aspect_ratio=decrease,pad=${dimensions[0]}:${dimensions[1]}:(ow-iw)/2:(oh-ih)/2:color=black`;
         const requestedSubtitleSize = Number(body.subtitleSize) || 28;
         // ASS/FFmpeg font units scale with the rendered frame. Keep the
         // apparent size close to the CSS preview across output ratios.
-        const scaledSubtitleSize = ratio === '16:9'
-          ? requestedSubtitleSize * 0.58
-          : ratio === '4:5'
-            ? requestedSubtitleSize * 0.85
-            : requestedSubtitleSize;
-        const subtitleSize = Math.max(12, Math.min(96, Math.round(scaledSubtitleSize)));
-        const subtitlePosition = body.subtitlePosition === 'top' ? 8 : body.subtitlePosition === 'center' ? 5 : 2;
-        const subtitleMargin = body.subtitlePosition === 'top' || body.subtitlePosition === 'bottom' ? 80 : 0;
-        const subtitleBold = body.subtitleBold === false ? 0 : 1;
-        const subtitleColor = typeof body.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.subtitleColor)
+        const scaledSubtitleSize =
+          requestedSubtitleSize * (dimensions[0] / 1080);
+          const subtitleSize = Math.max(12, Math.min(96, Math.round(scaledSubtitleSize)));
+          const subtitlePosition = body.subtitlePosition === 'top' ? 8 : body.subtitlePosition === 'center' ? 5 : 2;
+          console.log('subtitle position:', {
+              received: body.subtitlePosition,
+              alignment: subtitlePosition,
+            });
+          const subtitleMargin = body.subtitlePosition === 'top' || body.subtitlePosition === 'bottom' ? 80 : 0;
+          const subtitleBold = body.subtitleBold === false ? 0 : 1;
+          const subtitleColor = typeof body.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.subtitleColor)
           ? `&H00${body.subtitleColor.slice(5, 7)}${body.subtitleColor.slice(3, 5)}${body.subtitleColor.slice(1, 3)}` : '&H00FFFFFF';
         const subtitleFilter = subtitle ? `subtitles=filename='${subtitleName}':force_style='Fontsize=${subtitleSize},PrimaryColour=${subtitleColor},Alignment=${subtitlePosition},MarginV=${subtitleMargin},Bold=${subtitleBold},Outline=2,Shadow=1'` : '';
         if (subtitle) writeFileSync(subtitlePath, srtToAss(subtitle, dimensions[0], dimensions[1], subtitleSize, subtitleColor, subtitlePosition, subtitleBold), 'utf8');
