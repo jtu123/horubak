@@ -9,7 +9,8 @@ from recommendation_range import ANALYSIS_RANGE_VERSION, SELECTED_MEDIA_VERSION
 TRACK_EVIDENCE_LIMIT = 24
 VERIFICATION_POLICY_VERSION = 'event-range-v1'
 REFINEMENT_POLICY_VERSION = 'fresh-local-v2-observations'
-E4_POLICY_VERSION = 'fresh-local-v9'
+E4_POLICY_VERSION = 'fresh-local-v10'
+ORDINARY_ADMISSION_VERSION = 'bounded-child-av-v1'
 
 
 def analysis_range_enabled():
@@ -85,7 +86,8 @@ def configuration():
                                           'actionGateVersion': 'direct-action-v1'}
             if os.getenv('RECOMMENDATION_E4_ENABLED', '').lower() == 'true':
                 config['refinementPolicy'].update(version=E4_POLICY_VERSION,
-                    citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1')
+                    citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1',
+                    ordinaryAdmissionVersion=ORDINARY_ADMISSION_VERSION)
         elif os.getenv('RECOMMENDATION_E4_ENABLED', '').lower() == 'true':
             raise TrackingFailure('RECOMMENDATION_NOT_CONFIGURED', '관계 검증에는 실제 타깃 재관찰 프로필이 필요합니다.')
         thinking_level = os.getenv('RECOMMENDATION_THINKING_LEVEL', '').strip().lower()

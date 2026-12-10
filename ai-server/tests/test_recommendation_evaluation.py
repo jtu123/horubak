@@ -13,6 +13,7 @@ from recommendation_budget import reserve, usage
 from recommendation_dedup import discover_pairs, select_representatives, speech_evidence
 from recommendation_evaluation_media import load_media, preserve_media
 from test_full_tracking_job import MemoryStore, source
+from test_recommendation_compat import current
 from test_recommendation_contract import config as budget_config
 from test_recommendation_job import collect
 from tracking_worker import TrackingFailure
@@ -188,7 +189,7 @@ def test_shared_fixture_python_storage_golden():
     assert fixture['v2']['evaluation']['assessments'][0]['score'] == 90
 
 
-def test_job_evaluates_raw_pool_before_target_and_preserves_legacy_when_disabled(monkeypatch):
+def test_job_evaluates_raw_pool_before_applying_target_limit(monkeypatch):
     config = {**plan()['configuration'], 'maxCalls': 100, 'maxCostUsd': 1, 'deadlineSeconds': 100}
     monkeypatch.setattr(jobs, 'configuration', lambda: config)
     store = MemoryStore()
@@ -207,6 +208,103 @@ def test_job_evaluates_raw_pool_before_target_and_preserves_legacy_when_disabled
     assert public['evaluation']['coverage']['total'] == 2
     original = copy.deepcopy(public)
     assert jobs.read_result(store, identity) == original
+
+
+def test_same_fixed_pool_reverses_representative_by_purpose_without_rewriting_first_job(monkeypatch):
+    config = {**plan()['configuration'], 'maxCalls': 100, 'maxCostUsd': 1, 'deadlineSeconds': 100}
+    monkeypatch.setattr(jobs, 'configuration', lambda: config)
+    store, original_source = MemoryStore(), source(100)
+    items = [candidate('a'), candidate('b', 40, '피벗은 행과 열을 바꾸며 표에 적용하는 기능이다.')]
+    original_items = copy.deepcopy(items)
+    purposes = {'피벗의 정의': 'a', '피벗의 적용': 'b'}
+    seen = []
+
+    def rate(s, p, batch, pairs, guard):
+        seen.append((p['input']['purpose'], copy.deepcopy(pairs)))
+        value = response(batch, pairs)
+        for row in value['assessments']:
+            row['ratings']['purpose'] = 4 if row['candidateId'] == purposes[p['input']['purpose']] else 1
+        return evaluation.validate_response(value, batch, pairs)
+
+    snapshots, pools = [], []
+    for purpose, representative in purposes.items():
+        identity = str(uuid.uuid4())
+        jobs.create_job(store, identity, original_source, {'purpose': purpose, 'targetCount': 1})
+        assert jobs.run_job(store, identity, collect=collect,
+                            recommend=lambda *_: copy.deepcopy(items), evaluate=rate)['state'] == 'completed'
+        public = jobs.read_result(store, identity, 1)
+        snapshot = jobs.plan_for(store, identity)
+        checkpoint, _ = jobs.checkpoint_for(store, snapshot)
+        pools.append(jobs.candidate_pool(store, snapshot, checkpoint))
+        assert public['evaluation']['purpose'] == purpose
+        assert [item['id'] for item in public['candidates']] == [representative]
+        assert public['evaluation']['assessments'][0]['candidateId'] == representative
+        assert public['evaluation']['assessments'][0]['rank'] == 1
+        assert public['evaluation']['coverage']['total'] == 2
+        assert public['evaluation']['coverage']['duplicates'] == 1
+        identity_hash = public['evaluation']['inputHash']
+        ledger, _ = store.read_json(evaluation._path(snapshot, identity_hash))
+        assert ledger['evaluation']['judgments'][0]['representativeId'] == representative
+        snapshots.append((identity, copy.deepcopy(public), {
+            path: copy.deepcopy(value) for path, value in store.objects.items()
+            if path.startswith(jobs.key(identity, ''))}))
+
+    assert pools[0] == pools[1] and items == original_items
+    assert [pairs for purpose, pairs in seen if pairs] == [[['a', 'b']], [['b', 'a']]]
+    first_id, first_result, first_records = snapshots[0]
+    assert snapshots[1][1]['evaluation']['inputHash'] != first_result['evaluation']['inputHash']
+    assert jobs.read_result(store, first_id, 1) == first_result
+    assert all(store.objects[path] == value for path, value in first_records.items())
+
+
+def test_evaluation_off_keeps_published_v2_exact_and_new_jobs_legacy_without_evaluation(current, monkeypatch):
+    from recommendation_config import configuration
+    for name in ('RECOMMENDATION_CONTINUOUS_EVENTS_ENABLED', 'RECOMMENDATION_REFINEMENT_ENABLED', 'RECOMMENDATION_E4_ENABLED'):
+        monkeypatch.setenv(name, 'false')
+    monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'true')
+    monkeypatch.setenv('RECOMMENDATION_EVALUATION_MAX_CALLS', '4')
+    enabled = configuration()
+    assert 'evaluation' in enabled
+    store, original_source = MemoryStore(), source(100)
+    items = [candidate('a'), candidate('b', 40)]
+    first = str(uuid.uuid4())
+    jobs.create_job(store, first, original_source, {'purpose': '피벗', 'targetCount': 1})
+    assert jobs.run_job(store, first, collect=collect, recommend=lambda *_: copy.deepcopy(items),
+        evaluate=lambda s, p, batch, pairs, guard: evaluation.validate_response(response(batch, pairs), batch, pairs))['state'] == 'completed'
+    published = copy.deepcopy(jobs.read_result(store, first, 1))
+    assert published['schemaVersion'] == 2 and published['evaluation']['state'] == 'completed'
+    first_records = {path: copy.deepcopy(value) for path, value in store.objects.items()
+                     if path.startswith(jobs.key(first, ''))}
+    result_record = store.read_json(jobs.key(first, 'results/1.json'))
+    candidate_snapshot_hash = digest(published['candidates'][0])
+
+    monkeypatch.setenv('RECOMMENDATION_EVALUATION_ENABLED', 'false')
+    assert configuration() == {name: value for name, value in enabled.items() if name != 'evaluation'}
+    forbidden_calls = []
+    def forbidden(*args, **kwargs):
+        forbidden_calls.append(1)
+        raise AssertionError('Evaluation-OFF or stored-result read attempted model/evaluation work')
+    monkeypatch.setattr(jobs, 'run_evaluation', forbidden)
+    monkeypatch.setattr(jobs, 'evaluated_result', forbidden)
+    monkeypatch.setattr(evaluation, 'request_evaluation', forbidden)
+    second = str(uuid.uuid4())
+    jobs.create_job(store, second, original_source, {'purpose': '피벗', 'targetCount': 1})
+    assert 'evaluation' not in jobs.plan_for(store, second)['configuration']
+    assert jobs.run_job(store, second, collect=collect, recommend=lambda *_: copy.deepcopy(items),
+                        evaluate=forbidden)['state'] == 'completed'
+    legacy = jobs.read_result(store, second, 1)
+    assert 'schemaVersion' not in legacy and 'evaluation' not in legacy
+    assert legacy['candidates'][0]['id'] == 'a'
+
+    monkeypatch.setattr(jobs, 'configuration', forbidden)
+    monkeypatch.setattr(jobs, 'generate', forbidden)
+    monkeypatch.setattr(jobs, 'generate_chunk', forbidden)
+    assert jobs.read_result(store, first) == jobs.read_result(store, first, 1) == published
+    assert jobs.read_result(store, second, 1) == legacy
+    assert store.read_json(jobs.key(first, 'results/1.json')) == result_record
+    assert digest(jobs.read_result(store, first, 1)['candidates'][0]) == candidate_snapshot_hash
+    assert all(store.objects[path] == value for path, value in first_records.items())
+    assert forbidden_calls == []
 
 
 def test_pair_only_responses_cannot_exceed_candidate_rating_cap():

@@ -17,7 +17,8 @@ def e4_setup(monkeypatch, duration=300, selected=None, purpose='prepare before r
     store, plan, locks, acquire, release = setup(monkeypatch, duration, selected)
     plan['input'].update(purpose=purpose, focus='MUST-NOT-LEAK-INTO-CLAUSES')
     plan['configuration']['refinementPolicy'].update(version=scan.E4_POLICY_VERSION, actionGateVersion='direct-action-v1',
-        citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1')
+        citationRepairVersion='same-av-once-v1', relationVersion='structured-bound-v1',
+        ordinaryAdmissionVersion='bounded-child-av-v1')
     plan['configuration']['evaluation'] = {'enabled': True}
     return store, plan, locks, acquire, release
 

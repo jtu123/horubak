@@ -5,6 +5,8 @@
   "splitUnit": "independent_source_group",
   "requiredGoalsPerSource": 2,
   "requiredRaters": 2,
+  "rubricVersion": "sfr008-purpose-0-4-v1",
+  "gradeMax": 4,
   "minimumHeldOutDuplicatePairs": 30,
   "minimumHeldOutProtectedPairs": 30,
   "sourceSlots": [
@@ -42,7 +44,22 @@
       "id": "tuning-sports-01",
       "split": "tuning",
       "videoType": "sports",
-      "source": null
+      "source": {
+        "sourceGroupId": "sports-ucl2023-debruyne",
+        "sha256": "9ebfd63304ea2d80a25dd4af378ed0b07619e0be01601592e89a84617b8ac0bc",
+        "filename": "DeBruyne_RealMadrid_ManCity_UCL_2023_1080p60.mp4",
+        "assetRef": "external:Downloads/DeBruyne_RealMadrid_ManCity_UCL_2023_1080p60.mp4",
+        "bytes": 151254600,
+        "durationSeconds": 262.757007,
+        "width": 1920,
+        "height": 1080,
+        "audioPresent": true,
+        "developmentExposed": true,
+        "provenance": "User-designated original; local file and SHA verified on 2026-12-10 KST. Prior T10 development source; all excerpts and transcodes belong to this same tuning-only source group.",
+        "evidenceReference": "docs/sfr-008-t10-real-validation.md",
+        "humanLabelsRegistered": false,
+        "purposePairFrozen": false
+      }
     },
     {
       "id": "tuning-game-01",

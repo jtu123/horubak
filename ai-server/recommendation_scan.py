@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 from full_tracking_job import digest
 from full_tracking_store import Conflict
 from recommendation_budget import reserve
-from recommendation_config import E4_POLICY_VERSION, REFINEMENT_POLICY_VERSION, VERIFICATION_POLICY_VERSION
+from recommendation_config import E4_POLICY_VERSION, ORDINARY_ADMISSION_VERSION, REFINEMENT_POLICY_VERSION, VERIFICATION_POLICY_VERSION
 from recommendation_diagnostics import record_failure, raw_response
 from recommendation_evaluation_media import load_media, preserve_media
 from recommendation_media import SELECTED_MEDIA_VERSION, collect_event_media, dependency_evidence, prepare_selected_audio, speech_clock_offset
@@ -588,7 +588,7 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
         _dependency_refs(store, plan, left, right, offset)
         # The neutral observation is unchanged by the downstream action gate.
         neutral_policy = {name: value for name, value in policy.items()
-                          if name not in {'actionGateVersion', 'citationRepairVersion', 'relationVersion'}}
+                          if name not in {'actionGateVersion', 'citationRepairVersion', 'relationVersion', 'ordinaryAdmissionVersion'}}
         neutral_policy['version'] = 'fresh-local-v1'
         identity = digest({'source': neutral_fingerprint, 'range': [left, right], 'policy': neutral_policy,
                            'instruction': LOCAL_INSTRUCTION, 'schema': LocalDiscoveryResponse.model_json_schema()})
@@ -650,6 +650,54 @@ def _fresh_anchors(store, plan, source_sha256, index, seeds, neutral_fingerprint
               {'lineage': lineage, 'children': sorted(set(ids))}, guard)
         provider_failures.success()
     return list(children.values()), failures
+
+
+def _ordinary_admission(plan, source_sha256, index, seeds, children, matched, *, allow_fallback):
+    """Fill spare AV-check slots with original children, never with inferred matches."""
+    policy = plan['configuration']['refinementPolicy']
+    if (not allow_fallback or policy['version'] != E4_POLICY_VERSION
+            or policy.get('ordinaryAdmissionVersion') != ORDINARY_ADMISSION_VERSION):
+        return matched
+    selected = list(matched)
+    used = {row['eventId'] for row in selected}
+    limit = min(8, policy['maxVerificationEvents'], plan['configuration']['coverage'].get('maxVerificationEvents', 8))
+    if len(used) > limit:
+        raise ValueError('Matched ordinary AV schedule exceeds its verification cap')
+    lower, upper = analysis_bounds(plan['source'], plan['input'])
+    for seed in seeds[:policy['maxSeeds']]:
+        if len(used) >= limit:
+            break
+        left, right = (Decimal(str(seed[name])) for name in ('eventStartSeconds', 'eventEndSeconds'))
+        if not Decimal(str(lower)) <= left < right <= Decimal(str(upper)):
+            continue
+        bounds = candidate_bounds(float(left), float(right), plan['source']['duration'], plan['input'].get('analysisRange'))
+        def belongs(child):
+            if (child['eventId'] != anchor_id(plan['source'], source_sha256, child)
+                    or not bounds[0] <= child['eventStartSeconds'] < child['eventEndSeconds'] <= bounds[1]):
+                return False
+            return any(lineage.get('parentId') == seed['eventId']
+                   and lineage.get('parentRange') == [seed['eventStartSeconds'], seed['eventEndSeconds']]
+                   and lineage.get('range') == list(bounds) and lineage.get('depth') == 1
+                   and lineage.get('outer') == index
+                   and lineage.get('observation') in child.get('observations', [])
+                   and anchor_id(plan['source'], source_sha256, lineage['observation']) == child['eventId']
+                   for lineage in child.get('_lineage', []))
+        if any(belongs(child) for child in selected):
+            continue
+        eligible = []
+        for child in children:
+            if child['eventId'] in used or child['presentation'] != 'continuous' or not belongs(child):
+                continue
+            start, end = (Decimal(str(child[name])) for name in ('eventStartSeconds', 'eventEndSeconds'))
+            overlap = min(right, end) - max(left, start)
+            if overlap > 0:
+                eligible.append(((-overlap, abs(left + right - start - end), child['eventId']), child))
+        if not eligible:
+            continue
+        _, child = min(eligible, key=lambda row: row[0])
+        selected.append(child)
+        used.add(child['eventId'])
+    return selected
 
 
 def _validated_action(plan, anchor, value, pack, target):
@@ -868,9 +916,12 @@ def generate_chunk(store, plan, source_sha256, index, start, end, guard, acquire
                                               guard, acquire, release, model_request, audio_metadata)
         errors_found.extend(fresh_errors)
         # Parent processing units retain cross-boundary children; no event_owned filter here.
+        seeds = matched
         matched, child_errors = _match_events(store, plan, index, anchors,
                                               digest({'input': fingerprint, 'stage': 'new_anchors'}), guard, model_request)
         errors_found.extend(child_errors)
+        matched = _ordinary_admission(plan, source_sha256, index, seeds, anchors, matched,
+                                      allow_fallback=not errors_found)
     candidates, media = [], []
     candidate_ids = set()
     provider_failures = _ProviderFailures()
