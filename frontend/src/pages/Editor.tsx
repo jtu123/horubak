@@ -22,6 +22,7 @@ import { TranscriptAnalysis } from '../components/TranscriptAnalysis';
 import { ClipTimeline } from '../components/ClipTimeline';
 import { TrackingPanel } from '../components/TrackingPanel';
 import { recommendationContextIssue, recommendationSourceIssue, savedClipCandidate } from '../recommendation-model';
+import { parseNaturalEditCommand } from '../natural-edit-command';
 import '../styles/editor-v3.css';
 import '../styles/editor-history.css';
 
@@ -39,6 +40,8 @@ export function Editor() {
   const [leftTab, setLeftTab] = useState<'clips' | 'source'>('clips');
   const [rightTab, setRightTab] = useState<'subtitles' | 'crop' | 'tracking' | 'ai'>('subtitles');
   const [aiMode, setAiMode] = useState<'context' | 'command' | 'screen'>('context');
+  const [naturalCommand, setNaturalCommand] = useState('');
+  const [naturalCommandMessage, setNaturalCommandMessage] = useState('');
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [histories, setHistories] = useState<EditHistories>({});
@@ -127,6 +130,28 @@ export function Editor() {
   const match = getSportsSample(project);
   const error = describeProject(project, edit, !!videos[project.id]).rangeIssue;
   const seek = (value: number) => { setTime(value); setPlaying(false); };
+  const applyNaturalCommand = async () => {
+    if (!naturalCommand.trim()) { setNaturalCommandMessage('편집 요청을 입력해 주세요.'); return; }
+    try {
+      const command = await analysisApi.interpretEdit(naturalCommand, edit as unknown as Record<string, unknown>);
+      if (command.needsConfirmation) { setNaturalCommandMessage(command.clarification ?? '어떤 대상을 어떻게 바꿀지 조금 더 구체적으로 알려 주세요.'); return; }
+      let patch: Partial<EditState> | null = null;
+      if (command.target === 'subtitle' && command.property === 'position' && ['top', 'center', 'bottom'].includes(command.value)) patch = { subtitlePosition: command.value as EditState['subtitlePosition'] };
+      else if (command.target === 'subtitle' && command.property === 'size' && ['increase', 'decrease'].includes(command.value)) patch = { subtitleSize: Math.max(16, Math.min(48, edit.subtitleSize + (command.value === 'increase' ? 4 : -4))) };
+      else if (command.property === 'aspectRatio' && ['9:16', '1:1', '16:9', '4:5'].includes(command.value)) patch = { aspectRatio: command.value as EditState['aspectRatio'] };
+      else if (command.target === 'clip' && command.property === 'range' && typeof command.startSeconds === 'number' && typeof command.endSeconds === 'number') {
+        const rangeIssue = rangeError(command.startSeconds, command.endSeconds, project.duration);
+        if (rangeIssue) { setNaturalCommandMessage(rangeIssue); return; }
+        patch = { start: command.startSeconds, end: command.endSeconds, contextApplied: false };
+      }
+      if (!patch) { setNaturalCommandMessage('AI가 안전하게 적용할 수 없는 명령을 반환했습니다.'); return; }
+      commit(patch); setNaturalCommandMessage(command.summary); notify('AI 자연어 편집 적용', command.summary);
+    } catch (reason) {
+      const result = parseNaturalEditCommand(naturalCommand, edit);
+      if ('patch' in result) { commit(result.patch); setNaturalCommandMessage(`${result.summary} (로컬 보조 해석)`); return; }
+      setNaturalCommandMessage(reason instanceof Error ? reason.message : ('message' in result ? result.message : result.error));
+    }
+  };
   const switchClip = (nextId: string) => { selectClip(project.id, nextId); setParams({ clip: nextId }); };
   const checkContext = async () => {
     if (!canAnalyze || !transcriptState.contextReady || transcriptState.analyzing || contextLoading || error || pinnedContextIssue) return;
@@ -389,7 +414,7 @@ export function Editor() {
         {rightTab === 'tracking' && <TrackingPanel key={project.id} project={project} clip={clip} enabled={canAnalyze} ownerId={user?.id} videoUrl={videos[project.id]} onSourceReady={sourceReady} />}
         {rightTab === 'ai' && <><div className="v3-ai-modes" role="group" aria-label="AI 기능"><button aria-pressed={aiMode === 'context'} onClick={() => setAiMode('context')}>맥락</button><button aria-pressed={aiMode === 'command'} onClick={() => setAiMode('command')}>자연어</button><button aria-pressed={aiMode === 'screen'} onClick={() => setAiMode('screen')}>화면 보존</button></div>{aiMode === 'context' ? <div className="v3-ai-content"><ShieldCheck size={26} /><h3>{edit.contextApplied ? '보정안을 적용했어요' : '앞뒤 맥락을 확인해요'}</h3>
           {sample ? <><p>{selected?.warning?.description ?? '샘플의 원본 근거를 확인하고 구간을 결정해 주세요.'}</p>{selected?.warning && <button className="btn secondary full" onClick={() => setReview(selected)}>보정 전후 비교<ArrowRight size={14} /></button>}</> : <><p>전사와 현재 클립의 앞뒤 발화를 함께 검토합니다.</p><button type="button" className="btn secondary full" disabled={!canAnalyze || !transcriptState.contextReady || transcriptState.analyzing || contextLoading || !!error || !!pinnedContextIssue} onClick={() => void checkContext()}>{contextLoading ? '맥락 검토 중…' : '현재 구간 맥락 확인'}<ShieldCheck size={14} /></button>{!transcriptState.contextReady && <span className="v3-tool-footnote">원본 근거에서 한국어 전사를 먼저 생성해 주세요.</span>}{error && <p className="field-error">{error}</p>}{pinnedContextIssue && <p className="field-error" role="status">{pinnedContextIssue}</p>}{contextError && <p className="field-error" role="alert">{contextError}</p>}</>}
-          <button className="text-link" onClick={() => setLeftTab('source')}>원본 근거 열기<ArrowRight size={13} /></button></div> : aiMode === 'command' ? <div className="v3-ai-content"><MessageSquare size={26} /><h3>말로 편집하기</h3><p>구간·자막·스타일·구도를 요청하고 변경 내용을 확인하는 기능입니다.</p><label className="field-label" htmlFor="natural-command">편집 요청</label><textarea id="natural-command" className="text-input" rows={3} disabled placeholder="질문부터 포함하고 자막을 작게 바꿔줘" /><button className="btn secondary full" disabled>명령 해석 연결 전</button></div> : <div className="v3-ai-content"><ScanLine size={26} /><h3>핵심 화면 보존</h3><p>화면 글자·자료·중요 영역을 보존하는 자동 레이아웃은 연결 전입니다.</p><button className="btn secondary full" onClick={() => { setRightTab('crop'); commit({ layout: 'full' }); }}>원본 전체 화면 적용</button><span className="v3-tool-footnote">수동 구도로 중요한 영역을 유지할 수 있어요.</span></div>}</>}
+          <button className="text-link" onClick={() => setLeftTab('source')}>원본 근거 열기<ArrowRight size={13} /></button></div> : aiMode === 'command' ? <div className="v3-ai-content"><MessageSquare size={26} /><h3>말로 편집하기</h3><p>구간·자막·스타일·구도를 요청하고 변경 내용을 확인하는 기능입니다.</p><label className="field-label" htmlFor="natural-command">편집 요청</label><textarea id="natural-command" className="text-input" rows={3} value={naturalCommand} onChange={event => setNaturalCommand(event.target.value)} placeholder="예: 자막을 위로 옮겨줘" /><button className="btn secondary full" onClick={applyNaturalCommand}>명령 해석·적용</button>{naturalCommandMessage && <p className="v3-tool-footnote" role="status">{naturalCommandMessage}</p>}</div> : <div className="v3-ai-content"><ScanLine size={26} /><h3>핵심 화면 보존</h3><p>화면 글자·자료·중요 영역을 보존하는 자동 레이아웃은 연결 전입니다.</p><button className="btn secondary full" onClick={() => { setRightTab('crop'); commit({ layout: 'full' }); }}>원본 전체 화면 적용</button><span className="v3-tool-footnote">수동 구도로 중요한 영역을 유지할 수 있어요.</span></div>}</>}
       </div></aside>
     </div>
     {contextReview?.key === contextKey && contextReview.identity === transcriptState.identity && <Modal title="맥락 확인 결과" onClose={() => setContextReview(null)}>

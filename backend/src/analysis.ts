@@ -230,6 +230,14 @@ export function contextResult(payload: Record<string, unknown>, start: number, e
 export function mountAnalysis(app: Express, db: Database, security: Security, options?: AnalysisOptions) {
   const inFlight = new Set<string>();
   const prefix = '/api/transcripts/projects/:id';
+  app.post('/api/edit/interpret', express.json({ limit: '16kb' }), async (req, res) => {
+    security.user(req); security.verifyMutation(req);
+    const body = req.body as Record<string, unknown>;
+    if (typeof body.instruction !== 'string' || !body.instruction.trim() || body.instruction.length > 2000) throw new HttpError(400, 'INVALID_EDIT_INSTRUCTION', '편집 요청을 입력해 주세요.');
+    const payload = await callService(options, '/api/edit/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instruction: body.instruction, current: body.current ?? {} }) }, 120_000, 32 * 1024);
+    if (!['subtitle', 'video', 'canvas', 'clip'].includes(payload.target as string) || !['position', 'size', 'aspectRatio', 'range'].includes(payload.property as string) || typeof payload.value !== 'string' || typeof payload.summary !== 'string' || typeof payload.needsConfirmation !== 'boolean') throw new HttpError(502, 'EDIT_COMMAND_INVALID', '자연어 편집 결과 형식을 확인하지 못했습니다.');
+    res.json(payload);
+  });
   app.get(prefix, (req, res) => {
     const owner = security.user(req); const projectId = String(req.params.id); const source = ownedProject(db, owner.id, projectId);
     const row = db.prepare('SELECT source_revision,source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as unknown as TranscriptRow | undefined;
