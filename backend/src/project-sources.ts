@@ -2,6 +2,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { performance } from 'node:perf_hooks';
 import express from 'express';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Request } from 'express';
@@ -13,6 +14,7 @@ import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
+const activeRenderRequests = new Set<string>();
 
 function srtTimestampToAss(value: string) {
   const match = value.trim().match(/^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})$/);
@@ -162,13 +164,27 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
       const user = security.user(req);
       const row = db.prepare('SELECT filename,display_name,status FROM render_results WHERE owner_id=? AND project_id=? AND id=?').get(user.id, String(req.params.id), String(req.params.resultId)) as { filename: string; display_name: string; status: string } | undefined;
       if (!row || row.status !== 'completed') throw new HttpError(404, 'NOT_FOUND', '다운로드할 결과 영상을 찾을 수 없습니다.');
-      res.download(row.filename, row.display_name, error => { if (error && !res.headersSent) next(error); });
+      res.download(row.filename, row.display_name, error => { if (error && !res.headersSent) next(error); });});
+    app.get('/api/projects/:id/render-metrics', (req, res) => {
+      const user = security.user(req);
+      const rows = db.prepare('SELECT request_id AS requestId,status,total_ms AS totalMs,ffmpeg_ms AS ffmpegMs,error_message AS errorMessage,created_at AS createdAt FROM render_metrics WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, String(req.params.id));
+      res.json({ metrics: rows });
     });
     app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
+      const renderStartedAt = performance.now();
+      let ffmpegStartedAt = renderStartedAt;
+      let requestId = typeof req.body?.renderRequestId === 'string' && req.body.renderRequestId.length <= 100 ? req.body.renderRequestId : randomUUID();
+      let ownerId = '';
+      let outputPath = '';
+      let requestLockAcquired = false;
       try {
         const user = security.user(req);
+        ownerId = user.id;
         security.verifyMutation(req);
         const id = String(req.params.id);
+        if (activeRenderRequests.has(`${user.id}:${requestId}`)) throw new HttpError(409, 'RENDER_ALREADY_RUNNING', '같은 렌더링 요청이 이미 처리 중입니다. 잠시 기다려 주세요.');
+        activeRenderRequests.add(`${user.id}:${requestId}`);
+        requestLockAcquired = true;
         const row = db.prepare(`SELECT p.document, s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { document: string; filename: string } | undefined;
         if (!row || !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(row.filename)) throw new HttpError(404, 'NOT_FOUND', '원본 영상을 찾을 수 없습니다.');
         const body = req.body as Record<string, unknown>;
@@ -183,6 +199,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         const stamp = Date.now();
         const output = join(rendered, `${id}-${stamp}.mp4`);
         const resultId = randomUUID();
+        outputPath = output;
         const subtitleName = `${id}-${stamp}.ass`;
         const subtitlePath = join(rendered, subtitleName);
         const subtitle = typeof body.subtitleSrt === 'string' ? body.subtitleSrt.slice(0, 200_000) : '';
@@ -211,14 +228,24 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
           const subtitleColor = typeof body.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.subtitleColor)
           ? `&H00${body.subtitleColor.slice(5, 7)}${body.subtitleColor.slice(3, 5)}${body.subtitleColor.slice(1, 3)}` : '&H00FFFFFF';
         const subtitleFilter = subtitle ? `subtitles=filename='${subtitleName}':force_style='Fontsize=${subtitleSize},PrimaryColour=${subtitleColor},Alignment=${subtitlePosition},MarginV=${subtitleMargin},Bold=${subtitleBold},Outline=2,Shadow=1'` : '';
-        if (subtitle) writeFileSync(subtitlePath, srtToAss(subtitle, dimensions[0], dimensions[1], subtitleSize, subtitleColor, subtitlePosition, subtitleBold), 'utf8');
+        if (subtitle) writeFileSync(subtitlePath, srtToAss(subtitle, dimensions[0], dimensions[1], subtitleSize, subtitleColor, subtitlePosition, subtitleMargin, subtitleBold), 'utf8');
         const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},${subtitleFilter}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
         try {
+          ffmpegStartedAt = performance.now();
           await execFileAsync('ffmpeg', args, { cwd: rendered, maxBuffer: 4 * 1024 * 1024 });
+          const ffmpegMs = performance.now() - ffmpegStartedAt;
+          const totalMs = performance.now() - renderStartedAt;
+          db.prepare('INSERT INTO render_metrics(id,owner_id,project_id,request_id,status,total_ms,ffmpeg_ms,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+            .run(randomUUID(), user.id, id, requestId, 'completed', totalMs, ffmpegMs, null, new Date().toISOString());
+          console.info('render.performance', JSON.stringify({ projectId: id, requestId, totalMs: Math.round(totalMs), ffmpegMs: Math.round(ffmpegMs), durationSeconds: end - start }));
         } catch (error) {
           if (subtitle) rmSync(subtitlePath, { force: true });
+          if (outputPath) rmSync(outputPath, { force: true });
           const detail = error as NodeJS.ErrnoException & { stderr?: string };
           console.error('MP4 render failed:', detail.stderr?.slice(-2000) ?? detail.message ?? 'unknown');
+          const totalMs = performance.now() - renderStartedAt;
+          db.prepare('INSERT INTO render_metrics(id,owner_id,project_id,request_id,status,total_ms,ffmpeg_ms,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+            .run(randomUUID(), user.id, id, requestId, 'failed', totalMs, Math.max(0, performance.now() - ffmpegStartedAt), detail.message ?? 'render failed', new Date().toISOString());
           throw new HttpError(500, 'RENDER_FAILED', 'FFmpeg가 영상을 만들지 못했습니다. 백엔드 콘솔의 렌더링 오류를 확인해 주세요.');
         }
         if (subtitle) rmSync(subtitlePath, { force: true });
@@ -229,6 +256,9 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
           .run(resultId, user.id, id, clipId, versionId, output, displayName.endsWith('.mp4') ? displayName : `${displayName}.mp4`, 'completed', null, new Date().toISOString());
         res.download(output, displayName.endsWith('.mp4') ? displayName : `${displayName}.mp4`, error => { if (error && !res.headersSent) next(error); });
       } catch (error) { next(error); }
+      finally {
+        if (ownerId && requestLockAcquired) activeRenderRequests.delete(`${ownerId}:${requestId}`);
+      }
     });
   };
 }

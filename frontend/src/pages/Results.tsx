@@ -119,7 +119,7 @@ export function Results() {
         const saved = await projectHistoryApi.saveVersion(project.id, `렌더링 버전 ${versions.length + 1}`);
         versionId = saved.version.id; setVersions(current => [saved.version, ...current]);
       }
-      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ clipId: clip.id, versionId, startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout, subtitleSrt: edit.subtitleVisible ? subtitles.content : '', subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold }) });
+      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ renderRequestId: crypto.randomUUID(), startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: edit.subtitleVisible ? subtitles.content : '', subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold }) });
       const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); URL.revokeObjectURL(url); notify('MP4 영상을 만들고 내려받았어요');
       if (serverUser) setRenderResults((await projectHistoryApi.results(project.id)).results);
     } catch (error) { notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); } finally { setRendering(false); }

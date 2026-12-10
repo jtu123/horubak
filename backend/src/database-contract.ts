@@ -96,6 +96,22 @@ export const DATABASE_SCHEMA = `
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE,
     FOREIGN KEY(version_id) REFERENCES project_versions(id) ON DELETE SET NULL
   );
+    CREATE TABLE IF NOT EXISTS render_metrics (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    total_ms REAL NOT NULL DEFAULT 0,
+    ffmpeg_ms REAL NOT NULL DEFAULT 0,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id)
+      REFERENCES projects(owner_id, id)
+      ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS render_metrics_project
+    ON render_metrics(owner_id, project_id, created_at);
   CREATE INDEX IF NOT EXISTS render_results_project ON render_results(owner_id,project_id,created_at);
   CREATE TABLE IF NOT EXISTS tracking_source_uploads (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, upload_id TEXT PRIMARY KEY NOT NULL,
