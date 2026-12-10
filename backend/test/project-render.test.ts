@@ -16,9 +16,9 @@ async function fixture(t: TestContext, options: SourceRenderOptions = {}, hidden
   const directory = hiddenAncestor ? join(parent, '.cache', 'originals') : parent;
   const db = openDatabase(':memory:');
   const origin = 'http://127.0.0.1:5173';
-  const calls: Array<{ args: string[]; cwd: string }> = [];
+  const calls: Array<{ args: string[]; cwd: string; captions: string }> = [];
   const app = await createApp(db, { origin, secureCookies: false, mountSources: mountProjectSources(db, directory, {
-    run: async (args, settings) => { calls.push({ args, cwd: settings.cwd }); await writeFile(join(settings.cwd, 'output.mp4'), 'synthetic-mp4'); },
+    run: async (args, settings) => { const captions = await readFile(join(settings.cwd, 'captions.ass'), 'utf8').catch(() => ''); calls.push({ args, cwd: settings.cwd, captions }); await writeFile(join(settings.cwd, 'output.mp4'), 'synthetic-mp4'); },
     ...options,
   }) });
   const server = createServer(app);
@@ -46,7 +46,7 @@ async function fixture(t: TestContext, options: SourceRenderOptions = {}, hidden
   await writeFile(join(directory, 'files', filename), 'synthetic-original');
   const url = base + '/api/projects/' + id + '/render';
   const input = { startSeconds: 10, endSeconds: 40, aspectRatio: '9:16', layout: 'full', cropX: 50, cropY: 50, scale: 1, subtitleVisible: false, subtitleSrt: '1\n00:00:00,000 --> 00:00:01,000\n안녕\n' };
-  return { directory, calls, headers, url, configUrl: base + '/api/media/config', input, send: (body: unknown, signal?: AbortSignal) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal }) };
+  return { directory, calls, headers, url, db, id, user, origin, base, configUrl: base + '/api/media/config', input, send: (body: unknown, signal?: AbortSignal) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal }) };
 }
 
 async function eventually(check: () => Promise<boolean>) {
@@ -58,7 +58,7 @@ test('렌더는 인증·CSRF와 원본 범위·지원 편집값을 실행 전에
   const f = await fixture(t);
   assert.equal((await fetch(f.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
   assert.equal((await fetch(f.url, { method: 'POST', headers: { ...f.headers, 'X-CSRF-Token': '' }, body: JSON.stringify(f.input) })).status, 403);
-  for (const update of [{ endSeconds: 121, startSeconds: 110 }, { startSeconds: '10' }, { cropX: 20 }, { scale: 2 }, { layout: 'split' }, { aspectRatio: 'bad' }, { aspectRatio: ['16:9'] }, { layout: ['full'] }, { subtitlePosition: ['top'] }, { subtitleVisible: true, subtitleHighlightKeywords: ['안녕'] }]) {
+  for (const update of [{ endSeconds: 121, startSeconds: 110 }, { startSeconds: '10' }, { cropX: -1 }, { scale: 2.1 }, { layout: 'split' }, { aspectRatio: 'bad' }, { aspectRatio: ['16:9'] }, { layout: ['full'] }, { subtitlePosition: ['top'] }, { subtitleVisible: true, subtitleHighlightKeywords: ['안녕'] }]) {
     assert.equal((await f.send({ ...f.input, ...update })).status, 400, JSON.stringify(update));
   }
   assert.equal(f.calls.length, 0);
@@ -139,8 +139,9 @@ test('자막 기본 스타일과 중앙 채움은 안전한 FFmpeg 필터에 반
   assert.equal(response.status, 200); await response.arrayBuffer();
   const filter = f.calls[0].args[f.calls[0].args.indexOf('-vf') + 1];
   assert.match(filter, /force_original_aspect_ratio=increase/); assert.match(filter, /crop=1080:1920/);
-  assert.match(filter, /subtitles=filename='captions.srt'/); assert.match(filter, /FontSize=30/);
-  assert.match(filter, /PrimaryColour=&H0034ab12/); assert.match(filter, /Bold=-1/); assert.match(filter, /Alignment=8/);
+  assert.match(filter, /subtitles=filename=captions\.ass/);
+  assert.match(f.calls[0].captions, /Style: Default,Arial,30,&H0034ab12,[^,]+,[^,]+,[^,]+,-1,/);
+  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,23\)/);
   await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
 });
 
@@ -160,6 +161,8 @@ for (const invalid of ['empty', 'oversized'] as const) test(`로컬 렌더는 �
   const recovered = await f.send(f.input);
   assert.equal(recovered.status, 200);
   assert.equal(await recovered.text(), 'synthetic-mp4');
+  // Response completion can precede the handler's asynchronous cleanup on Windows.
+  await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
 });
 
 test('실패한 렌더는 부분 MP4와 자막을 모두 정리하고 다음 요청을 허용한다', async t => {
@@ -220,4 +223,46 @@ test('로컬 구형 출력은 자동 구도 요청을 정적 크롭으로 출력
   const f=await fixture(t);
   const response=await f.send({...f.input,autoCrop:{version:1,jobId:randomUUID()}});
   assert.equal(response.status,400); assert.equal((await response.json()).code,'UNSUPPORTED_RENDER_EDIT'); assert.equal(f.calls.length,0);
+});
+
+test('local crop and output history preserve the saved clip, MP4 and project version', async t => {
+  const f = await fixture(t, {}, true);
+  const clipId = randomUUID(), date = new Date().toISOString();
+  const edit = { candidateId: 'manual', start: 10, end: 40, aspectRatio: '9:16', layout: 'speaker', cropX: 0, cropY: 65, scale: 1.35,
+    subtitle: '안녕', subtitleVisible: true, subtitleSize: 30, subtitleColor: '#12ab34', subtitlePosition: 'top', subtitleBold: true };
+  const project = { id: f.id, title: 'history fixture', status: 'ready', genre: 'general', source: 'file', sourceName: 'clip.mp4',
+    sourceUploaded: true, duration: 120, createdAt: date, updatedAt: date, favorite: false, progress: 100, clips: [{ id: clipId, title: '저장 원본', edit, createdAt: date, updatedAt: date }] };
+  f.db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=?').run(JSON.stringify(project), f.user.id, f.id);
+  const input = { ...f.input, clipId, workspaceVersion: 0, layout: edit.layout, cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale,
+    subtitleVisible: true, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold };
+  assert.equal((await f.send({ ...input, workspaceVersion: 1 })).status, 409);
+  assert.equal((await f.send({ ...input, cropX: 10 })).status, 409);
+  const output = await f.send(input);
+  assert.equal(output.status, 200); assert.equal(await output.text(), 'synthetic-mp4');
+  const filter = f.calls[0].args[f.calls[0].args.indexOf('-vf') + 1];
+  assert.match(filter, /crop=1080:1920:\(iw-ow\)\*0:\(ih-oh\)\*0.65/);
+  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,23\)/);
+  const projectBase = f.url.slice(0, -'/render'.length);
+  const read = (url: string) => fetch(url, { headers: f.headers });
+  const results = (await (await read(projectBase + '/render-results')).json()).results;
+  assert.equal(results.length, 1); assert.equal(results[0].clipId, clipId);
+  const fileUrl = f.base + results[0].downloadUrl;
+  assert.equal((await fetch(fileUrl)).status, 401);
+  const redownload = await read(fileUrl);
+  assert.equal(redownload.status, 200); assert.equal(await redownload.text(), 'synthetic-mp4');
+  const versions = (await (await read(projectBase + '/versions')).json()).versions;
+  assert.equal(versions.length, 1); assert.equal(versions[0].id, results[0].versionId);
+  const post = (path: string, body: object, headers = f.headers) => fetch(projectBase + path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const snapshot = await post('/versions', { version: 0, label: '수동 버전' });
+  assert.equal(snapshot.status, 201); assert.equal((await snapshot.json()).version.versionNumber, 2);
+  const restorePath = '/versions/' + versions[0].id + '/restore';
+  assert.equal((await post(restorePath, { version: 1 })).status, 409);
+  assert.equal((await post(restorePath, { version: 0 }, { ...f.headers, 'X-CSRF-Token': 'invalid' })).status, 403);
+  f.db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=?').run(JSON.stringify({ ...project, title: '편집 후' }), f.user.id, f.id);
+  const restore = await post(restorePath, { version: 0 });
+  assert.equal(restore.status, 200);
+  assert.equal((await restore.json()).project.title, project.title);
+  assert.equal((await post(restorePath, { version: 0 })).status, 409);
+  assert.equal((await read(projectBase + '/render-metrics')).status, 200);
+  await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
 });

@@ -102,7 +102,7 @@ function srtTime(value: string) {
   if (!match) throw invalid();
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]) + Number(match[4]) / 1000;
 }
-export function renderCaptions(input: unknown, edit: RenderEdit): string {
+export function renderCaptions(input: unknown, edit: Pick<RenderEdit, 'subtitleVisible' | 'startSeconds' | 'endSeconds' | 'subtitle'>): string {
   if (!edit.subtitleVisible) return '';
   const duration = edit.endSeconds - edit.startSeconds;
   const source = input === undefined ? edit.subtitle.trim() ? `1\n00:00:00,000 --> ${timestamp(duration)}\n${edit.subtitle}\n` : '' : text(input, 200_000);

@@ -3,6 +3,7 @@ import express from 'express';
 import { mountInformation } from './information.js';
 import type { ErrorRequestHandler, Express } from 'express';
 import { randomUUID } from 'node:crypto';
+import { mountProjectHistory } from './project-history.js';
 import { mountCloudRender } from './cloud-render.js';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -57,6 +58,7 @@ export async function createApp(db: Database, options: ServerOptions) {
   mountAnalysis(app, db, security, options.analysis);
   mountTracking(app, db, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);
+  mountProjectHistory(app, db, security);
   app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(options.mountSources && { sourceUploads: true }), resumableSourceUploads: fullTrackingConfigured(options.analysis) }));
   app.get('/api/auth/csrf', (req, res) => {
     const session = security.session(req);

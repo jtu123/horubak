@@ -71,6 +71,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   const [error, setError] = useState(false);
   const [muted, setMuted] = useState(false);
   const [sampleMedia, setSampleMedia] = useState<{ source: string; url: string | null }>();
+  const previousEditKey = useRef<string | undefined>(undefined);
   const match = getSportsSample(project);
   const sampleSource = match?.videoUrl;
   const loadedSample = sampleMedia?.source === sampleSource ? sampleMedia : undefined;
@@ -112,6 +113,16 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
     if (cropPlan) previewVideoStyle = cropVideoStyle(cropFrameAt(cropPlan, frameTime));
   }
   const invalidBounds = ![edit.start, edit.end, project.duration].every(Number.isFinite) || edit.start < 0 || edit.end <= edit.start || edit.end > project.duration;
+  const editKey = JSON.stringify([edit.start, edit.end, edit.aspectRatio, edit.cropX, edit.cropY, edit.scale, edit.layout, edit.subtitleVisible, edit.subtitleSize, edit.subtitleColor, edit.subtitlePosition, edit.subtitleBold, edit.autoCrop]);
+  useEffect(() => {
+    const startedAt = performance.now();
+    const changed = previousEditKey.current ? 'edit-change' : 'initial';
+    previousEditKey.current = editKey;
+    const frame = window.requestAnimationFrame(() => {
+      console.info('preview.performance', JSON.stringify({ projectId: project.id, phase: changed, responseMs: Math.round(performance.now() - startedAt), cachedMedia: !!loadedSample?.url }));
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editKey, project.id, loadedSample?.url]);
   const togglePlayback = () => {
     if (playing) { onPlaying(false); return; }
     const node = video.current;

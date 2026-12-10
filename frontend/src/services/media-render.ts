@@ -54,7 +54,7 @@ export function renderEditIssue(edit: EditState, config?: MediaConfig | null): s
     const autoIssue = autoCropEditIssue(edit); if (autoIssue) return autoIssue;
     if (!supportsAutoCrop(config ?? null)) return '이 출력 서버는 자동 구도를 지원하지 않아요.';
   }
-  if (!edit.autoCrop && (edit.cropX !== 50 || edit.cropY !== 50 || edit.scale !== 1)) return 'MP4 출력은 중앙 위치·확대 1배를 지원해요. 편집 화면에서 조정해 주세요.';
+  if (!edit.autoCrop && config?.mode !== 'local' && (edit.cropX !== 50 || edit.cropY !== 50 || edit.scale !== 1)) return 'MP4 출력은 중앙 위치·확대 1배를 지원해요. 편집 화면에서 조정해 주세요.';
   if (captionStyleRender(edit) && !supportsWordHighlight(config ?? null)) return '이 출력 서버는 자막 강조를 지원하지 않아요. 강조 설정을 꺼 주세요.';
   return null;
 }
@@ -81,7 +81,8 @@ export function renderPayload(mode: MediaConfig['mode'], clip: Clip, source: { u
   return { startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: edit.subtitleVisible ? subtitleSrt : '', subtitleVisible: edit.subtitleVisible,
     subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold,
     subtitleHighlightColor: edit.subtitleHighlightColor, subtitleHighlightKeywords: edit.subtitleHighlightKeywords,
-    cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout };
+    cropX: edit.cropX, cropY: edit.cropY, scale: edit.scale, layout: edit.layout,
+    ...(expectation ? { clipId: clip.id, workspaceVersion: expectation.workspaceVersion } : {}) };
 }
 export async function renderVideo(projectId: string, config: MediaConfig, clip: Clip, source: { uploadId: string; generation: string } | null, subtitleSrt: string, signal: AbortSignal, expectation?: StyledRenderExpectation) {
   if (!MP4_RENDER_ENABLED || !config.enabled) throw invalid();

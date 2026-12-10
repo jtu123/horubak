@@ -103,6 +103,38 @@ export const DATABASE_SCHEMA = `
     PRIMARY KEY(owner_id, project_id),
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
   );
+  CREATE TABLE IF NOT EXISTS project_versions (
+    id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    version_number INTEGER NOT NULL, label TEXT NOT NULL DEFAULT '', document TEXT NOT NULL CHECK(json_valid(document)),
+    created_at TEXT NOT NULL,
+    UNIQUE(owner_id, project_id, version_number),
+    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS project_versions_project ON project_versions(owner_id,project_id,created_at);
+  CREATE TABLE IF NOT EXISTS render_results (
+    id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL, clip_id TEXT,
+    version_id TEXT, filename TEXT NOT NULL, display_name TEXT NOT NULL, status TEXT NOT NULL,
+    error_message TEXT, created_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE,
+    FOREIGN KEY(version_id) REFERENCES project_versions(id) ON DELETE SET NULL
+  );
+    CREATE TABLE IF NOT EXISTS render_metrics (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    total_ms REAL NOT NULL DEFAULT 0,
+    ffmpeg_ms REAL NOT NULL DEFAULT 0,
+    error_message TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(owner_id, project_id)
+      REFERENCES projects(owner_id, id)
+      ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS render_metrics_project
+    ON render_metrics(owner_id, project_id, created_at);
+  CREATE INDEX IF NOT EXISTS render_results_project ON render_results(owner_id,project_id,created_at);
   CREATE TABLE IF NOT EXISTS tracking_source_uploads (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, upload_id TEXT PRIMARY KEY NOT NULL,
     source_revision TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,

@@ -1,5 +1,8 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { localCaptionAss } from './local-caption-ass.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
@@ -8,13 +11,17 @@ import type { Request } from 'express';
 import env from './config/env.js';
 import type { Database } from './database-contract.js';
 import { createProjectRouter } from './routes/project.routes.js';
+import { expectWorkspaceVersion, historyProject, insertProjectVersion } from './project-history.js';
 import { HttpError } from './security.js';
-import { MAX_RENDER_BYTES, mediaConfig, validSpan } from './media-render-contract.js';
+import { MAX_RENDER_BYTES, mediaConfig, renderCaptions, validSpan } from './media-render-contract.js';
 import type { ServerOptions } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 const RENDER_TIMEOUT_MS = 120_000;
+const MAX_LOCAL_HISTORY_FILES = 32;
+const HISTORY_FILE = /^[0-9a-f-]{36}\.mp4$/i;
+
 interface RenderProcessOptions { cwd: string; signal: AbortSignal; timeoutMs: number }
 export interface SourceRenderOptions {
   timeoutMs?: number;
@@ -44,8 +51,11 @@ function renderFilter(input: unknown, duration: number) {
   if (typeof ratio !== 'string' || !['9:16', '16:9', '1:1', '4:5'].includes(ratio)) throw new HttpError(400, 'INVALID_RENDER', '출력 화면 비율을 확인해 주세요.');
   const [width, height] = ratio === '16:9' ? [1920, 1080] : ratio === '1:1' ? [1080, 1080] : ratio === '4:5' ? [1080, 1350] : [1080, 1920];
   const layout = body.layout ?? 'speaker';
-  if (typeof layout !== 'string' || !['full', 'speaker'].includes(layout) || (body.cropX ?? 50) !== 50 || (body.cropY ?? 50) !== 50 || (body.scale ?? 1) !== 1) {
-    throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '현재 렌더는 원본 전체 또는 중앙 채움만 지원합니다. 수동 위치와 확대를 기본값으로 바꿔 주세요.');
+  const cropX = body.cropX ?? 50, cropY = body.cropY ?? 50, scale = body.scale ?? 1;
+  const between = (value: unknown, min: number, max: number): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+  if (typeof layout !== 'string' || !['full', 'speaker'].includes(layout) || !between(cropX, 0, 100) || !between(cropY, 0, 100) || !between(scale, 1, 2)) {
+    throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '지원되는 원본 전체·피사체 중심 구도와 위치·확대를 확인해 주세요.');
   }
   const visible = body.subtitleVisible ?? true;
   if (typeof visible !== 'boolean' || body.subtitleSrt !== undefined && (typeof body.subtitleSrt !== 'string' || body.subtitleSrt.length > 200_000)) {
@@ -55,30 +65,37 @@ function renderFilter(input: unknown, duration: number) {
   if (!Array.isArray(keywords) || keywords.some(value => typeof value !== 'string')) throw new HttpError(400, 'INVALID_RENDER', '자막 강조 설정을 확인해 주세요.');
   if (visible && keywords.length) throw new HttpError(400, 'UNSUPPORTED_RENDER_EDIT', '현재 렌더는 단어 강조를 지원하지 않습니다. 강조를 끈 뒤 다시 시도해 주세요.');
   const subtitle = visible ? (body.subtitleSrt as string | undefined) ?? '' : '';
+  if (subtitle.trim()) renderCaptions(subtitle, { subtitleVisible: true, startSeconds: start, endSeconds: end, subtitle: '' });
   const size = body.subtitleSize ?? 26; const color = body.subtitleColor ?? '#ffffff';
   const bold = body.subtitleBold ?? true; const position = body.subtitlePosition ?? 'bottom';
   if (typeof size !== 'number' || !Number.isFinite(size) || size < 8 || size > 96
     || typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color) || typeof bold !== 'boolean'
     || typeof position !== 'string' || !['top', 'center', 'bottom'].includes(position)) throw new HttpError(400, 'INVALID_RENDER', '자막 스타일을 확인해 주세요.');
-  const base = layout === 'full'
-    ? `scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1`
-    : `scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop=${width}:${height}:(iw-ow)/2:(ih-oh)/2,setsar=1`;
+  const simple = cropX === 50 && cropY === 50 && scale === 1;
+  const scaleToOutput = `scale=${width}:${height}:force_original_aspect_ratio=${layout === 'full' ? 'decrease' : 'increase'}:force_divisible_by=2`;
+  const pad = `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black`;
+  const crop = `crop=${width}:${height}:(iw-ow)*${cropX / 100}:(ih-oh)*${cropY / 100}`;
+  const zoom = scale === 1 ? '' : `,scale=ceil(iw*${scale}/2)*2:ceil(ih*${scale}/2)*2`;
+  const frame = layout === 'full' ? `${scaleToOutput},${pad}${zoom}${scale === 1 ? '' : ',' + crop}`
+    : `${scaleToOutput}${zoom},${simple ? `crop=${width}:${height}:(iw-ow)/2:(ih-oh)/2` : crop}`;
   const assColor = `&H00${color.slice(5, 7)}${color.slice(3, 5)}${color.slice(1, 3)}`;
-  const alignment = position === 'top' ? 8 : position === 'center' ? 5 : 2;
-  const filter = subtitle ? `${base},subtitles=filename='captions.srt':force_style='FontSize=${size},PrimaryColour=${assColor},Bold=${bold ? -1 : 0},Alignment=${alignment}'` : base;
-  return { start, end, subtitle, filter };
+  const captions = subtitle.trim() ? localCaptionAss(subtitle, width, height, size, assColor, bold, position) : '';
+  const base = frame + ',setsar=1';
+  return { start, end, captions, filter: captions ? base + ',subtitles=filename=captions.ass' : base };
 }
 
 export function mountProjectSources(db: Database, directory = env.uploadDir, renderOptions: SourceRenderOptions = {}): NonNullable<ServerOptions['mountSources']> {
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
   const rendered = join(uploadDir, 'rendered');
+  const history = join(uploadDir, 'render-history');
   const timeoutMs = renderOptions.timeoutMs ?? RENDER_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new RangeError('Invalid render timeout');
   const run = renderOptions.run ?? ((args, options) => runSourceRender(process.env.FFMPEG_BINARY ?? 'ffmpeg', args, options));
   let activeRenders = 0;
   mkdirSync(originals, { recursive: true, mode: 0o700 });
   mkdirSync(rendered, { recursive: true, mode: 0o700 });
+  mkdirSync(history, { recursive: true, mode: 0o700 });
 
   return (app, security) => {
     app.get('/api/media/config', (req, res) => {
@@ -160,6 +177,37 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         next(error);
       });
     });
+    app.get('/api/projects/:id/render-results', (req, res) => {
+      const user = security.user(req);
+      const id = String(req.params.id);
+      historyProject(db, user.id, id);
+      const results = db.prepare('SELECT id,clip_id AS clipId,version_id AS versionId,display_name AS displayName,status,error_message AS errorMessage,created_at AS createdAt FROM render_results WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, id);
+      res.json({ results: results.map(row => ({ ...row, downloadUrl: `/api/projects/${encodeURIComponent(id)}/render-results/${encodeURIComponent(String(row.id))}/download` })) });
+    });
+    app.get('/api/projects/:id/render-results/:resultId/download', async (req, res, next) => {
+      const user = security.user(req);
+      const id = String(req.params.id);
+      historyProject(db, user.id, id);
+      const row = db.prepare("SELECT filename,display_name FROM render_results WHERE owner_id=? AND project_id=? AND id=? AND status='completed'").get(user.id, id, String(req.params.resultId));
+      const filename = typeof row?.filename === 'string' ? row.filename : '';
+      const legacyName = relative(rendered, filename);
+      const legacyStamp = legacyName.slice(id.length + 1);
+      const legacy = legacyName.startsWith(id + '-') && /^\d+\.mp4$/.test(legacyStamp);
+      const safeName = HISTORY_FILE.test(filename) ? filename : legacy ? legacyName : '';
+      const root = legacy ? rendered : history;
+      const file = safeName ? await lstat(join(root, safeName)).catch(() => null) : null;
+      if (!safeName || !file?.isFile() || file.size <= 0 || file.size > MAX_RENDER_BYTES) {
+        throw new HttpError(404, 'NOT_FOUND', '다운로드할 결과 영상을 찾을 수 없습니다.');
+      }
+      res.download(safeName, String(row!.display_name), { root }, error => { if (error && !res.headersSent) next(error); });
+    });
+    app.get('/api/projects/:id/render-metrics', (req, res) => {
+      const user = security.user(req);
+      const id = String(req.params.id);
+      historyProject(db, user.id, id);
+      const metrics = db.prepare('SELECT request_id AS requestId,status,total_ms AS totalMs,ffmpeg_ms AS ffmpegMs,error_message AS errorMessage,created_at AS createdAt FROM render_metrics WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, id);
+      res.json({ metrics });
+    });
     app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
       let temporary: string | undefined;
       let acquired = false;
@@ -172,7 +220,27 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         const id = String(req.params.id);
         const row = db.prepare(`SELECT p.document, s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { document: string; filename: string } | undefined;
         if (!row || !/^[0-9a-f-]{36}\.(?:mp4|mov)$/i.test(row.filename)) throw new HttpError(404, 'NOT_FOUND', '원본 영상을 찾을 수 없습니다.');
-        const edit = renderFilter(req.body, JSON.parse(row.document).duration);
+        const project = JSON.parse(row.document);
+        const edit = renderFilter(req.body, project.duration);
+        const clipId = req.body.clipId;
+        const historyVersion = req.body.workspaceVersion;
+        const historyClip = clipId === undefined ? undefined : Array.isArray(project.clips)
+          ? project.clips.find((clip: { id: unknown }) => clip.id === clipId) : undefined;
+        if (clipId !== undefined) {
+          expectWorkspaceVersion(db, user.id, historyVersion);
+          if (!historyClip) throw new HttpError(404, 'NOT_FOUND', '저장한 클립을 찾을 수 없습니다.');
+          const saved = historyClip.edit;
+          const renderedEdit = req.body;
+          if (saved.start !== edit.start || saved.end !== edit.end
+            || saved.layout !== renderedEdit.layout || (saved.aspectRatio ?? '9:16') !== (renderedEdit.aspectRatio ?? '9:16')
+            || saved.cropX !== renderedEdit.cropX || saved.cropY !== renderedEdit.cropY || saved.scale !== renderedEdit.scale
+            || saved.subtitleVisible !== renderedEdit.subtitleVisible || saved.subtitleSize !== renderedEdit.subtitleSize
+            || saved.subtitleColor !== renderedEdit.subtitleColor || saved.subtitlePosition !== renderedEdit.subtitlePosition
+            || saved.subtitleBold !== renderedEdit.subtitleBold || saved.autoCrop) {
+            throw new HttpError(409, 'RENDER_INPUT_CHANGED', '저장한 편집 내용과 출력 설정이 달라요.');
+          }
+        }
+        const started = performance.now();
         if (activeRenders) throw new HttpError(503, 'RENDER_BUSY', '서버가 다른 영상을 만들고 있어요. 잠시 후 다시 시도해 주세요.');
         activeRenders++; acquired = true;
         res.once('close', disconnect);
@@ -183,20 +251,49 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         timer.unref();
         if (res.destroyed) abort.abort();
         abort.signal.throwIfAborted();
+        const keepHistory = !!historyClip && (await readdir(history)).length < MAX_LOCAL_HISTORY_FILES;
         temporary = await mkdtemp(join(rendered, 'render-'));
-        if (edit.subtitle) await writeFile(join(temporary, 'captions.srt'), edit.subtitle, { encoding: 'utf8', mode: 0o600 });
+        if (edit.captions) await writeFile(join(temporary, 'captions.ass'), edit.captions, { encoding: 'utf8', mode: 0o600 });
         abort.signal.throwIfAborted();
         const args = ['-nostdin', '-v', 'error', '-y', '-max_alloc', '67108864', '-threads', '1',
           '-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0',
           '-ss', String(edit.start), '-i', join(originals, row.filename), '-t', String(edit.end - edit.start),
           '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-vf', edit.filter,
           '-c:v', 'libx264', '-preset', 'veryfast', '-threads', '1', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', 'output.mp4'];
+        const encodingStarted = performance.now();
         await run(args, { cwd: temporary, signal: abort.signal, timeoutMs });
+        const encodingMs = performance.now() - encodingStarted;
         abort.signal.throwIfAborted();
         const output = await stat(join(temporary, 'output.mp4'));
         if (!output.isFile() || output.size === 0) throw new HttpError(502, 'RENDER_OUTPUT_INVALID', '생성된 영상이 비어 있거나 올바른 파일이 아닙니다. 다시 시도해 주세요.');
         if (output.size > MAX_RENDER_BYTES) throw new HttpError(413, 'RENDER_OUTPUT_TOO_LARGE', '생성된 영상이 128MiB 출력 한도를 초과했습니다. 더 짧은 구간을 선택해 주세요.');
         abort.signal.throwIfAborted();
+        if (historyClip) {
+          expectWorkspaceVersion(db, user.id, historyVersion);
+          if (historyProject(db, user.id, id).document !== row.document) {
+            throw new HttpError(409, 'RENDER_INPUT_CHANGED', '저장한 편집 내용이 변경됐어요.');
+          }
+          if (keepHistory) {
+            const resultId = randomUUID(), filename = resultId + '.mp4';
+            const outputPath = join(history, filename);
+            await link(join(temporary, 'output.mp4'), outputPath);
+            try {
+              abort.signal.throwIfAborted();
+              db.transaction(() => {
+                expectWorkspaceVersion(db, user.id, historyVersion);
+                const saved = insertProjectVersion(db, user.id, id, row.document, '렌더링 버전');
+                const label = String(historyClip.title ?? id).slice(0, 160).replace(/[\x00-\x1f\x7f]/g, '');
+                db.prepare('INSERT INTO render_results(id,owner_id,project_id,clip_id,version_id,filename,display_name,status,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+                  .run(resultId, user.id, id, String(clipId), saved.id, filename, label + '.mp4', 'completed', null, saved.createdAt);
+                db.prepare('INSERT INTO render_metrics(id,owner_id,project_id,request_id,status,total_ms,ffmpeg_ms,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+                  .run(resultId, user.id, id, resultId, 'completed', performance.now() - started, encodingMs, null, saved.createdAt);
+              });
+            } catch (error) {
+              await rm(outputPath, { force: true });
+              if (!(error instanceof HttpError && error.code === 'PROJECT_VERSION_LIMIT')) throw error;
+            }
+          }
+        }
         await new Promise<void>((complete, fail) => {
           const stop = () => fail(abort.signal.reason);
           abort.signal.addEventListener('abort', stop, { once: true });
