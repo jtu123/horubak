@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 from auto_crop_render import (AutoCropSelection, CropPlan, MAX_CROP_COMMAND_BYTES,
                               crop_commands, crop_filter, validate_plan)
 from full_tracking_engine_process import process_options, terminate_tree
+from information_layout import validate_layout, layout_graph
 from full_tracking_store import checked_source, create_store, source_key
 from media_render_captions import (CaptionSegment, MAX_JSON_BYTES, validate_captions,
                                    validate_caption_totals, build_ass, MAX_ASS_BYTES, MAX_ASS_EVENTS)
@@ -76,6 +77,7 @@ class Edit(Input):
     endSeconds: float = Field(gt=0, le=36000, strict=True)
     aspectRatio: str = Field(max_length=10)
     layout: str = Field(max_length=30)
+    informationAnalysis: dict | None = None
     cropX: float = Field(default=50, strict=True)
     cropY: float = Field(default=50, strict=True)
     scale: float = Field(default=1, strict=True)
@@ -157,9 +159,15 @@ def validate_request(body):
         edit = value.edit
         if edit.aspectRatio not in RATIOS:
             fail("MEDIA_RENDER_INVALID")
-        if edit.layout not in {"full", "speaker"} or (edit.autoCrop is None and (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1)) or (edit.subtitleVisible and edit.subtitleHighlightKeywords and edit.captionVersion is None):
+        if edit.layout not in {"full", "speaker", "material", "split"} or (edit.autoCrop is None and (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1)) or (edit.subtitleVisible and edit.subtitleHighlightKeywords and edit.captionVersion is None):
             fail("UNSUPPORTED_RENDER_EDIT")
         validate_plan(value.cropPlan, value.source, edit)
+        if edit.layout in {"material", "split"}:
+            if edit.informationAnalysis is None:
+                fail("UNSUPPORTED_RENDER_EDIT")
+            validate_layout(edit, value.source)
+        elif edit.informationAnalysis is not None:
+            fail("MEDIA_RENDER_INVALID")
         validate_captions(edit, value.duration)
         validate_caption_totals([edit])
         if edit.subtitleVisible and edit.captionVersion is None:
@@ -175,7 +183,7 @@ def validate_assembly(body):
         if value.aspectRatio not in RATIOS or len({clip.clipId for clip in value.clips}) != len(value.clips):
             fail("MEDIA_RENDER_INVALID")
         for clip in value.clips:
-            if clip.edit.autoCrop is not None:
+            if clip.edit.autoCrop is not None or clip.edit.layout in {"material", "split"}:
                 fail("UNSUPPORTED_RENDER_EDIT")
             validate_request({"ownerId": value.ownerId, "projectId": value.projectId,
                               "source": value.source.model_dump(), "clipId": clip.clipId,
@@ -391,6 +399,8 @@ class RenderSession:
             for index, edit in enumerate(edits):
                 if edit.subtitleVisible and edit.captionVersion == 1:
                     text = build_ass(edit, check=self.check_processing)
+                    if edit.layout in {"material", "split"}:
+                        text = text.replace("PlayResX: 384", "PlayResX: 1080").replace("PlayResY: 288", "PlayResY: 1920")
                     size += len(text.encode("utf-8"))
                     events += text.count("\nDialogue:")
                     if size > MAX_ASS_BYTES or events > MAX_ASS_EVENTS:
@@ -404,6 +414,7 @@ class RenderSession:
     def encode_clip(self, edit, url, filename, *, normalized=False, audio=False, index=0):
         width, height = RATIOS[self.aspect_ratio if normalized else edit.aspectRatio]
         filters = "scale=trunc(iw*sar):ih,setsar=1,"
+        information = edit.layout in {"material", "split"}
         if edit.layout == "full":
             filters += f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
         else:
@@ -415,6 +426,8 @@ class RenderSession:
             except ValueError:
                 fail("MEDIA_RENDER_INVALID")
             filters = crop_filter(crop_plan, width, height)
+        if information:
+            filters = "null"
         caption_filter = ""
         if edit.subtitleVisible:
             if edit.captionVersion == 1:
@@ -435,7 +448,8 @@ class RenderSession:
                      *source_options(self.value.source.filename), *(["-noaccurate_seek"] if crop_plan is not None else []),
                      "-ss", str(edit.startSeconds), "-i", url]
         audio_map = "[normalized_audio]" if normalized and audio else "0:a:0?"
-        arguments += ["-t", str(duration), "-map", "[render_video]" if crop_plan is not None else "0:v:0", "-map", audio_map, "-sn", "-dn"]
+        video_map = "[render_video]" if crop_plan is not None else "[information_output]" if information else "0:v:0"
+        arguments += ["-t", str(duration), "-map", video_map, "-map", audio_map, "-sn", "-dn"]
         if normalized:
             filters += ",fps=30,setpts=PTS-STARTPTS"
             if audio:
@@ -446,9 +460,17 @@ class RenderSession:
                               "[0:a:0]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[source_audio];"
                               "[silence][source_audio]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[normalized_audio]",
                               "-ar", "48000", "-ac", "2"]
-        arguments += (["-filter_complex_threads", "1", "-filter_complex", filters] if crop_plan is not None else ["-vf", filters])
-        if crop_plan is not None:
-            arguments += ["-r", "30", "-fps_mode", "cfr", "-af", "atrim=start=0,aresample=async=1:first_pts=0"]
+        if information:
+            # A bounded 120-cell graph can exceed Windows' command-line limit.
+            # This server-generated file stays in the session's cleaned directory.
+            graph_name = f"information-{index:03}.ffgraph"
+            (self.directory / graph_name).write_text(layout_graph(edit, width, height) + ";[information_video]" + filters + "[information_output]", encoding="utf-8")
+            arguments += ["-filter_complex_threads", "1", "-filter_complex_script", graph_name]
+        elif crop_plan is not None:
+            arguments += ["-filter_complex_threads", "1", "-filter_complex", filters,
+                          "-r", "30", "-fps_mode", "cfr", "-af", "atrim=start=0,aresample=async=1:first_pts=0"]
+        else:
+            arguments += ["-vf", filters]
         arguments += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "1", "-pix_fmt", "yuv420p",
                       "-c:a", "aac", "-movflags", "+faststart", "-fs", str(MAX_OUTPUT_BYTES + 1), filename]
         self.run(arguments)
@@ -559,7 +581,7 @@ def create_media_router(analysis_lock):
         return {"protocol": "mp4-v1", "enabled": os.getenv("MEDIA_RENDER_ENABLED") == "1", "mode": "cloud",
                 "maxClipSeconds": 60, "maxOutputBytes": MAX_OUTPUT_BYTES,
                 "processingTimeoutSeconds": PROCESSING_TIMEOUT, "totalTimeoutSeconds": TOTAL_TIMEOUT,
-                "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1,
+                "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1, "informationLayoutVersion": 1,
                 "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
                              "maxOutputBytes": MAX_OUTPUT_BYTES, "maxTemporaryBytes": MAX_TEMPORARY_BYTES,
                              "processingTimeoutSeconds": ASSEMBLY_PROCESSING_TIMEOUT,

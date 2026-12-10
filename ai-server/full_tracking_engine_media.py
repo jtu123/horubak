@@ -1,5 +1,5 @@
 """Bounded frame decoding from a server-owned, seekable loopback source."""
-import math
+from decimal import Decimal, ROUND_CEILING
 import os
 import queue
 import subprocess
@@ -21,12 +21,19 @@ def scaled_dimensions(metadata):
     return max(1, round(width * factor)), max(1, round(height * factor))
 
 
-def iter_frames(url, start, end, metadata, sample_fps, heartbeat):
+def iter_frames(url, start, end, metadata, sample_fps, heartbeat, *, time_origin=None):
     """Yield at most one frame per sample. Only two frames may queue in memory."""
     import numpy as np
     trusted_loopback_source(url)
     width, height = scaled_dimensions(metadata)
-    count = math.ceil((end - start) * sample_fps)
+    # Resume on the original sampling grid; additions on a rebased origin can differ by an ULP.
+    origin = start if time_origin is None else time_origin
+    offset = round((start-origin)*sample_fps)
+    if start != origin + offset/sample_fps:
+        raise TrackingFailure('INVALID_VIDEO', '분석 재개 시각이 원본 샘플 구간과 다릅니다.')
+    # JSON decimal endpoints define the span; binary subtraction can add a phantom sample.
+    total = int(((Decimal(str(end)) - Decimal(str(origin))) * Decimal(str(sample_fps))).to_integral_value(rounding=ROUND_CEILING))
+    count = total-offset
     timeout = float(os.getenv('TRACKING_CHUNK_TIMEOUT_SECONDS', '180'))
     if not 5 <= timeout <= 600:
         raise TrackingFailure('CONFIG_INVALID', '추적 구간의 처리 제한 설정을 확인해 주세요.')
@@ -89,15 +96,20 @@ def iter_frames(url, start, end, metadata, sample_fps, heartbeat):
                 break
             if isinstance(item, Exception):
                 raise TrackingFailure('INVALID_VIDEO', '영상 화면을 끝까지 읽지 못했습니다.') from item
-            stamp = start + index / sample_fps
+            stamp = origin + (offset+index) / sample_fps
             if stamp < end:
                 yield stamp, np.frombuffer(item, np.uint8).reshape(height, width, 3)
             index += 1
-        remaining = max(.1, deadline - time.monotonic())
-        try:
-            code = process.wait(timeout=remaining)
-        except subprocess.TimeoutExpired as exc:
-            raise TrackingFailure('TIMEOUT', '영상 추출 시간이 초과됐습니다.') from exc
+        while True:
+            heartbeat()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TrackingFailure('TIMEOUT', '영상 추출 시간이 초과됐습니다.')
+            try:
+                code = process.wait(timeout=min(.2, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
         if code:
             raise TrackingFailure('INVALID_VIDEO', '영상 구간을 처리하지 못했습니다.')
         if index != count:
