@@ -1,0 +1,35 @@
+{
+  "sourceRevision": "words-contract-fixture",
+  "state": "ready",
+  "job": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "state": "completed",
+    "source": {
+      "uploadId": "33333333-3333-4333-8333-333333333333",
+      "filename": "source.mp4", "size": 1000000, "duration": 600, "width": 1920, "height": 1080,
+      "objectKey": "originals/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333",
+      "generation": "1", "checksum": "fixture-crc=="
+    },
+    "processedSeconds": 600, "duration": 600, "chunkSeconds": 300,
+    "completedChunks": 2, "totalChunks": 2, "segmentCount": 2,
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "error": null, "createdAt": "2026-12-10T00:00:00Z", "updatedAt": "2026-12-10T00:01:00Z"
+  },
+  "window": {
+    "jobId": "11111111-1111-4111-8111-111111111111", "index": 1, "start": 300, "end": 600,
+    "source": {
+      "uploadId": "33333333-3333-4333-8333-333333333333",
+      "filename": "source.mp4", "size": 1000000, "duration": 600, "width": 1920, "height": 1080,
+      "objectKey": "originals/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222/33333333-3333-4333-8333-333333333333",
+      "generation": "1", "checksum": "fixture-crc=="
+    },
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "segments": [{
+      "segmentIndex": 1, "startSeconds": 300.125, "endSeconds": 302.5, "text": "질문에 답합니다",
+      "words": [
+        { "startSeconds": 300.125, "endSeconds": 301, "text": "질문에" },
+        { "startSeconds": 301.25, "endSeconds": 302.5, "text": " 답합니다" }
+      ]
+    }]
+  }
+}

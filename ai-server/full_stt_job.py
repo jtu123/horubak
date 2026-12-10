@@ -15,6 +15,7 @@ from full_stt_inference import InferenceSession
 from full_stt_media import probe_audio
 from full_tracking_job import JobCancelled, JobInterrupted, Lease, LeaseLost, digest, validate_source
 from full_tracking_store import Conflict, encoded
+from subtitles import WORD_TEXT_WHITESPACE
 from tracking_worker import TrackingFailure
 
 CHUNK_SECONDS = 300
@@ -179,6 +180,24 @@ def validate_segments(segments,start,end,base):
                 or not start<=left<right<=end or left<previous or not isinstance(item.get('text'),str)
                 or not item['text'].strip() or len(item['text'])>2000):
             raise ValueError('Invalid transcription segment')
+        if 'words' in item:
+            words = item['words']
+            if not isinstance(words, list) or not 1 <= len(words) <= 256:
+                raise ValueError('Invalid transcription words')
+            previous_word = left
+            for word in words:
+                if not isinstance(word, dict) or set(word) != {'startSeconds', 'endSeconds', 'text'}:
+                    raise ValueError('Invalid transcription word')
+                word_start, word_end = word['startSeconds'], word['endSeconds']
+                if (not isinstance(word_start, (int, float)) or isinstance(word_start, bool)
+                        or not isinstance(word_end, (int, float)) or isinstance(word_end, bool)
+                        or not math.isfinite(word_start) or not math.isfinite(word_end)
+                        or not left <= word_start < word_end <= right or word_start < previous_word
+                        or not isinstance(word['text'], str) or not word['text'].strip(WORD_TEXT_WHITESPACE)
+                        or len(word['text']) > 2000 or len(word['text'].encode('utf-16-le', 'surrogatepass')) > 4000
+                        or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', word['text'])):
+                    raise ValueError('Invalid transcription word')
+                previous_word = word_start
         previous=left
 
 

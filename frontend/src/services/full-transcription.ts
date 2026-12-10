@@ -4,6 +4,7 @@ import { sameStoredSource, trackingWindowStart } from '../full-tracking-model';
 import type { FullSource } from '../full-tracking-model';
 import { activeTranscriptionJob, TRANSCRIPTION_CHUNK_SECONDS } from '../full-transcription-model';
 import type { FullTranscriptionJob, FullTranscriptionWindow } from '../full-transcription-model';
+import { validTranscriptWords } from '../transcript-words';
 
 const invalid = () => new ApiError(502, 'INVALID_TRANSCRIPTION_RESPONSE', '전사 작업 정보를 확인하지 못했어요. 다시 불러와 주세요.');
 const object = (value: unknown): Record<string, unknown> => {
@@ -54,7 +55,8 @@ export function parseTranscriptionWindow(value: unknown): FullTranscriptionWindo
       || !finite(segment.startSeconds) || !finite(segment.endSeconds) || segment.startSeconds < 0 || segment.endSeconds > job.duration
       || segment.startSeconds < (window.start as number) - .001 || segment.endSeconds > (window.end as number) + .001
       || segment.endSeconds <= segment.startSeconds || segment.startSeconds < previousStart
-      || !text(segment.text, 2000) || !segment.text.trim()) throw invalid();
+      || !text(segment.text, 2000) || !segment.text.trim()
+      || segment.words !== undefined && !validTranscriptWords(segment.words, segment.startSeconds, segment.endSeconds)) throw invalid();
     previousIndex = segment.segmentIndex as number; previousStart = segment.startSeconds;
   }
   return { job, sourceRevision: envelope.sourceRevision, state: 'ready', window } as unknown as FullTranscriptionWindow;

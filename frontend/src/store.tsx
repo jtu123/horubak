@@ -11,7 +11,10 @@ import { addProjectClip, getProjectClips, loadProjectCollection, moveProjectClip
 import type { LoadedProjects } from './workspace-model';
 import { workspaceLimitError } from './workspace-limits';
 import { normalizeSignupUsername, normalizeUsername, USERNAME_RULES } from './username';
-import type { Candidate, DemoAccount, DemoUser, EditState, Project, ToastMessage } from './types';
+import type { Candidate, DemoAccount, DemoUser, EditState, Project, ToastMessage, WorkspaceRenderSnapshot } from './types';
+import type { FullSource } from './full-tracking-model';
+import { buildSceneAssemblyPlan, prepareSceneCandidates, selectSceneClips } from './scene-selection';
+import type { SceneAssemblyPlan } from './scene-selection';
 
 function read<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
@@ -36,6 +39,10 @@ export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVe
     failure = error instanceof Error ? error : new Error('서버에 저장하지 못했어요.');
     return failure;
   };
+  const savedWorkspace = (current: Project[]): ServerWorkspace | null => {
+    if (closed || failure || pending || savedSnapshot === undefined || JSON.stringify(current) !== savedSnapshot) return null;
+    return { ownerId, version, projects: JSON.parse(savedSnapshot) as Project[] };
+  };
 
   return {
     needsSave: (next: Project[]) => pending > 0 || JSON.stringify(next) !== savedSnapshot,
@@ -43,6 +50,8 @@ export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVe
     retry: () => { failure = undefined; },
     close: () => { closed = true; },
     wait: () => tail,
+    savedWorkspace,
+    savedProjects: (current: Project[]) => savedWorkspace(current)?.projects ?? null,
     enqueue(next: Project[]) {
       const snapshot = JSON.stringify(next);
       pending++;
@@ -121,6 +130,11 @@ interface Workspace {
   deleteProject: (id: string) => boolean;
   createClip: (projectId: string, candidate?: Candidate) => string;
   createClips: (projectId: string, candidates: Candidate[]) => boolean;
+  prepareSceneSelection: (projectId: string, candidates: Candidate[], source: FullSource) => boolean;
+  setSceneSelection: (projectId: string, clipIds: string[], source: FullSource) => boolean;
+  clearSceneSelection: (projectId: string) => boolean;
+  exportScenePlan: (projectId: string, source: FullSource) => SceneAssemblyPlan | null;
+  getRenderSnapshot: (projectId: string) => WorkspaceRenderSnapshot | null;
   selectClip: (projectId: string, clipId: string) => void;
   updateClip: (projectId: string, clipId: string, patch: Partial<EditState>) => boolean;
   renameClip: (projectId: string, clipId: string, title: string) => boolean;
@@ -341,7 +355,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const current = currentProjects.current;
     const project = current.find(item => item.id === id);
     if (!project || project.source === 'sample' || project.sourceUploaded) return false;
-    const replacement = patchProject(project, { duration, sourceName: file.name, source: 'file', fileSize: file.size, sourceUrl: undefined, sportsSampleId: undefined });
+    const replacement = patchProject(project, { duration, sourceName: file.name, source: 'file', fileSize: file.size, sourceUrl: undefined, sportsSampleId: undefined, sceneSelection: undefined });
     const next = current.map(item => item.id === id ? replacement : item);
     const error = limitError(next);
     if (error) { notify('원본을 연결할 수 없어요', error, 'error'); return false; }
@@ -389,6 +403,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     for (const candidate of candidates) project = addProjectClip(project, crypto.randomUUID(), candidate);
     return project;
   });
+  const changeSceneSelection = (projectId: string, change: (project: Project) => Project) => {
+    try { return editProject(projectId, change); }
+    catch (error) { notify('선택 목록을 저장할 수 없어요', error instanceof Error ? error.message : '장면과 원본을 다시 확인해 주세요.', 'error'); return false; }
+  };
+  const prepareSceneSelection: Workspace['prepareSceneSelection'] = (projectId, candidates, source) =>
+    changeSceneSelection(projectId, project => prepareSceneCandidates(project, candidates, source));
+  const setSceneSelection: Workspace['setSceneSelection'] = (projectId, clipIds, source) =>
+    changeSceneSelection(projectId, project => selectSceneClips(project, clipIds, source));
+  const clearSceneSelection: Workspace['clearSceneSelection'] = projectId => changeSceneSelection(projectId, project => {
+    const { sceneSelection: _selection, ...rest } = project;
+    return normalizeProject({ ...rest, updatedAt: new Date().toISOString() })!;
+  });
+  const exportScenePlan: Workspace['exportScenePlan'] = (projectId, source) => {
+    try {
+      if (!canEdit()) throw new Error('계정이나 작업공간이 바뀌었어요. 다시 열어 주세요.');
+      const saved = saveQueue.current?.savedProjects(currentProjects.current);
+      if (!saved) throw new Error('변경 내용의 서버 저장이 완료된 뒤 다시 시도해 주세요.');
+      const project = saved.find(item => item.id === projectId);
+      if (!project) throw new Error('저장된 프로젝트를 찾을 수 없어요.');
+      return buildSceneAssemblyPlan(project, source);
+    } catch (error) {
+      notify('합본 계획을 내보낼 수 없어요', error instanceof Error ? error.message : '원본과 저장 상태를 확인해 주세요.', 'error');
+      return null;
+    }
+  };
+  const getRenderSnapshot: Workspace['getRenderSnapshot'] = projectId => {
+    if (!SERVER_AUTH || !user || user.guest || !canEdit()) return null;
+    const saved = saveQueue.current?.savedWorkspace(currentProjects.current);
+    if (!saved || saved.ownerId !== user.id) return null;
+    const project = saved.projects.find(item => item.id === projectId);
+    return project ? { ownerId: saved.ownerId, version: saved.version, project } : null;
+  };
   const selectClip: Workspace['selectClip'] = (projectId, clipId) => { editProject(projectId, project => selectProjectClip(project, clipId), { report: false }); };
   const updateClip: Workspace['updateClip'] = (projectId, clipId, patch) => editProject(projectId, project => updateProjectClip(project, clipId, patch));
   const moveClip: Workspace['moveClip'] = (projectId, clipId, direction) => editProject(projectId, project => moveProjectClip(project, clipId, direction));
@@ -410,7 +456,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
     return duplicated ? id : '';
   };
-  const deleteClip: Workspace['deleteClip'] = (projectId, clipId) => editProject(projectId, project => normalizeProject({ ...project, clips: getProjectClips(project).filter(clip => clip.id !== clipId), updatedAt: new Date().toISOString() })!, { removing: true });
+  const deleteClip: Workspace['deleteClip'] = (projectId, clipId) => editProject(projectId, project => {
+    const savedIds = project.sceneSelection?.clipIds;
+    const remaining = Array.isArray(savedIds) ? savedIds.filter(id => id !== clipId) : null;
+    return normalizeProject({ ...project, clips: getProjectClips(project).filter(clip => clip.id !== clipId),
+      sceneSelection: remaining === null ? project.sceneSelection : remaining.length ? { ...project.sceneSelection!, clipIds: remaining } : undefined,
+      updatedAt: new Date().toISOString() })!;
+  }, { removing: true });
   const addProject: Workspace['addProject'] = (project, file) => {
     // Reading video metadata can finish after the originating session has changed.
     if (!canEdit()) throw new Error('작업공간 상태가 바뀌었어요. 다시 시도해 주세요.');
@@ -482,6 +534,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   };
   return <Context.Provider value={{ user, projects, theme, toasts, storageError, storageNotice, authLoading, authError, serverAuth: SERVER_AUTH, syncStatus, syncError, hasUnsavedChanges: !!saveQueue.current?.needsSave(projects),
+    prepareSceneSelection, setSceneSelection, clearSceneSelection, exportScenePlan, getRenderSnapshot,
     retrySave: () => { if (!sessionOperation.current) { saveQueue.current?.retry(); setSaveAttempt(value => value + 1); } }, reloadWorkspace,
     enterDemo: () => switchUser({ id: 'guest', name: '크리에이터', email: 'guest@moment.local', guest: true }),
     login, signup, logout, updateProject, videos, replaceVideoSource, createClip, createClips, selectClip, updateClip, renameClip, moveClip, duplicateClip, deleteClip,

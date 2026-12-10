@@ -3,12 +3,13 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace
 import wave
 
 from stt_worker import get_model
-from subtitles import split_subtitles
+from subtitles import WORD_TEXT_WHITESPACE, split_subtitles
 
 
 def load_pcm(path):
@@ -29,20 +30,36 @@ def owned_segments(segments, offset, start, end, base):
     for segment in segments:
         words = []
         for word in segment.words or []:
+            if (not isinstance(word.start, (int, float)) or isinstance(word.start, bool)
+                    or not isinstance(word.end, (int, float)) or isinstance(word.end, bool)
+                    or not isinstance(word.word, str) or not word.word.strip(WORD_TEXT_WHITESPACE)
+                    or len(word.word) > 2000 or len(word.word.encode('utf-16-le', 'surrogatepass')) > 4000
+                    or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', word.word)):
+                continue
             left, right = offset + word.start, offset + word.end
             if not all(math.isfinite(value) for value in (left, right)) or right <= left:
                 continue
             if start <= (left + right) / 2 < end:
                 words.append(SimpleNamespace(start=max(start, left), end=min(end, right), word=word.word))
         if segment.words:
-            grouped = split_subtitles(SimpleNamespace(words=words, text='', start=start, end=end)) if words else []
+            grouped = split_subtitles(SimpleNamespace(words=words, text='', start=start, end=end), include_words=True) if words else []
         else:
             left, right = offset + segment.start, offset + segment.end
             grouped = [{'start': max(start, left), 'end': min(end, right), 'text': segment.text.strip()}] if start <= (left + right) / 2 < end else []
         for item in grouped:
             left = max(start, item['start']); right = min(end, item['end']); text = item['text'].strip()
             if text and left < right:
-                results.append({'segmentIndex': base + len(results), 'startSeconds': left, 'endSeconds': right, 'text': text})
+                result = {'segmentIndex': base + len(results), 'startSeconds': left, 'endSeconds': right, 'text': text}
+                timed = [{'startSeconds': max(left, word['startSeconds']),
+                          'endSeconds': min(right, word['endSeconds']), 'text': word['text']}
+                         for word in item.get('words', [])
+                         if max(left, word['startSeconds']) < min(right, word['endSeconds'])]
+                if timed:
+                    if len(timed) > 256 or any(word['startSeconds'] < previous['startSeconds']
+                                              for previous, word in zip(timed, timed[1:])):
+                        raise ValueError('Invalid transcription words')
+                    result['words'] = timed
+                results.append(result)
         if len(results) > 2000:
             raise ValueError('Transcript window exceeds its segment budget')
     return results

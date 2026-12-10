@@ -4,7 +4,8 @@ export type ContentSignal = 'speech' | 'visual' | 'music' | 'screen';
 export type AspectRatio = '9:16' | '1:1' | '16:9' | '4:5';
 export interface ContentProfile { purpose: string; focus?: string; signals: ContentSignal[] }
 export type ProjectStatus = 'ready' | 'processing' | 'completed' | 'cancelled' | 'failed';
-export interface Utterance { id: string; start: number; end: number; text: string; speaker: string }
+export interface TranscriptWord { startSeconds: number; endSeconds: number; text: string }
+export interface Utterance { id: string; start: number; end: number; text: string; speaker: string; words?: TranscriptWord[] }
 export interface RecommendationEvidence { id: string; kind: 'speech' | 'scene' | 'sound' | 'track'; start: number; end: number; description: string }
 export interface RecommendationRef {
   jobId: string; resultVersion: number; candidateId: string; inputHash: string; sourceUploadId: string; sourceSha256: string;
@@ -31,6 +32,12 @@ export interface Candidate {
   warning?: { title: string; description: string; evidence: string; correctedStart: number; correctedEnd: number };
 }
 export interface VisualEvidence { id: string; start: number; end: number; title: string; description: string; kind: 'scene' | 'sound' }
+export interface SceneSelectionSource {
+  uploadId: string; generation: string; checksum: string; size: number; duration: number;
+}
+export interface SceneSelection {
+  schemaVersion: 1; source: SceneSelectionSource; clipIds: string[];
+}
 export type SubtitlePosition = 'top' | 'center' | 'bottom';
 
 export interface EditState {
@@ -48,6 +55,7 @@ export interface EditState {
   subtitleHighlightKeywords: string[];
   subtitleHighlightColor: string;
   subtitleBold: boolean;
+  subtitleWordHighlight?: boolean;
 
   // SFR-012 자막 스타일
   subtitlePosition: SubtitlePosition;
@@ -85,7 +93,9 @@ export interface Project {
   clips?: Clip[];
   activeClipId?: string;
   dismissedCandidateIds?: string[];
+  sceneSelection?: SceneSelection;
 }
+export interface WorkspaceRenderSnapshot { ownerId: string; version: number; project: Project }
 export interface Clip {
   id: string; title: string; edit: EditState; createdAt: string; updatedAt: string;
   recommendationRef?: RecommendationRef;

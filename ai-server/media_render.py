@@ -20,11 +20,16 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from full_tracking_engine_process import process_options, terminate_tree
 from full_tracking_store import checked_source, create_store, source_key
+from media_render_captions import (CaptionSegment, MAX_JSON_BYTES, validate_captions,
+                                   validate_caption_totals, build_ass, MAX_ASS_BYTES, MAX_ASS_EVENTS)
 
 MAX_OUTPUT_BYTES = 128 * 1024 ** 2
 PROCESSING_TIMEOUT = 120
 TOTAL_TIMEOUT = 180
 CHUNK_BYTES = 64 * 1024
+MAX_TEMPORARY_BYTES = 256 * 1024 ** 2
+ASSEMBLY_PROCESSING_TIMEOUT = 900
+ASSEMBLY_TOTAL_TIMEOUT = 960
 RATIOS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350)}
 FONT_NAME = "Noto Sans CJK KR"
 logger = logging.getLogger(__name__)
@@ -79,6 +84,10 @@ class Edit(Input):
     subtitleBold: StrictBool = True
     subtitlePosition: str = Field(default="bottom", pattern=r"^(top|center|bottom)$")
     subtitleHighlightKeywords: list[str] = Field(default_factory=list, max_length=100)
+    subtitleHighlightColor: str = Field(default="#ffe18b", pattern=r"^#[0-9a-fA-F]{6}$")
+    subtitleWordHighlight: StrictBool = False
+    captionVersion: StrictInt | None = Field(default=None, ge=1, le=1)
+    captionSegments: list[CaptionSegment] = Field(default_factory=list, max_length=1000)
 
 
 class RenderInput(Input):
@@ -91,6 +100,24 @@ class RenderInput(Input):
     @property
     def duration(self):
         return Decimal(str(self.edit.endSeconds)) - Decimal(str(self.edit.startSeconds))
+
+
+class AssemblyClip(Input):
+    clipId: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    edit: Edit
+
+
+class AssemblyInput(Input):
+    ownerId: UUID
+    projectId: UUID
+    source: Source
+    aspectRatio: str = Field(max_length=10)
+    clips: list[AssemblyClip] = Field(min_length=1, max_length=20)
+
+    @property
+    def duration(self):
+        return sum((Decimal(str(clip.edit.endSeconds)) - Decimal(str(clip.edit.startSeconds))
+                    for clip in self.clips), Decimal(0))
 
 
 def validate_srt(text, duration):
@@ -126,13 +153,44 @@ def validate_request(body):
         edit = value.edit
         if edit.aspectRatio not in RATIOS:
             fail("MEDIA_RENDER_INVALID")
-        if edit.layout not in {"full", "speaker"} or (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1) or edit.subtitleVisible and edit.subtitleHighlightKeywords:
+        if edit.layout not in {"full", "speaker"} or (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1) or (edit.subtitleVisible and edit.subtitleHighlightKeywords and edit.captionVersion is None):
             fail("UNSUPPORTED_RENDER_EDIT")
-        if edit.subtitleVisible:
+        validate_captions(edit, value.duration)
+        validate_caption_totals([edit])
+        if edit.subtitleVisible and edit.captionVersion is None:
             validate_srt(edit.subtitleSrt, value.duration)
         return value
     except (ValidationError, ValueError, TypeError, KeyError):
         fail("MEDIA_RENDER_INVALID")
+
+
+def validate_assembly(body):
+    try:
+        value = AssemblyInput.model_validate(body)
+        if value.aspectRatio not in RATIOS or len({clip.clipId for clip in value.clips}) != len(value.clips):
+            fail("MEDIA_RENDER_INVALID")
+        for clip in value.clips:
+            validate_request({"ownerId": value.ownerId, "projectId": value.projectId,
+                              "source": value.source.model_dump(), "clipId": clip.clipId,
+                              "edit": clip.edit.model_dump()})
+        validate_caption_totals([clip.edit for clip in value.clips])
+        if value.duration > 1200:
+            fail("MEDIA_RENDER_INVALID")
+        return value
+    except (ValidationError, ValueError, TypeError, KeyError):
+        fail("MEDIA_RENDER_INVALID")
+
+
+async def read_body(request):
+    if isinstance(request, Request):
+        body = bytearray()
+        async for block in request.stream():
+            if len(body) + len(block) > MAX_JSON_BYTES:
+                fail("MEDIA_RENDER_INVALID")
+            body.extend(block)
+        return json.loads(body)
+    # Minimal endpoint test doubles implement json(), not an ASGI body stream.
+    return await request.json()
 
 
 def retry_cleanup(backlog):
@@ -156,17 +214,37 @@ def source_options(filename):
 
 class RenderSession:
     """Own the slot, files and native child until response completion or failure."""
-    def __init__(self, lock, value, directory=None, deadline=None, cleanup_backlog=None):
+    def __init__(self, lock, value, directory=None, deadline=None, cleanup_backlog=None, *, processing_timeout=PROCESSING_TIMEOUT):
         self.lock, self.value = lock, value
         self.cancel = threading.Event()
         self.process = None
         self.deadline = deadline if deadline is not None else time.monotonic() + TOTAL_TIMEOUT
-        self.processing_deadline = min(self.deadline, time.monotonic() + PROCESSING_TIMEOUT)
+        self.processing_deadline = min(self.deadline, time.monotonic() + processing_timeout)
         self.directory = Path(directory) if directory else Path(tempfile.mkdtemp(prefix="horubak-render-"))
         self.directory.mkdir(parents=True, exist_ok=True)
         self.output = self.directory / "output.mp4"
         self.closed = False
         self.cleanup_backlog = cleanup_backlog
+
+    @property
+    def aspect_ratio(self):
+        return self.value.edit.aspectRatio
+
+    @property
+    def source_end(self):
+        return self.value.edit.endSeconds
+
+    def check_files(self):
+        if self.output.exists() and self.output.stat().st_size > MAX_OUTPUT_BYTES:
+            fail("MEDIA_RENDER_TOO_LARGE")
+        if isinstance(self.value, AssemblyInput):
+            observed = sum(path.stat().st_size for path in self.directory.iterdir() if path.is_file())
+            if observed > MAX_TEMPORARY_BYTES:
+                fail("MEDIA_RENDER_TOO_LARGE")
+
+    def check_processing(self):
+        if self.cancel.is_set() or time.monotonic() >= self.processing_deadline:
+            fail("MEDIA_RENDER_TIMEOUT")
 
     def close(self):
         if not self.closed:
@@ -188,6 +266,7 @@ class RenderSession:
         deadline = min(deadline or self.processing_deadline, self.deadline)
         if self.cancel.is_set() or time.monotonic() >= deadline:
             fail("MEDIA_RENDER_TIMEOUT")
+        self.check_files()
         capture_path = self.directory / "probe.json"
         with open(capture_path if capture else os.devnull, "wb") as stdout:
             try:
@@ -201,8 +280,7 @@ class RenderSession:
                 while True:
                     if self.cancel.is_set() or time.monotonic() >= deadline:
                         fail("MEDIA_RENDER_TIMEOUT")
-                    if self.output.exists() and self.output.stat().st_size > MAX_OUTPUT_BYTES:
-                        fail("MEDIA_RENDER_TOO_LARGE")
+                    self.check_files()
                     if capture and capture_path.stat().st_size > CHUNK_BYTES:
                         fail("MEDIA_RENDER_FAILED")
                     try:
@@ -217,8 +295,7 @@ class RenderSession:
                 self.process = None
         if code:
             fail("MEDIA_RENDER_FAILED")
-        if self.output.exists() and self.output.stat().st_size > MAX_OUTPUT_BYTES:
-            fail("MEDIA_RENDER_TOO_LARGE")
+        self.check_files()
         if capture:
             if capture_path.stat().st_size > CHUNK_BYTES:
                 fail("MEDIA_RENDER_FAILED")
@@ -231,7 +308,7 @@ class RenderSession:
             arguments += source_options(self.value.source.filename)
         else:
             arguments += ["-protocol_whitelist", "file", "-f", "mov"]
-        arguments += ["-show_entries", "format=duration:stream=codec_type,codec_name,width,height,duration,sample_aspect_ratio:stream_tags=rotate:stream_side_data_list",
+        arguments += ["-show_entries", "format=duration:stream=codec_type,codec_name,width,height,duration,sample_aspect_ratio,r_frame_rate,sample_rate,channels:stream_tags=rotate:stream_side_data_list",
                       "-of", "json", str(path)]
         try:
             data = json.loads(self.run(arguments, capture=True))
@@ -253,18 +330,23 @@ class RenderSession:
                 width = max(1, round(width * ratio))
                 if round(rotation) % 180:
                     width, height = height, width
-                if (width, height) != (self.value.source.width, self.value.source.height) or duration + .1 < self.value.edit.endSeconds:
+                if (width, height) != (self.value.source.width, self.value.source.height) or duration + .1 < self.source_end:
                     fail("SOURCE_CHANGED")
-            elif (video["codec_name"] != "h264" or (width, height) != RATIOS[self.value.edit.aspectRatio]
+            elif (video["codec_name"] != "h264" or (width, height) != RATIOS[self.aspect_ratio]
                   or abs(duration - float(self.value.duration)) > .2
                   or any(stream["codec_type"] not in {"video", "audio"} or
                          stream["codec_type"] == "audio" and stream["codec_name"] != "aac" for stream in streams)):
                 fail("MEDIA_RENDER_FAILED")
+            if not original and isinstance(self.value, AssemblyInput):
+                audios = [stream for stream in streams if stream["codec_type"] == "audio"]
+                if (video.get("r_frame_rate") != "30/1" or len(audios) != int(self.source_has_audio)
+                        or any(stream.get("sample_rate") != "48000" or stream.get("channels") != 2 for stream in audios)):
+                    fail("MEDIA_RENDER_FAILED")
             return streams
         except (ValueError, KeyError, TypeError, StopIteration):
             fail("MEDIA_RENDER_FAILED")
 
-    def encode(self):
+    def source_store(self):
         try:
             store = create_store()
         except (ValueError, ImportError):
@@ -289,32 +371,109 @@ class RenderSession:
             except ImportError:
                 pass
             raise
-        width, height = RATIOS[self.value.edit.aspectRatio]
-        edit = self.value.edit
+        return store, source
+
+    def prepare_captions(self):
+        edits = [clip.edit for clip in self.value.clips] if isinstance(self.value, AssemblyInput) else [self.value.edit]
+        contents, size, events = {}, 0, 0
+        try:
+            for index, edit in enumerate(edits):
+                if edit.subtitleVisible and edit.captionVersion == 1:
+                    text = build_ass(edit, check=self.check_processing)
+                    size += len(text.encode("utf-8"))
+                    events += text.count("\nDialogue:")
+                    if size > MAX_ASS_BYTES or events > MAX_ASS_EVENTS:
+                        raise ValueError("ASS request limit")
+                    contents[f"captions-{index:03}.ass"] = text
+        except ValueError:
+            fail("MEDIA_RENDER_INVALID")
+        for name, text in contents.items():
+            (self.directory / name).write_text(text, encoding="utf-8")
+
+    def encode_clip(self, edit, url, filename, *, normalized=False, audio=False, index=0):
+        width, height = RATIOS[self.aspect_ratio if normalized else edit.aspectRatio]
         filters = "scale=trunc(iw*sar):ih,setsar=1,"
         if edit.layout == "full":
             filters += f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
         else:
             filters += f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
         if edit.subtitleVisible:
-            (self.directory / "captions.srt").write_text(edit.subtitleSrt, encoding="utf-8")
+            if edit.captionVersion == 1:
+                name = f"captions-{index:03}.ass"
+            else:
+                name = "captions.srt"
+                (self.directory / name).write_text(edit.subtitleSrt, encoding="utf-8")
             color = "&H00" + edit.subtitleColor[5:7] + edit.subtitleColor[3:5] + edit.subtitleColor[1:3]
             alignment = {"bottom": 2, "center": 5, "top": 8}[edit.subtitlePosition]
-            filters += (f",subtitles=filename=captions.srt:force_style='FontName={FONT_NAME},FontSize={edit.subtitleSize},"
+            filters += (f",subtitles=filename={name}:force_style='FontName={FONT_NAME},FontSize={edit.subtitleSize},"
                         f"PrimaryColour={color},Bold={-1 if edit.subtitleBold else 0},Alignment={alignment},MarginV=40'")
+        duration = Decimal(str(edit.endSeconds)) - Decimal(str(edit.startSeconds))
+        arguments = [os.getenv("FFMPEG_BINARY", "ffmpeg"), "-nostdin", "-v", "error", "-y", "-max_alloc", "67108864", "-threads", "1", "-filter_threads", "1",
+                     *source_options(self.value.source.filename), "-ss", str(edit.startSeconds), "-i", url]
+        audio_map = "[normalized_audio]" if normalized and audio else "0:a:0?"
+        arguments += ["-t", str(duration), "-map", "0:v:0", "-map", audio_map, "-sn", "-dn"]
+        if normalized:
+            filters += ",fps=30,setpts=PTS-STARTPTS"
+            if audio:
+                # A stream may exist in the original but have no samples after
+                # this seek. A finite silent clock keeps EOF/tails renderable;
+                # normalize=0 preserves the source signal's amplitude.
+                arguments += ["-filter_complex", f"anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration={duration}[silence];"
+                              "[0:a:0]aresample=48000:async=1:first_pts=0,asetpts=PTS-STARTPTS[source_audio];"
+                              "[silence][source_audio]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[normalized_audio]",
+                              "-ar", "48000", "-ac", "2"]
+        arguments += ["-vf", filters, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "1", "-pix_fmt", "yuv420p",
+                      "-c:a", "aac", "-movflags", "+faststart", "-fs", str(MAX_OUTPUT_BYTES + 1), filename]
+        self.run(arguments)
+
+    def encode(self):
+        self.prepare_captions()
+        store, source = self.source_store()
         with store.source_url(source) as (url, _):
             streams = self.probe(url, original=True)
-            arguments = [os.getenv("FFMPEG_BINARY", "ffmpeg"), "-nostdin", "-v", "error", "-y", "-max_alloc", "67108864", "-threads", "1", "-filter_threads", "1",
-                         *source_options(source["filename"])]
-            arguments += ["-ss", str(edit.startSeconds), "-i", url, "-t", str(self.value.duration),
-                          "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-vf", filters,
-                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "1", "-pix_fmt", "yuv420p",
-                          "-c:a", "aac", "-movflags", "+faststart", "output.mp4"]
-            self.run(arguments)
+            self.encode_clip(self.value.edit, url, "output.mp4")
         if not self.output.is_file() or not self.output.stat().st_size:
             fail("MEDIA_RENDER_FAILED")
         output_streams = self.probe(self.output)
         if any(stream["codec_type"] == "audio" for stream in streams) != any(stream["codec_type"] == "audio" for stream in output_streams):
+            fail("MEDIA_RENDER_FAILED")
+
+
+class AssemblySession(RenderSession):
+    def __init__(self, *args, **kwargs):
+        self.source_has_audio = False
+        if kwargs.get("deadline") is None:
+            kwargs["deadline"] = time.monotonic() + ASSEMBLY_TOTAL_TIMEOUT
+        super().__init__(*args, processing_timeout=ASSEMBLY_PROCESSING_TIMEOUT, **kwargs)
+
+    @property
+    def aspect_ratio(self):
+        return self.value.aspectRatio
+
+    @property
+    def source_end(self):
+        return max(clip.edit.endSeconds for clip in self.value.clips)
+
+    def encode(self):
+        self.prepare_captions()
+        store, source = self.source_store()
+        with store.source_url(source) as (url, _):
+            streams = self.probe(url, original=True)
+            self.source_has_audio = any(stream["codec_type"] == "audio" for stream in streams)
+            files = []
+            for index, clip in enumerate(self.value.clips):
+                filename = f"segment-{index:03}.mp4"
+                self.encode_clip(clip.edit, url, filename, normalized=True, audio=self.source_has_audio, index=index)
+                files.append(filename)
+            (self.directory / "concat.txt").write_text("".join(f"file '{name}'\n" for name in files), encoding="ascii")
+            self.run([os.getenv("FFMPEG_BINARY", "ffmpeg"), "-nostdin", "-v", "error", "-y", "-max_alloc", "67108864",
+                      "-f", "concat", "-safe", "1", "-protocol_whitelist", "file", "-i", "concat.txt",
+                      "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart",
+                      "-fs", str(MAX_OUTPUT_BYTES + 1), "output.mp4"])
+        if not self.output.is_file() or not self.output.stat().st_size:
+            fail("MEDIA_RENDER_FAILED")
+        output_streams = self.probe(self.output)
+        if any(stream["codec_type"] == "audio" for stream in output_streams) != self.source_has_audio:
             fail("MEDIA_RENDER_FAILED")
 
 
@@ -373,15 +532,27 @@ def create_media_router(analysis_lock):
         return {"protocol": "mp4-v1", "enabled": os.getenv("MEDIA_RENDER_ENABLED") == "1", "mode": "cloud",
                 "maxClipSeconds": 60, "maxOutputBytes": MAX_OUTPUT_BYTES,
                 "processingTimeoutSeconds": PROCESSING_TIMEOUT, "totalTimeoutSeconds": TOTAL_TIMEOUT,
-                "layouts": ["full", "speaker"]}
+                "layouts": ["full", "speaker"], "wordHighlightVersion": 1,
+                "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
+                             "maxOutputBytes": MAX_OUTPUT_BYTES, "maxTemporaryBytes": MAX_TEMPORARY_BYTES,
+                             "processingTimeoutSeconds": ASSEMBLY_PROCESSING_TIMEOUT,
+                             "totalTimeoutSeconds": ASSEMBLY_TOTAL_TIMEOUT}}
 
     @router.post("/render")
     async def render(request: Request):
-        deadline = time.monotonic() + TOTAL_TIMEOUT
+        return await render_request(request, assembly=False)
+
+    @router.post("/render-assembly")
+    async def render_assembly(request: Request):
+        return await render_request(request, assembly=True)
+
+    async def render_request(request, *, assembly):
+        deadline = time.monotonic() + (ASSEMBLY_TOTAL_TIMEOUT if assembly else TOTAL_TIMEOUT)
         if os.getenv("MEDIA_RENDER_ENABLED") != "1":
             fail("MEDIA_RENDER_NOT_CONFIGURED")
         try:
-            value = validate_request(await asyncio.wait_for(request.json(), timeout=max(.001, deadline - time.monotonic())))
+            body = await asyncio.wait_for(read_body(request), timeout=max(.001, deadline - time.monotonic()))
+            value = validate_assembly(body) if assembly else validate_request(body)
         except TimeoutError:
             fail("MEDIA_RENDER_TIMEOUT")
         except (ValueError, UnicodeError):
@@ -390,7 +561,8 @@ def create_media_router(analysis_lock):
             fail("MEDIA_RENDER_BUSY")
         try:
             retry_cleanup(cleanup_backlog)
-            session = RenderSession(analysis_lock, value, deadline=deadline, cleanup_backlog=cleanup_backlog)
+            session_type = AssemblySession if assembly else RenderSession
+            session = session_type(analysis_lock, value, deadline=deadline, cleanup_backlog=cleanup_backlog)
         except BaseException:
             analysis_lock.release()
             raise

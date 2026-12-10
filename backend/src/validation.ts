@@ -1,4 +1,5 @@
 import { HttpError } from './security.js';
+import { validateSceneSelection } from './scene-selection.js';
 
 const MAX_SOURCE_URL_LENGTH = 4096;
 const MAX_VIDEO_SECONDS = 10 * 3600;
@@ -68,6 +69,7 @@ export function project(value: unknown, existingSource?: Record<string, unknown>
       if (typeof time !== 'number' || !Number.isFinite(time) || Math.abs(time) > maximumSeconds) throw new HttpError(400, 'INVALID_PROJECT', '편집 구간을 확인해 주세요.');
     }
     text(item.subtitle, 10000, '자막', 0);
+    if (item.subtitleWordHighlight !== undefined && typeof item.subtitleWordHighlight !== 'boolean') throw new HttpError(400, 'INVALID_PROJECT', '어절 강조 설정을 확인해 주세요.');
   }
   if (doc.edit) edit(doc.edit);
   if (doc.clips !== undefined) {
@@ -77,8 +79,9 @@ export function project(value: unknown, existingSource?: Record<string, unknown>
       if (item.recommendationRef !== undefined || item.recommendationCandidate !== undefined) recommendationClip(item);
     }
   }
+  if (doc.sceneSelection !== undefined) validateSceneSelection(doc.sceneSelection, doc);
   // Owner, role and archive state are server columns, never client-writable properties.
-  const allowed = ['id', 'title', 'genre', 'status', 'duration', 'createdAt', 'updatedAt', 'favorite', 'source', 'sourceName', 'sportsSampleId', 'sourceUrl', 'fileSize', 'startedAt', 'progress', 'edit', 'schemaVersion', 'legacyGenre', 'contentProfile', 'clips', 'activeClipId', 'dismissedCandidateIds'];
+  const allowed = ['id', 'title', 'genre', 'status', 'duration', 'createdAt', 'updatedAt', 'favorite', 'source', 'sourceName', 'sportsSampleId', 'sourceUrl', 'fileSize', 'startedAt', 'progress', 'edit', 'schemaVersion', 'legacyGenre', 'contentProfile', 'clips', 'activeClipId', 'dismissedCandidateIds', 'sceneSelection'];
   return Object.fromEntries(allowed.filter(key => doc[key] !== undefined).map(key => [key, doc[key]]));
 }
 

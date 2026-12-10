@@ -1,0 +1,5 @@
+.timed-subtitle-word.is-speaking {
+  text-decoration: underline;
+  text-decoration-thickness: .08em;
+  text-underline-offset: .18em;
+}

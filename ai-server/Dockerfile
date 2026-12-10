@@ -20,6 +20,7 @@ RUN python preload_model.py
 RUN python preload_tracking_model.py
 ENV HF_HUB_OFFLINE=1
 COPY --chown=analysis:analysis main.py natural_edit.py media_render.py highlight.py settings.py subtitles.py stt_worker.py media_time.py ./
+COPY --chown=analysis:analysis media_render_*.py ./
 COPY --chown=analysis:analysis tracking*.py full_tracking*.py LICENSE-NANODET.txt NOTICE-NANODET.txt ./
 COPY --chown=analysis:analysis full_stt*.py media_time.py ./
 COPY --chown=analysis:analysis recommendation*.py ./

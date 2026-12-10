@@ -10,6 +10,7 @@ import { formatTime, rangeError } from '../lib';
 import type { Candidate, EditState, Utterance } from '../types';
 import { PillTabs } from '../components/lucian/PillTabs';
 import { SourceReconnect, VideoPreview } from '../components/VideoPreview';
+import { transcriptPreview } from '../transcript-words';
 import { Modal } from '../components/Modal';
 import { OutputControls } from '../components/OutputControls';
 import { getOutputProfile } from '../output-profile';
@@ -17,8 +18,11 @@ import { EMPTY_EDIT_HISTORY, rememberEdit, stepEditHistory } from '../edit-histo
 import type { EditHistories } from '../edit-history';
 import { analysisApi } from '../services/analysis';
 import { MP4_RENDER_ENABLED } from '../services/api';
+import { supportsWordHighlight } from '../services/media-render';
+import { useMediaConfig } from '../services/useMediaConfig';
 import type { ContextResult } from '../services/analysis';
 import { useProjectTranscript } from '../services/useProjectTranscript';
+import { usePlaybackTranscript } from '../services/usePlaybackTranscript';
 import { TranscriptAnalysis } from '../components/TranscriptAnalysis';
 import { ClipTimeline } from '../components/ClipTimeline';
 import { TrackingPanel } from '../components/TrackingPanel';
@@ -61,7 +65,9 @@ export function Editor() {
   const [readySource, setReadySource] = useState<{ key: string; uploadId: string } | null>(null);
   const previewSourceVersion = readySource?.key === previewSourceKey ? readySource.uploadId : undefined;
   const canAnalyze = serverAuth && !!user && !user.guest;
+  const renderConfig = useMediaConfig(canAnalyze, user?.id);
   const transcriptState = useProjectTranscript(project, canAnalyze, user?.id, clip?.edit.start ?? 0);
+  const playbackTranscript = usePlaybackTranscript(clip?.edit, transcriptState);
   const [contextReview, setContextReview] = useState<{ key: string; identity: string; result: ContextResult; items: Utterance[] } | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState('');
@@ -134,15 +140,17 @@ export function Editor() {
   const evidence = getProjectEvidence(project);
   const visibleTranscript = transcript.filter(item => item.text.toLocaleLowerCase('ko-KR').includes(transcriptQuery.trim().toLocaleLowerCase('ko-KR')));
   const selected = savedClipCandidate(clip, candidates);
-  // Use the timed STT utterance during playback instead of showing only the
-  // recommendation title as a static subtitle. The editor still keeps the
-  // title as a fallback for clips without a saved transcript.
-  const activeUtterance = transcript.find(item => time >= item.start && time < item.end);
-  const previewEdit = activeUtterance && edit.subtitleVisible
-    ? { ...edit, subtitle: activeUtterance.text }
-    : edit;
+  // Playback keeps the complete clip independently of transcript list browsing.
+  const previewCaption = transcriptPreview(edit, playbackTranscript.items, time,
+    !!transcriptState.job || transcriptState.windowItems.length > 0);
   const recommendationMediaIssue = recommendationSourceIssue(clip, transcriptState.source);
   const pinnedContextIssue = recommendationMediaIssue ?? recommendationContextIssue(clip, transcriptState.job);
+  const wordHighlightIssue = !supportsWordHighlight(renderConfig.config) ? renderConfig.error || '이 출력 서버는 말하는 어절 강조를 지원하지 않아요.'
+    : !edit.subtitleVisible ? '자막 표시를 먼저 켜 주세요.'
+    : transcriptState.loading || transcriptState.analyzing ? '서버 전사를 확인하는 중이에요.'
+    : pinnedContextIssue || transcriptState.error || playbackTranscript.error || (transcriptState.job?.state !== 'completed'
+      || !playbackTranscript.items.some(item => item.words?.some(word => word.endSeconds > edit.start && word.startSeconds < edit.end))
+      ? '현재 클립에 시간이 있는 어절이 필요해요. 서버 전사를 먼저 완료해 주세요.' : null);
   const sample = project.source === 'sample';
   const mp4Status = MP4_RENDER_ENABLED ? 'MP4 렌더 서버 연결 설정 사용' : 'MP4 출력 준비 중';
   const match = getSportsSample(project);
@@ -215,7 +223,7 @@ export function Editor() {
         {leftTab === 'clips' ? <><div className="panel-subheading"><span>저장한 클립</span><b>{clips.length}</b></div><div className="v3-editor-clips">{clips.map((item, index) => <button key={item.id} className={'v3-editor-clip' + (item.id === clip.id ? ' selected' : '')} aria-pressed={item.id === clip.id} onClick={() => switchClip(item.id)}><span className="v3-editor-clip-index">{String(index + 1).padStart(2, '0')}</span><span><b>{item.title}</b><small>{formatTime(item.edit.start)} — {formatTime(item.edit.end)}</small></span>{item.id === clip.id && <Check size={14} />}</button>)}</div><Link className="v3-explorer-link" to={'/projects/' + project.id + '?tab=candidates'}><Plus size={14} />다른 후보에서 클립 만들기<ArrowRight size={14} /></Link></> : <><div className="panel-subheading"><span>{transcript.length ? '발화 근거' : '장면·이벤트 근거'}</span><b>{transcript.length || evidence.length}</b></div><TranscriptAnalysis project={project} videoUrl={videos[project.id]} enabled={canAnalyze} ownerId={user?.id} transcript={transcriptState} onSourceReady={sourceReady} /><div className="opus-transcript-search"><Search size={14} /><input type="search" aria-label="현재 전사 페이지 검색" placeholder="현재 페이지 검색" value={transcriptQuery} onChange={event => setTranscriptQuery(event.target.value)} /></div><div className="v3-editor-evidence">{transcript.length ? <>{visibleTranscript.map(item => <button key={item.id} className={'v3-evidence-row' + (time >= item.start && time < item.end ? ' is-current' : '')} onClick={() => seek(item.start)}><span>{formatTime(item.start)}<b>{item.speaker}</b></span><p>{item.text}</p></button>)}{!visibleTranscript.length && <p className="opus-transcript-no-results" role="status">일치하는 발화가 없어요.</p>}</> : evidence.length ? evidence.map(item => <button key={item.id} className={'v3-evidence-row' + (time >= item.start && time < item.end ? ' is-current' : '')} onClick={() => seek(item.start)}><span>{formatTime(item.start)}<b>{item.kind === 'sound' ? '소리' : '장면'}</b></span><h3>{item.title}</h3><p>{item.description}</p></button>) : <div className="v3-evidence-empty"><ScanLine size={26} /><h3>{transcriptState.loading || transcriptState.windowLoading ? '전사 불러오는 중…' : transcriptState.job ? '다른 전사 구간도 확인할 수 있어요' : '저장된 전사가 없어요'}</h3><p>{transcriptState.job ? '위의 전사 구간 이동에서 확인할 위치를 선택하세요.' : '한국어 전사를 시작하거나 원본에서 직접 구간을 지정하세요.'}</p></div>}</div>{sample && !transcript.length && <div className="v3-inline-note"><Info size={13} />음성 없는 영상의 샘플입니다.</div>}</>}
       </aside>
       <div className="editor-center">
-        <section className="preview-panel"><div className="preview-toolbar"><span>미리보기</span><span>{output.ratio}<ChevronRight size={12} />{output.label}</span></div>{recommendationMediaIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{recommendationMediaIssue}</p><Link className="text-link" to={'/projects/' + project.id + '?tab=candidates'}>프로젝트에서 다시 추천<ArrowRight size={14} /></Link></div> : <><VideoPreview project={project} edit={previewEdit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? previewSourceVersion} /><SourceReconnect project={project} /></>}{selected && <details className="v3-reason opus-clip-reason"><summary><span>{selected.evidenceKind === 'scene' ? <ScanLine size={14} /> : <FileText size={14} />}선정 근거</span><ChevronRight size={14} /></summary><div className="opus-reason-content"><p>{selected.reason}</p>{selected.evidence?.map(item => <p key={item.id} className="muted">{formatTime(item.start)} · {item.description}</p>)}{selected.warnings?.map((warning, index) => <p key={index} className="field-error">{warning}</p>)}<button className="text-link" onClick={() => { setLeftTab('source'); seek(selected.start); }}>원본 근거<ArrowRight size={13} /></button>{selected.warning && <button className="v3-context-open" onClick={() => { setReview(selected); setPlaying(false); }}><ShieldCheck size={15} /><span>{edit.contextApplied ? '맥락 보정 적용됨' : selected.warning.title}</span><ChevronRight size={14} /></button>}</div></details>}</section>
+        <section className="preview-panel"><div className="preview-toolbar"><span>미리보기</span><span>{output.ratio}<ChevronRight size={12} />{output.label}</span></div>{recommendationMediaIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{recommendationMediaIssue}</p><Link className="text-link" to={'/projects/' + project.id + '?tab=candidates'}>프로젝트에서 다시 추천<ArrowRight size={14} /></Link></div> : <><VideoPreview project={project} edit={previewCaption.edit} words={previewCaption.words} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? previewSourceVersion} />{playbackTranscript.error && <p className="field-error" role="alert">{playbackTranscript.error}</p>}<SourceReconnect project={project} /></>}{selected && <details className="v3-reason opus-clip-reason"><summary><span>{selected.evidenceKind === 'scene' ? <ScanLine size={14} /> : <FileText size={14} />}선정 근거</span><ChevronRight size={14} /></summary><div className="opus-reason-content"><p>{selected.reason}</p>{selected.evidence?.map(item => <p key={item.id} className="muted">{formatTime(item.start)} · {item.description}</p>)}{selected.warnings?.map((warning, index) => <p key={index} className="field-error">{warning}</p>)}<button className="text-link" onClick={() => { setLeftTab('source'); seek(selected.start); }}>원본 근거<ArrowRight size={13} /></button>{selected.warning && <button className="v3-context-open" onClick={() => { setReview(selected); setPlaying(false); }}><ShieldCheck size={15} /><span>{edit.contextApplied ? '맥락 보정 적용됨' : selected.warning.title}</span><ChevronRight size={14} /></button>}</div></details>}</section>
         <section className="timeline editor-panel v3-timeline" aria-label="클립 구간 편집"><div className="timeline-heading"><h2>타임라인 <small>원본 기준</small></h2><span>{formatTime(edit.start)} — {formatTime(edit.end)}<b>{Math.max(0, edit.end - edit.start).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}초</b></span></div><ClipTimeline key={historyKey} range={edit} duration={project.duration} title={clip.title} time={time} onSeek={seek} onCommit={next => { if (commit({ ...next, contextApplied: false })) seek(next.start); }} /><div className="range-inputs"><label>시작<input aria-label="클립 시작 초" type="number" min={0} max={Math.max(0, edit.end - 30)} value={edit.start} step={1} onChange={event => { const start = Number(event.target.value); commit({ start, contextApplied: false }); seek(start); }} /><span>초</span></label><span>—</span><label>종료<input aria-label="클립 종료 초" type="number" min={edit.start + 30} max={project.duration} value={edit.end} step={1} onChange={event => commit({ end: Number(event.target.value), contextApplied: false })} /><span>초</span></label><span className={'range-validation' + (error ? ' invalid' : '')}>{error ? <><Info size={13} />{error}</> : <><Check size={13} />30~60초 구간</>}</span></div></section>
       </div>
       <aside className="inspector-panel editor-panel v3-inspector"><div className="inspector-heading"><SlidersHorizontal size={16} /><h2>클립 설정</h2></div><PillTabs label="클립 설정" value={rightTab} onChange={setRightTab} options={[{ value: 'subtitles', label: '자막' }, { value: 'crop', label: '구도' }, { value: 'tracking', label: '피사체' }, { value: 'ai', label: 'AI 검토' }]} /><div className="inspector-body">
@@ -337,6 +345,15 @@ export function Editor() {
       <span />
     </button>
   </div>
+
+  <div className="control-title">
+    <h3>말하는 어절 강조</h3>
+    <button type="button" className={'toggle' + (edit.subtitleWordHighlight === true ? ' on' : '')} role="switch"
+      aria-checked={edit.subtitleWordHighlight === true} aria-label="말하는 어절 강조" aria-describedby="word-highlight-status"
+      disabled={edit.subtitleWordHighlight !== true && !!wordHighlightIssue}
+      onClick={() => { if (edit.subtitleWordHighlight === true || !wordHighlightIssue) commit({ subtitleWordHighlight: edit.subtitleWordHighlight !== true }); }}><span /></button>
+  </div>
+  <p id="word-highlight-status" className="v3-tool-footnote" role="status">{wordHighlightIssue || '실제 어절이 말해지는 동안 밑줄을 표시합니다.'}</p>
 
   <label
     className="field-label"

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileVideo, Link2, Maximize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { Poster } from './Poster';
+import { SubtitleText } from './SubtitleText';
 import { formatTime, validateVideo } from '../lib';
 import { useWorkspace } from '../store';
-import type { EditState, Project } from '../types';
+import type { EditState, Project, TranscriptWord } from '../types';
 import { getOutputProfile } from '../output-profile';
 import { getSportsSample } from '../sports-samples';
 import { clipPlaybackStart, previewMediaUrl, readVideoDuration, useVideoProbe } from '../video-metadata';
@@ -53,9 +54,9 @@ export function SourceReconnect({ project }: { project: Project }) {
   }} /></div>;
 }
 
-export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion }: {
+export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion, words }: {
   project: Project; edit: EditState; time: number; playing: boolean;
-  onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string;
+  onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string; words?: TranscriptWord[];
 }) {
   const { videos } = useWorkspace();
   const video = useRef<HTMLVideoElement>(null);
@@ -142,62 +143,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
     }}
   >
     <span>
-      {(() => {
-        const keywords =
-          edit.subtitleHighlightKeywords
-            .filter(Boolean)
-            .sort(
-              (a, b) => b.length - a.length
-            );
-
-        if (keywords.length === 0) {
-          return edit.subtitle;
-        }
-
-        const escaped = keywords.map(keyword =>
-          keyword.replace(
-            /[.*+?^${}()|[\]\\]/g,
-            '\\$&'
-          )
-        );
-
-        const regex = new RegExp(
-          `(${escaped.join('|')})`,
-          'gi'
-        );
-
-        const parts =
-          edit.subtitle.split(regex);
-
-        return parts.map(
-          (part, index) => {
-            const isKeyword =
-              keywords.some(
-                keyword =>
-                  part.toLowerCase() ===
-                  keyword.toLowerCase()
-              );
-
-            return isKeyword ? (
-              <mark
-                key={index}
-                style={{
-                  color:
-                    edit.subtitleHighlightColor,
-                  fontWeight: 800,
-                  background: 'transparent',
-                }}
-              >
-                {part}
-              </mark>
-            ) : (
-              <span key={index}>
-                {part}
-              </span>
-            );
-          }
-        );
-      })()}
+      <SubtitleText edit={edit} words={words} time={time} />
     </span>
   </div>
 )}

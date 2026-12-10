@@ -3,6 +3,9 @@ import { HttpError } from './security.js';
 export const MEDIA_PROTOCOL = 'mp4-v1';
 export const MAX_RENDER_BYTES = 128 * 1024 * 1024;
 export const RENDER_TOTAL_MS = 180_000;
+export const ASSEMBLY_TOTAL_MS = 960_000;
+export const assemblyCapability = { version: 1, maxClips: 20, maxSeconds: 1200, maxOutputBytes: MAX_RENDER_BYTES,
+  maxTemporaryBytes: 256 * 1024 * 1024, processingTimeoutSeconds: 900, totalTimeoutSeconds: 960 } as const;
 export const mediaConfig = (mode: 'cloud' | 'local', enabled = true) => ({ protocol: MEDIA_PROTOCOL, enabled, mode,
   maxClipSeconds: 60, maxOutputBytes: MAX_RENDER_BYTES, processingTimeoutSeconds: 120, totalTimeoutSeconds: 180, layouts: ['full', 'speaker'] });
 
@@ -11,7 +14,16 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   if (typeof input.enabled !== 'boolean' || Object.entries(expected).some(([key, value]) => key !== 'enabled' && JSON.stringify(input[key]) !== JSON.stringify(value))) {
     throw new HttpError(502, 'MEDIA_CONFIG_INVALID', '출력 서버의 연결 규격이 맞지 않습니다.');
   }
-  return { ...expected, enabled: input.enabled };
+  const assembly = input.assembly;
+  if (input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
+    || assembly !== undefined && (!assembly || typeof assembly !== 'object' || Array.isArray(assembly)
+      || Object.keys(assembly).length !== Object.keys(assemblyCapability).length
+      || Object.entries(assemblyCapability).some(([key, value]) => (assembly as Record<string, unknown>)[key] !== value))) {
+    throw new HttpError(502, 'MEDIA_CONFIG_INVALID', '출력 서버의 연결 규격이 맞지 않습니다.');
+  }
+  return { ...expected, enabled: input.enabled,
+    ...(input.wordHighlightVersion === 1 ? { wordHighlightVersion: 1 as const } : {}),
+    ...(input.assembly !== undefined ? { assembly: assemblyCapability } : {}) };
 }
 
 const invalid = () => new HttpError(422, 'MEDIA_RENDER_INVALID', '클립 구간과 자막 설정을 확인해 주세요.');
@@ -41,7 +53,7 @@ export function validSpan(start: number, end: number, minimum = 30, maximum = 60
   return span >= BigInt(minimum) * unit && span <= BigInt(maximum) * unit;
 }
 
-export function renderEdit(input: unknown, sourceDuration: number) {
+export function renderEdit(input: unknown, sourceDuration: number, extended = false) {
   const edit = record(input), startSeconds = number(edit.start), endSeconds = number(edit.end);
   if (!Number.isFinite(sourceDuration) || sourceDuration <= 0 || startSeconds < 0 || endSeconds > sourceDuration || !validSpan(startSeconds, endSeconds)) throw invalid();
   const subtitleVisible = boolean(edit.subtitleVisible ?? true);
@@ -52,11 +64,12 @@ export function renderEdit(input: unknown, sourceDuration: number) {
     subtitleSize: number(edit.subtitleSize ?? 26), subtitleColor: text(edit.subtitleColor ?? '#ffffff', 7),
     subtitleBold: boolean(edit.subtitleBold ?? true), subtitlePosition: choice(edit.subtitlePosition ?? 'bottom', ['top', 'center', 'bottom']),
     subtitleHighlightKeywords, subtitleHighlightColor: text(edit.subtitleHighlightColor ?? '#ffe18b', 7),
+    subtitleWordHighlight: boolean(edit.subtitleWordHighlight ?? false),
     cropX: number(edit.cropX ?? 50), cropY: number(edit.cropY ?? 50), scale: number(edit.scale ?? 1),
     layout: choice(edit.layout ?? 'speaker', ['speaker', 'full', 'material', 'split']), aspectRatio: choice(edit.aspectRatio ?? '9:16', ['9:16', '16:9', '1:1', '4:5']),
   };
   if (!Number.isInteger(result.subtitleSize) || result.subtitleSize < 8 || result.subtitleSize > 96 || !/^#[0-9a-f]{6}$/i.test(result.subtitleColor) || !/^#[0-9a-f]{6}$/i.test(result.subtitleHighlightColor)) throw invalid();
-  if (!['full', 'speaker'].includes(result.layout) || result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1 || subtitleVisible && subtitleHighlightKeywords.length) {
+  if (!['full', 'speaker'].includes(result.layout) || result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1 || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
     throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·중앙 채움과 기본 자막을 지원합니다. 위치·확대·단어 강조를 기본값으로 바꿔 주세요.');
   }
   return result;

@@ -1,0 +1,17 @@
+.scene-workflow-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px}
+.scene-workflow-heading h2{display:flex;align-items:center;gap:8px;font-size:15px;line-height:24px;color:var(--text)}
+.scene-workflow-heading p{margin-top:4px;font-size:12px;line-height:20px}
+.source-event-search form{min-width:0}.source-event-search>.muted{margin-top:8px;overflow-wrap:anywhere}
+.source-event-search .recommendation-progress{overflow-wrap:anywhere}
+.source-event-search .recommendation-fields>label:first-child{min-width:0}
+.scene-selection-panel{margin:0 0 20px;padding:16px;background:var(--card);border:1px solid var(--border);border-radius:10px;min-width:0}
+.scene-selection-panel:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.scene-selection-panel .scene-workflow-heading h2>.muted{margin-left:4px;font-size:12px;font-weight:400}
+.scene-selection-list{list-style:none;padding:0;margin:0}.scene-selection-list>li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--border)}
+.scene-selection-index{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.scene-selection-title{min-width:0}.scene-selection-title h3{font-size:13px;line-height:20px;overflow-wrap:anywhere}.scene-selection-title p{font-size:12px;line-height:20px;margin-top:4px}
+.scene-selection-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.scene-selection-actions .btn{min-height:32px;padding:0 10px;font-size:12px}.scene-selection-actions .icon-button{width:30px;height:32px}
+.scene-selection-footer{display:flex;flex-wrap:wrap;align-items:center;gap:16px;justify-content:flex-end;margin-top:16px}.scene-selection-footer>span{margin-right:auto;font-size:12px;color:var(--muted)}
+.scene-selection-footer>label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-right:auto;font-size:12px;color:var(--muted)}.scene-selection-footer select{max-width:100%;min-height:34px}
+.scene-selection-footer>.btn{min-height:34px;font-size:12px}.scene-selection-note,.scene-selection-empty{font-size:12px;line-height:20px;margin-top:12px}.scene-selection-panel>.field-error,.scene-selection-panel>p[role=status]{margin-top:12px}
+.scene-selection-preview-title{font-size:15px;line-height:24px;margin-top:16px}

@@ -1,5 +1,5 @@
 import { ApiError, request } from './api';
-import type { EditState, Utterance } from '../types';
+import type { EditState, TranscriptWord, Utterance } from '../types';
 
 export interface SavedTranscriptSegment {
   id: string | number;
@@ -7,6 +7,7 @@ export interface SavedTranscriptSegment {
   startSeconds: number;
   endSeconds: number;
   text: string;
+  words?: TranscriptWord[];
 }
 export interface ContextResult {
   status: 'keep' | 'expand' | 'review';

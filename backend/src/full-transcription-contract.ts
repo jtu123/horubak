@@ -9,9 +9,10 @@ export interface FullTranscriptionJob {
   completedChunks: number; totalChunks: number; segmentCount: number; sourceSha256: string | null;
   error: { code: string; message: string } | null; createdAt: string; updatedAt: string;
 }
+export interface TranscriptWord { startSeconds: number; endSeconds: number; text: string }
 export interface TranscriptWindow {
   jobId: string; index: number; start: number; end: number; source: FullSource; sourceSha256: string;
-  segments: { segmentIndex: number; startSeconds: number; endSeconds: number; text: string }[];
+  segments: { segmentIndex: number; startSeconds: number; endSeconds: number; text: string; words?: TranscriptWord[] }[];
 }
 export const activeTranscription = (job: Pick<FullTranscriptionJob, 'state'>) => ['queued', 'running', 'cancelling'].includes(job.state);
 const invalid = (): never => { throw new HttpError(502, 'TRANSCRIPTION_RESPONSE_INVALID', '전사 작업과 결과의 정보를 확인하지 못했습니다.'); };
@@ -51,6 +52,20 @@ export function transcriptionJob(value: unknown, id: string, source: FullSource)
   return result;
 }
 
+function transcriptWords(value: unknown, start: number, end: number): TranscriptWord[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 256) return invalid();
+  let previous = start;
+  return value.map(raw => {
+    const word = object(raw);
+    if (Object.keys(word).length !== 3 || Object.keys(word).some(key => !['startSeconds', 'endSeconds', 'text'].includes(key))) invalid();
+    const from = number(word.startSeconds, start, end), to = number(word.endSeconds, from, end);
+    if (to <= from || from < previous || typeof word.text !== 'string' || !word.text.trim() || word.text.length > 2000
+      || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(word.text)) return invalid();
+    previous = from;
+    return { startSeconds: from, endSeconds: to, text: word.text };
+  });
+}
+
 export function transcriptionWindow(value: unknown, job: FullTranscriptionJob, requestedStart: number): TranscriptWindow {
   const row = object(value); const start = Math.floor(requestedStart / 300) * 300; const end = Math.min(job.duration, start + 300);
   if (Buffer.byteLength(JSON.stringify(value), 'utf8') > MAX_TRANSCRIPT_WINDOW_BYTES || row.jobId !== job.id || row.index !== start / 300
@@ -64,7 +79,8 @@ export function transcriptionWindow(value: unknown, job: FullTranscriptionJob, r
     const text = typeof segment.text === 'string' && segment.text.trim() && segment.text.length <= 2000 && !/\u0000/.test(segment.text) ? segment.text : invalid();
     if (index <= previousIndex || from < previousStart || to <= from) invalid();
     previousIndex = index; previousStart = from;
-    return { segmentIndex: index, startSeconds: from, endSeconds: to, text };
+    return { segmentIndex: index, startSeconds: from, endSeconds: to, text,
+      ...(segment.words !== undefined ? { words: transcriptWords(segment.words, from, to) } : {}) };
   });
   return { jobId: job.id, index: start / 300, start, end, source: job.source, sourceSha256: job.sourceSha256!, segments };
 }

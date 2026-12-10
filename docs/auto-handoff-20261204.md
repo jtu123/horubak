@@ -355,3 +355,31 @@ Agent Skills 계획 → Council 검토 → Agency 역할별 구현 → 독립 co
 기준 main af0e32e / kjh 5ade758 / lee cb43b38을 격리 `codex/merge-lee-kjh-20261210`에서 통합했다. 실제 신규 기능을 보존해 main.py/Editor 충돌을 해소했고 자연어 명령 검증·비동기 무효화·Docker 업로드 누락을 보완했다. 독립 리뷰의 부정/후속 복합 표현과 정확한 소수점 구간 경계2건을 보완했고 제품 재리뷰 Critical0/Required0·간소화 No-op을 통과했다. 최종 frontend363/Editor22/Python자연어42 및 수정 영향 BFF5+Worker1 통과, 최종 저장 A/B/전체채택/원본재생 복원9개와 모델호출0·SDK990109bytes/JSON673/DB/MP4 불변을 확인했다. 배포 도구/패키지 검증은 별도 단계다. 현재 운영 배포 중이 아니고 배포 잠금을 보유하지 않는다.
 
 전체 변경과 검증 경계, 활성화 제안은 [통합 준비 기록](branch-integration-20261210.md)에 있다. 공유 원시근거 `.cache/merge-lee-kjh-20261210/`를 보존한다. 모델·실서비스 검증0인 이번 통합과 과거 지정 원본 실제 검증을 구분한다. 추가 원본/사람 라벨의 다장르 품질평가는 계속 보류한다. 승인 뒤 최신 원격과 동시 배포/Job/queue/예산을 재확인하고 API/Job/Worker/Pages를 순차 반영한다. 기존 데이터·Secret/IAM·모델·예산 한도·MP4 활성화·과거 증거는 보존한다.
+
+
+
+### 권준한 잔여 기능 · 격리 로컬 구현 — 2026-12-10 KST
+
+기준 `af0e32e059237e66aecc122496f65a54d3af3347`, worktree `.codex/worktrees/owned-remaining-20261210/horubak`, 브랜치 `codex/owned-remaining-20261210` 위의 미커밋 변경이다. 기존 기록은 보존했다. Agent Skills·Agency 역할별 구현과 Council FULL 3라운드/별도 의장(3.5/3.5 조건부 설계 진행)을 적용했다. SFR-008 다른 담당의 추천 코어·기존 훅/패널은 수정하지 않았다.
+
+구현은 EXT-004 원본 사건 검색 동선, EXT-008 복수 장면 선택·순서·저장 ACK 기반 합본 계획 JSON, SFR-006 실제 인식 어절 보존·조회·원본 시계 미리보기·클립 상대 자료다. 실제 합본 MP4·어절 강조 ASS/MP4 엔진은 미연결로 표시한다. 독립 리뷰의 300초 경계와 목록 조회 오류 분리 문제를 수정했고 최종 Critical 0/Required 0, 독립 재리뷰 46개 통과다. code-simplification 추가 구조 변경은 no-op이었다.
+
+최종 UI373·API149·AI1648 통과/기존 POSIX 전용1 제외, 타입·빌드·source manifest 불변을 확인했다. 실제 지정 경기 영상 bytes의 로컬 업로드·두 클립 원본 재생·B/A 순서/ID/편집값 새로고침 복원·최신 계획/어절 JSON은 검증했다. 추천/전사만 고정 응답이며 실제 Gemini·Whisper는 0이다. 262.757초 원본을 300초 경계 실영상 검증이라고 보고하지 않는다. 해당 경계는 로컬 상태 전이/독립 회귀로 검사했다.
+
+현재 커밋·kjh/main 푸시·병합·운영/스테이징 배포·클라우드 설정 변경은 0이며 배포 잠금도 없다. 커밋 제목/본문은 사용자 사전 승인 전 초안 상태다. 기존 운영 데이터·원본·키·예산·롤백 자료를 변경하지 않았다. 로컬 검증 탭과 소유 서버 트리를 종료했고 listener0·QA 자료 보존을 확인했다. [구현/검증/미연결 경계](owned-remaining-20261210.md), [커밋 초안](../tasks/owned-remaining-20261210/commit-proposal.md), 실제 로컬 근거는 공유 작업 폴더 `.cache/owned-remaining-20261210/`다.
+
+### 합본 MP4·어절 강조 렌더 연동 — 2026-12-10 KST
+
+위 1단계 기록 뒤 사용자가 실제 렌더 연결을 요청하여 같은 격리 작업 폴더에서 구현했다. 기준/브랜치는 af0e32e059237e66aecc122496f65a54d3af3347 / codex/owned-remaining-20261210이며 아직 미커밋이다. 원본 장면 선택·실제 어절 전달을 유지하면서 저장 ACK와 서버 canonical 원본/클립/전사 조회, 공통 비율 합본 MP4, 실제 시각의 어절 밑줄·핵심어 ASS/MP4, 진행·취소를 연결했다. Node 로컬 구형 renderer와 기존 SRT/기본 단일 경로는 유지한다.
+
+Agent Skills·Agency AI/API/Frontend/Code Reviewer 및 Council FULL3라운드·별도 의장/추가 합의 확인을 적용했다. 독립 리뷰의 OFF 입력·전사 없는 수동 문구·겹치는 핵심어·짧은 오디오 문제를 수정했다. 최종 Critical/Required0, 기존 Unicode casing Optional1이다. code-simplification은 공통 경로·책임별 helper를 유지하는 NOOP였다.
+
+로컬 UI400·API165·타입/빌드 통과, 최종 AI전체1695통과/기존 Windows taskkill 권한1실패/POSIX1제외다. 동일 기존 테스트 원문을 권한 있는 로컬 환경에서 별도1개 재확인해 통과했으며 전체 녹색 실행으로 바꾸지 않는다. 실제 경기 bytes+고정 전사로 B/A60초 합본·0~30초 어절 강조·자막OFF B/A 합본의 실제 Node공개응답→Python→FFmpeg MP4를 캡처·디코딩했다. 실제 모델호출0이며 ASR/사건탐지 품질 수락이 아니다. 브라우저 다운로드 완료 이벤트가 장시간 중단돼 파일저장 완료만 미확인으로 남겼다. 최종 웹 error/warn0과 정확한 PID·시작시각의 서버 트리 종료/listener0을 확인했다.
+
+20개/1200초 최악 성능·Linux컨테이너·원격 서비스는 미검증이며256MiB는 임시 파일 관측 중단 기준이다. 실제 Gemini·커밋·push·main·배포·클라우드 설정변경0, 배포잠금 없음, 기존 사용자 데이터·키·예산·롤백·README·추천 코어·의존성 보존이다. 승인 전 Git/배포는 진행하지 않는다. [현재 구현/증거/남은 확인](owned-render-integration-20261210.md), [메시지 초안](../tasks/owned-remaining-20261210/commit-proposal.md), 공유 로컬 증거 .cache/owned-remaining-20261210/render-* 및 final-render-verification.json을 인계한다.
+
+### 최신 사용자 재리뷰 및 커밋 준비 — 2026-12-10 KST
+
+이전 구현 중 Required0 판정 이후, 사용자가 새 독립 리뷰를 요청했다. 최신 판정은 Critical0 / Required P2 2 / Optional1, Request changes다. 발화 경계에서 클립 밖 어절만 제거해 문구 대응이 깨지는 문제와 저프레임 합본에서 자막 후 FPS 변환으로 강조가 남는 문제를 재현했으며 아직 수정하지 않았다. 같은 경계 문제를 프런트/API/Python 중복 건수로 세지 않는다. 관련 집중 UI43/API27/Python92통과는 새 반례를 기각하지 않는다. 실제 모델·원격 시험은0이고 리뷰 중 제품 소스/불변391파일은 보존됐다.
+
+현재 사용자의 ‘일단 구현한 기능 커밋할 준비’에 따라 최신 미해결 상태를 포함한 제목/본문과 파일 목록만 준비한다. 스테이징/커밋/push/브랜치 이동/main/배포/추가Gemini는 실행하지 않는다. 로컬kjh와origin/kjh 기록도 서로 달라 승인 후 최신 원격·자동 배포·다른 작업을 재확인해야 하며 덮어쓰거나 강제push하지 않는다. [최신 리뷰](../tasks/owned-remaining-20261210/review-20261210.md), [현재 메시지 초안](../tasks/owned-remaining-20261210/commit-proposal.md)을 따른다. 운영/스테이징·사용자 데이터·기존 롤백은 유지한다.

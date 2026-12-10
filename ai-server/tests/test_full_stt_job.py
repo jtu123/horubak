@@ -149,3 +149,125 @@ def test_old_worker_does_not_publish_after_another_execution_takes_its_lease(eng
     jobs.run_job(store,identity)
     assert jobs.read_window(store,identity,0) is None
     assert jobs.job_status(store,identity)['state']=='running'
+
+
+def timed_segment(words):
+    return {'segmentIndex': 0, 'startSeconds': 300.001, 'endSeconds': 301.001,
+            'text': '실제 어절', 'words': words}
+
+
+def test_optional_words_keep_legacy_segments_valid_and_accept_exact_source_times():
+    legacy = {'segmentIndex': 0, 'startSeconds': 300.001, 'endSeconds': 301.001, 'text': '구형 전사'}
+    jobs.validate_segments([legacy], 300, 600, 0)
+    timed = timed_segment([{'startSeconds': 300.001, 'endSeconds': 301.001, 'text': ' 실제 어절'}])
+    before = copy.deepcopy(timed)
+    jobs.validate_segments([timed], 300, 600, 0)
+    assert timed == before
+
+
+@pytest.mark.parametrize('words', [
+    None, [], {}, 'word',
+    [{'startSeconds': 300, 'endSeconds': 300.5, 'text': '밖'}],
+    [{'startSeconds': 300.2, 'endSeconds': 301.00100000000003, 'text': '밖'}],
+    [{'startSeconds': True, 'endSeconds': 300.5, 'text': 'bool'}],
+    [{'startSeconds': 300.2, 'endSeconds': False, 'text': 'bool'}],
+    [{'startSeconds': float('nan'), 'endSeconds': 300.5, 'text': 'nan'}],
+    [{'startSeconds': 300.2, 'endSeconds': float('inf'), 'text': 'inf'}],
+    [{'startSeconds': 300.3, 'endSeconds': 300.3, 'text': 'zero'}],
+    [{'startSeconds': 300.4, 'endSeconds': 300.3, 'text': 'reverse'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': ''}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': ' \t'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': 'nul\x00'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '가' * 2001}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': 'word', 'extra': True}],
+    [{'startSeconds': 300.4, 'endSeconds': 300.5, 'text': '먼저'},
+     {'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '역순'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': 'many'}] * 257,
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '제어\x01문자'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '제어\x7f문자'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '😀' * 1001}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '\ufeff'}],
+    [{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '\ufeff \ufeff\t\ufeff'}],
+])
+def test_invalid_word_payloads_are_rejected_before_committing_or_reading(words):
+    with pytest.raises(ValueError):
+        jobs.validate_segments([timed_segment(words)], 300, 600, 0)
+
+
+def test_maximum_utf16_word_text_matches_the_typescript_consumer():
+    jobs.validate_segments([timed_segment([
+        {'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '😀' * 1000}])], 300, 600, 0)
+
+
+def test_word_nonemptiness_matches_javascript_trim_for_non_trimmed_text():
+    segment = timed_segment([{'startSeconds': 300.2, 'endSeconds': 300.3, 'text': '\x85'}])
+    jobs.validate_segments([segment], 300, 600, 0)
+    assert segment['words'][0]['text'] == '\x85'
+
+
+def test_old_window_hash_and_payload_stay_unchanged_when_resume_adds_word_aware_windows(engine, monkeypatch):
+    store = MemoryStore(); identity = str(uuid.uuid4()); jobs.create_job(store, identity, source(601))
+    original = jobs.InferenceSession.transcribe
+    def interrupt(self, url, metadata, start, *args):
+        if start == 300:
+            raise JobInterrupted('old worker interrupted')
+        return original(self, url, metadata, start, *args)
+    monkeypatch.setattr(jobs.InferenceSession, 'transcribe', interrupt)
+    assert jobs.run_job(store, identity)['state'] == 'interrupted'
+    checkpoint, _ = store.read_json(jobs.key(identity, 'checkpoint.json'))
+    entry = copy.deepcopy(checkpoint['manifest'][0])
+    old_payload, _ = store.read_json(entry['key'])
+    old_bytes = json.dumps(old_payload, sort_keys=True, ensure_ascii=False).encode()
+    def timed(self, url, metadata, start, end, *args):
+        result = original(self, url, metadata, start, end, *args)
+        result[0]['words'] = [{'startSeconds': start, 'endSeconds': min(start + .5, end), 'text': ' 검증'}]
+        return result
+    monkeypatch.setattr(jobs.InferenceSession, 'transcribe', timed)
+    jobs.resume_job(store, identity)
+    assert jobs.run_job(store, identity)['state'] == 'completed'
+    after, _ = store.read_json(jobs.key(identity, 'checkpoint.json'))
+    assert after['manifest'][0] == entry
+    assert json.dumps(jobs.read_window(store, identity, 0), sort_keys=True, ensure_ascii=False).encode() == old_bytes
+    assert jobs.read_window(store, identity, 300)['segments'][0]['words'] == [
+        {'startSeconds': 300, 'endSeconds': 300.5, 'text': ' 검증'}]
+
+
+def test_word_payload_still_obeys_the_existing_window_byte_limit(engine, monkeypatch):
+    store = MemoryStore(); identity = str(uuid.uuid4()); jobs.create_job(store, identity, source(1))
+    original = jobs.InferenceSession.transcribe
+    def oversized(self, *args):
+        result = original(self, *args)
+        result[0]['words'] = [{'startSeconds': 0, 'endSeconds': .5, 'text': '가' * 2000}] * 256
+        return result
+    monkeypatch.setattr(jobs.InferenceSession, 'transcribe', oversized)
+    assert jobs.run_job(store, identity)['state'] == 'failed'
+    assert jobs.read_window(store, identity, 0) is None
+
+
+def test_invalid_words_do_not_commit_an_otherwise_valid_parent_segment(engine, monkeypatch):
+    store = MemoryStore(); identity = str(uuid.uuid4()); jobs.create_job(store, identity, source(1))
+    original = jobs.InferenceSession.transcribe
+    def invalid(self, *args):
+        result = original(self, *args)
+        result[0]['words'] = [{'startSeconds': 0, 'endSeconds': 1.00000000000001, 'text': ' 밖'}]
+        return result
+    monkeypatch.setattr(jobs.InferenceSession, 'transcribe', invalid)
+    assert jobs.run_job(store, identity)['state'] == 'failed'
+    assert jobs.job_status(store, identity)['segmentCount'] == 0
+    assert jobs.read_window(store, identity, 0) is None
+
+
+def test_read_window_validates_words_even_if_result_hash_and_manifest_agree(engine):
+    store = MemoryStore(); identity = str(uuid.uuid4()); jobs.create_job(store, identity, source(1))
+    jobs.run_job(store, identity)
+    checkpoint, checkpoint_version = store.read_json(jobs.key(identity, 'checkpoint.json'))
+    original = checkpoint['manifest'][0]
+    payload, _ = store.read_json(original['key'])
+    payload['segments'][0]['words'] = [{'startSeconds': 0, 'endSeconds': 2, 'text': ' 밖'}]
+    fingerprint = jobs.digest(payload)
+    chunk_key = jobs.key(identity, f'chunks/0-{fingerprint}.json')
+    store.write_json(chunk_key, payload, expected='0')
+    checkpoint['manifest'][0] = {**original, 'sha256': fingerprint, 'key': chunk_key}
+    store.write_json(jobs.key(identity, 'checkpoint.json'), checkpoint, expected=checkpoint_version)
+    with pytest.raises(ValueError, match='word'):
+        jobs.read_window(store, identity, 0)

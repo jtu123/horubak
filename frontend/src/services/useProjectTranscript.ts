@@ -19,8 +19,9 @@ interface Remote {
   legacy: Utterance[]; configured: boolean | null;
 }
 const message = (error: unknown) => error instanceof Error ? error.message : '전사 작업을 확인하지 못했어요.';
-const utterances = (window: NonNullable<FullTranscriptionWindow['window']>): Utterance[] => window.segments.map(segment => ({
+export const transcriptUtterances = (window: NonNullable<FullTranscriptionWindow['window']>): Utterance[] => window.segments.map(segment => ({
   id: `transcript-${window.jobId}-${segment.segmentIndex}`, start: segment.startSeconds, end: segment.endSeconds, text: segment.text, speaker: '발화',
+  ...(segment.words ? { words: segment.words.map(word => ({ ...word })) } : {}),
 }));
 const initialRemote = (key: string): Remote => ({ key, source: null, upload: null, job: null, legacy: [], configured: null });
 
@@ -168,7 +169,7 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
     if (sourceRef.current?.uploadId !== uploadId && !operationRef.current) setReload(value => value + 1);
   }, []);
   const windowItems = useMemo(() => sample && project ? getProjectTranscript(project)
-    : record?.key === windowKey && record.data.window ? utterances(record.data.window)
+    : record?.key === windowKey && record.data.window ? transcriptUtterances(record.data.window)
       : job ? [] : remote.key === key ? remote.legacy : [], [sample, project, record, windowKey, job?.id, remote.key, remote.legacy, key]);
   const items = useMemo(() => windowItems.slice(page * TRANSCRIPT_PAGE_SIZE, (page + 1) * TRANSCRIPT_PAGE_SIZE), [windowItems, page]);
   const identity = `${key}:${job?.id ?? 'legacy'}:${source?.generation ?? ''}:${job?.sourceSha256 ?? ''}`;
@@ -187,7 +188,7 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
       if (data.job.sourceSha256 !== job.sourceSha256) throw new Error('전사 원본의 지문이 변경됐어요. 다시 검토해 주세요.');
       if (signal.aborted || identityRef.current !== expected) throw new Error('전사가 변경됐어요. 현재 구간으로 다시 확인해 주세요.');
       if (!data.window) throw new Error('전사 구간을 아직 불러오지 못했어요. 다시 요청해 주세요.');
-      results.push(...utterances(data.window));
+      results.push(...transcriptUtterances(data.window));
     }
     return results;
   };

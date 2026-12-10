@@ -83,6 +83,7 @@ contextApplied: value.contextApplied === true,
 layout: value.layout === 'speaker' || value.layout === 'material' || value.layout === 'split' ? value.layout : 'full',
     ...(Object.hasOwn(value, 'aspectRatio') ? { aspectRatio: getOutputProfile(value.aspectRatio).ratio } : {}),
     ...(Object.hasOwn(value, 'showSafeArea') ? { showSafeArea: value.showSafeArea === true } : {}),
+    ...(Object.hasOwn(value, 'subtitleWordHighlight') ? { subtitleWordHighlight: value.subtitleWordHighlight === true } : {}),
   };
 }
 
@@ -145,6 +146,10 @@ export function normalizeProject(value: unknown): Project | null {
 /** Single compatibility path: project.edit always mirrors the selected clip. */
 export function patchProject(project: Project, patch: Partial<Project>, now = new Date().toISOString()): Project {
   let next = normalizeProject({ ...project, ...patch, updatedAt: now })!;
+  if ((['source', 'sourceName', 'duration', 'fileSize', 'sourceUrl', 'sportsSampleId'] as const)
+    .some(key => Object.hasOwn(patch, key) && patch[key] !== project[key])) {
+    next = { ...next, sceneSelection: undefined };
+  }
   if (Object.prototype.hasOwnProperty.call(patch, 'edit') && patch.edit) {
     const active = getActiveClip(next);
     if (active) {
