@@ -397,6 +397,11 @@ class RenderSession:
             filters += f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
         else:
             filters += f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
+        # Normalize assembly frame timestamps before burning time-dependent
+        # ASS subtitles. Otherwise low-FPS source frames are duplicated after
+        # subtitle evaluation and an underline can outlive its word timing.
+        if normalized:
+            filters += ",fps=30,setpts=PTS-STARTPTS"
         if edit.subtitleVisible:
             if edit.captionVersion == 1:
                 name = f"captions-{index:03}.ass"
@@ -413,7 +418,6 @@ class RenderSession:
         audio_map = "[normalized_audio]" if normalized and audio else "0:a:0?"
         arguments += ["-t", str(duration), "-map", "0:v:0", "-map", audio_map, "-sn", "-dn"]
         if normalized:
-            filters += ",fps=30,setpts=PTS-STARTPTS"
             if audio:
                 # A stream may exist in the original but have no samples after
                 # this seek. A finite silent clock keeps EOF/tails renderable;
