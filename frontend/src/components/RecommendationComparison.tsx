@@ -61,7 +61,7 @@ export function RecommendationComparison({ state, currentJob, disabled, onPrevie
             <p className="muted">{candidate.assessment?.rank ? '추천 ' + candidate.assessment.rank + '위' : '미평가'}{candidate.score !== null && candidate.score !== undefined ? ' · ' + candidate.score + '점' : ''}</p>
             <h4>{candidate.title}</h4><p>{candidate.summary}</p>
             <p className="muted">{formatTime(candidate.start)} — {formatTime(candidate.end)}</p>
-            <div className="recommendation-comparison-actions"><button type="button" className="btn secondary" onClick={() => onPreview(candidate)}>근거 살펴보기</button>
+            <div className="recommendation-comparison-actions"><button type="button" className="btn secondary" onClick={() => onPreview(candidate)}>미리보기</button>
               <button type="button" className="btn primary" disabled={disabled} onClick={() => onAdopt(candidate)}>클립 만들기</button></div>
           </div>)}
           {!reference && <p className="muted">게시된 결과를 선택하거나 다른 목적으로 추천을 생성하세요.</p>}

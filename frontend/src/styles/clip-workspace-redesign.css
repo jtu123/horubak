@@ -1,0 +1,88 @@
+/* O07 grid and O18/P14 detail layout. Existing Horubak tools remain available. */
+.opus-workspace .priority-project-hub.collection-project-hub{max-width:none;position:relative}
+.opus-workspace .collection-project-hub .back-link{font-size:12px;margin:0;flex:none}
+.opus-workspace .collection-project-hub .v3-hub-heading{margin:0 0 16px;gap:24px;min-height:36px}
+.opus-workspace .collection-project-hub .opus-hub-source-mini{display:none}
+.opus-workspace .collection-project-hub .hub-source-heading{display:flex;align-items:center;gap:18px;flex:0 1 430px;min-width:0}
+.opus-workspace .collection-project-hub .hub-source-title{min-width:0}
+.opus-workspace .collection-project-hub .v3-hub-heading h1{font-size:14px;line-height:24px;letter-spacing:0;margin:0}
+.opus-workspace .collection-project-hub .v3-eyebrow,.opus-workspace .collection-project-hub .hub-source-title>p{display:none}
+.opus-workspace .collection-project-hub .v3-hub-heading>.candidate-explorer-search{flex:0 1 480px;min-width:180px;width:auto;height:36px;background:var(--card)}
+.opus-workspace .collection-project-hub .v3-hub-heading-actions{flex-direction:row;align-items:center;gap:14px}
+.opus-workspace .collection-project-hub .v3-hub-heading-actions .btn{min-height:32px;font-size:12px}
+.opus-workspace .collection-project-hub>.app-tabs{margin:0 0 22px;padding-bottom:8px}
+.opus-workspace .collection-project-hub>.app-tabs [role=tablist]{min-width:0}
+.opus-workspace .collection-project-hub>.app-tabs [role=tab]{min-height:30px;font-size:12px}
+.opus-workspace .collection-project-hub .hub-result-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.opus-workspace .collection-project-hub .priority-candidate-toolbar{flex:1;min-width:250px;margin:0}
+.opus-workspace .collection-project-hub .priority-candidate-toolbar>h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.opus-workspace .collection-project-hub .priority-candidate-tools{width:100%;gap:8px}
+.opus-workspace .collection-project-hub .priority-candidate-tools>.view-toggle{order:-1;margin-right:auto}
+.opus-workspace .collection-project-hub .hub-result-request{margin:0 0 22px;font-size:13px;color:var(--muted);display:flex;align-items:baseline;gap:10px}
+.opus-workspace .collection-project-hub .hub-sample-note{font-size:12px;color:var(--muted)}
+.opus-workspace .collection-project-hub .candidate-explorer{margin:0;padding:0;border:0;background:none;justify-content:flex-end}
+.opus-workspace .collection-project-hub .candidate-explorer-fields{flex:0 1 auto;justify-content:flex-end}
+.opus-workspace .collection-project-hub .candidate-explorer-search{width:320px;min-width:200px;height:36px;background:var(--card)}
+.opus-workspace .collection-project-hub .candidate-explorer-fields>select{height:34px}
+.opus-workspace .collection-project-hub .hub-filter-menu{position:relative}
+.opus-workspace .collection-project-hub .hub-filter-menu>summary{display:flex;align-items:center;gap:7px;min-height:34px;padding:0 10px;cursor:pointer;list-style:none;font-size:12px}
+.opus-workspace .collection-project-hub .hub-filter-menu>div{position:absolute;right:0;top:calc(100% + 8px);z-index:20;display:grid;gap:10px;padding:12px;border:1px solid var(--border);background:var(--card);border-radius:8px;box-shadow:var(--menu-shadow)}
+.opus-workspace .collection-project-hub .hub-filter-menu select{min-width:140px;max-width:none}
+.opus-workspace .collection-project-hub .hub-candidate-collection,.opus-workspace .collection-project-hub .opus-clips-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(208px,1fr));gap:44px 16px}
+.opus-workspace .collection-project-hub .v3-hub-candidate{position:relative;display:grid;grid-template-columns:1fr auto;align-content:start;gap:10px 8px;border:0;border-radius:0;background:none;overflow:visible;min-width:0}
+.opus-workspace .collection-project-hub .v3-candidate-cover{grid-column:1/-1;grid-row:1;aspect-ratio:1;max-height:none;border-radius:5px;background:var(--soft)}
+.opus-workspace .collection-project-hub .opus-source-poster video,.opus-workspace .collection-project-hub .opus-clip-preview>.poster img,.opus-workspace .collection-project-hub .v3-candidate-cover>.poster img{object-fit:contain}
+.opus-workspace .collection-project-hub .opus-source-poster:has(video.is-ready)>.opus-source-placeholder{visibility:hidden}
+.opus-workspace .collection-project-hub .v3-cover-play{width:48px;height:48px;background:#fff;color:#161616;box-shadow:none;opacity:0;transition:opacity 120ms ease-out}
+.opus-workspace .collection-project-hub .v3-candidate-cover:focus-visible .v3-cover-play{opacity:1}
+.opus-workspace .collection-project-hub .v3-cover-duration{right:8px;bottom:8px}
+.opus-workspace .collection-project-hub .v3-cover-index{left:auto;right:8px;top:8px;font-size:11px}
+.opus-workspace .collection-project-hub .v3-hub-candidate-body{display:contents;padding:0}
+.opus-workspace .collection-project-hub .v3-hub-candidate-body h3{grid-column:1/-1;grid-row:3;margin:0;font-size:14px;line-height:22px;font-weight:550;min-height:0}
+.opus-workspace .collection-project-hub .v3-hub-candidate-body h3 button{background:none;border:0;color:var(--text);padding:0;text-align:left;font:inherit;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.opus-workspace .collection-project-hub .candidate-card-selection{position:absolute;grid-column:1;grid-row:1;left:8px;right:auto;top:8px;width:auto;z-index:2;margin:0;padding:3px;background:var(--card);border-radius:4px;display:flex}
+.opus-workspace .collection-project-hub .candidate-card-selection input{width:15px;height:15px;accent-color:var(--accent);margin:0}
+.opus-workspace .collection-project-hub .v3-candidate-meta{display:none}
+.opus-workspace .collection-project-hub .hub-assessment{grid-column:1;grid-row:2;margin:0;display:flex;align-items:baseline;gap:3px;min-height:0;color:var(--green)}
+.opus-workspace .collection-project-hub .hub-assessment b{font-size:23px;font-weight:650}
+.opus-workspace .collection-project-hub .hub-assessment small{font-size:11px}
+.opus-workspace .collection-project-hub .v3-hub-candidate-body>.field-error{grid-column:1/-1;font-size:12px;line-height:19px;margin:0;display:block;min-height:0}
+.opus-workspace .collection-project-hub .v3-hub-candidate>.v3-candidate-actions{grid-column:2;grid-row:2;display:flex;align-items:center;gap:10px;padding:0;margin:0;border:0}
+.opus-workspace .collection-project-hub .v3-candidate-actions>.btn{flex:none;min-height:28px;width:30px;height:28px;padding:0;background:none;color:var(--text);border:0;box-shadow:none}
+.opus-workspace .collection-project-hub .hub-candidate-menu{position:relative;font-size:12px}
+.opus-workspace .collection-project-hub .hub-candidate-menu>summary{display:grid;place-items:center;cursor:pointer;list-style:none;width:30px;height:28px}
+.opus-workspace .collection-project-hub .hub-candidate-menu>div{position:absolute;z-index:25;right:0;top:calc(100% + 4px);min-width:140px;padding:5px;border:1px solid var(--border);background:var(--card);border-radius:7px;box-shadow:var(--menu-shadow)}
+.opus-workspace .collection-project-hub .hub-candidate-menu button{background:none;border:0;color:var(--text);text-align:left;padding:8px 12px;width:100%;font:inherit}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list{grid-template-columns:1fr;gap:80px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-hub-candidate{display:grid;grid-template-columns:220px minmax(300px,385px) 144px;gap:0 10px;width:max-content;max-width:100%;margin:0 auto;padding:0;border:0;background:none}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-candidate-cover{grid-column:1;grid-row:1;aspect-ratio:9/16;width:220px;border-radius:5px 0 0 5px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-hub-candidate-body{grid-column:2;grid-row:1;display:flex;flex-direction:column;height:391px;overflow:auto;min-width:0;padding:18px 16px;border:1px solid var(--border);border-left:0;border-radius:0 5px 5px 0;margin-left:-10px;background:var(--card)}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-hub-candidate-body h3{font-size:14px;line-height:22px;flex-shrink:0}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-hub-candidate-body>p:not(.field-error){display:block;overflow:visible;min-height:0;margin:14px 0 0;font-size:13px;line-height:21px;flex-shrink:0}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .hub-analysis-label{font-size:11px!important;color:var(--muted);margin-top:24px!important}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .hub-assessment{position:absolute;left:-70px;top:0}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-candidate-actions{grid-column:3;grid-row:1;display:flex;align-items:flex-start;flex-direction:column;gap:8px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .v3-candidate-actions>.btn{width:auto;min-width:110px;padding:0 10px;min-height:34px;height:auto;background:var(--soft);border:1px solid var(--border);font-size:12px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .candidate-evidence{margin-top:14px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .candidate-evidence .v3-evidence-row{padding:8px 0;margin:0;border:0;border-radius:0;background:none;font-size:12px}
+.opus-workspace .collection-project-hub .hub-candidate-collection.is-list .candidate-evidence .v3-evidence-row p{font-size:13px;line-height:20px}
+.opus-workspace .collection-project-hub .opus-clips-toolbar{margin-bottom:24px}
+.opus-workspace .collection-project-hub .opus-saved-clip-status{margin:0 0 20px;font-size:12px}
+.opus-workspace .collection-project-hub .opus-clip-card{border:0;background:none;border-radius:0;padding:0;overflow:visible}
+.opus-workspace .collection-project-hub .opus-clip-cover{aspect-ratio:1;max-height:none;border-radius:5px}
+.opus-workspace .collection-project-hub .opus-clip-info{padding:10px 0 0}
+.opus-workspace .collection-project-hub .opus-clip-info h3{font-size:14px;line-height:22px}
+.opus-workspace .collection-project-hub .opus-clip-info>p,.opus-workspace .collection-project-hub .opus-clip-card-status{font-size:11px;line-height:18px;margin:4px 0}
+.opus-workspace .collection-project-hub .opus-clip-card-actions{padding:8px 0 0;gap:5px;flex-wrap:wrap;margin:0}
+.opus-workspace .collection-project-hub .opus-clip-card-actions>.icon-button{width:25px;height:28px}
+.opus-workspace .collection-project-hub .opus-clip-card-actions>.btn{min-height:28px;padding:0 8px;font-size:12px;margin-left:auto}
+.opus-workspace .collection-project-hub .hub-clip-export{display:flex;align-items:center;gap:4px;font-size:12px}
+.opus-workspace .collection-project-hub .opus-clip-card.is-selected{padding:0;margin:0;background:none;border:0;outline:2px solid var(--focus);outline-offset:5px}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list{grid-template-columns:1fr;gap:60px;border:0}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list .opus-clip-card{display:grid;grid-template-columns:220px minmax(300px,385px) 160px;gap:0 10px;width:max-content;max-width:100%;margin:auto;padding:0;border:0;background:none;border-radius:0;align-items:start}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list .opus-clip-cover{width:220px;height:auto;aspect-ratio:9/16;border-radius:5px 0 0 5px}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list .opus-clip-info{padding:20px 16px;min-height:391px;background:var(--card);border:1px solid var(--border);border-left:0;border-radius:0 5px 5px 0;margin-left:-10px}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list .opus-clip-card-actions{padding:0;display:flex;align-items:flex-start;flex-direction:column;gap:8px}
+.opus-workspace .collection-project-hub .opus-clips-grid.is-list .opus-clip-card-actions>.btn{margin:0}
+@media(hover:hover) and (pointer:fine){.opus-workspace .collection-project-hub .v3-candidate-cover:hover .v3-cover-play{opacity:1}.opus-workspace .collection-project-hub .hub-candidate-menu button:hover{background:var(--soft)}}
+@media(prefers-reduced-motion:reduce){.opus-workspace .collection-project-hub .v3-cover-play{transition:none}}

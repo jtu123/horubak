@@ -1,0 +1,9 @@
+/* Existing output actions, ordered around the primary video download. */
+.opus-workspace .opus-results.opus-results-priority .v3-output-heading{align-items:center;margin-bottom:16px}
+.opus-workspace .opus-results.opus-results-priority .opus-primary-output{margin-top:16px}
+.opus-workspace .opus-results.opus-results-priority .opus-mp4-download{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border-radius:7px;font-size:13px}
+.opus-workspace .opus-results.opus-results-priority .opus-mp4-download:disabled{opacity:.62;cursor:default}
+.opus-workspace .opus-results.opus-results-priority .opus-output-status{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:19px}
+.opus-workspace .opus-results.opus-results-priority .opus-output-cancel{margin-top:10px}
+.opus-workspace .opus-results.opus-results-priority .result-facts{padding:16px 0;margin:16px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);gap:8px}
+.opus-workspace .opus-results.opus-results-priority .result-actions{margin-top:0;padding-top:16px;flex-wrap:wrap}

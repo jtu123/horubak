@@ -1,0 +1,43 @@
+/* P26/P27/P28: actual supported actions, anchored export menu and output dialog. */
+.opus-workspace .opus-editor.reference-editor .editor-export-menu{position:relative;flex:none;z-index:35}
+.opus-workspace .opus-editor.reference-editor .editor-export-trigger{display:inline-flex;align-items:center;gap:10px;min-height:36px;padding:0 18px;border-radius:5px;font-size:13px;white-space:nowrap}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover{position:absolute;right:0;top:calc(100% + 8px);width:292px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 80px);overflow:auto;overscroll-behavior:contain;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--raised);color:var(--text);box-shadow:var(--menu-shadow)}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover[hidden]{display:none!important}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover-heading{display:flex;align-items:center;margin:0 0 12px}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover-heading h2{font-size:13px;font-weight:550;line-height:20px;margin:0}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover-heading a{display:flex;align-items:center;gap:7px;color:inherit}
+.clip-export-source-preview{height:132px;display:flex;align-items:center;justify-content:center;background:#09090b;overflow:hidden;border-radius:7px}
+.clip-export-source-preview>div{height:100%;max-width:100%;overflow:hidden}
+.clip-export-source-preview .opus-source-poster,.clip-export-source-preview .poster{height:100%;width:100%;position:relative;overflow:hidden}
+.clip-export-source-preview .opus-source-poster video,.clip-export-source-preview .poster img{height:100%;width:100%;object-fit:contain}
+.clip-export-source-preview .opus-source-poster video{position:absolute;inset:0}
+.clip-export-source-preview .opus-source-placeholder{font-size:10px;display:grid;place-content:center;gap:6px;height:100%;color:#b7b7bf;text-align:center}
+.clip-export-source-preview .opus-source-placeholder svg{margin:auto}
+.clip-export-source-preview .opus-source-poster:has(video.is-ready)>.opus-source-placeholder{visibility:hidden}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions{display:grid;margin-top:8px}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions>button{display:flex;align-items:center;gap:12px;width:100%;padding:10px 2px;min-height:54px;text-align:left;border:0;border-radius:6px;background:transparent;color:var(--text);font:inherit}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions>button:disabled{opacity:.5;cursor:default}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions>button>svg{flex:none}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions>button>span{display:flex;flex-direction:column;min-width:0;gap:2px}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions b{font-size:13px;line-height:19px;font-weight:550}
+.opus-workspace .opus-editor.reference-editor .editor-export-actions small{font-size:11px;line-height:17px;font-weight:400;color:var(--muted);white-space:normal;overflow-wrap:anywhere}
+.opus-workspace .opus-editor.reference-editor .editor-export-status{font-size:11px;line-height:18px;margin-top:8px;color:var(--muted)}
+.opus-workspace .opus-editor.reference-editor .editor-export-status p{margin:0}
+.opus-workspace .opus-editor.reference-editor .editor-export-status[data-state="failed"]{color:var(--danger)}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover>.field-error{font-size:11px;line-height:18px;margin:8px 0 0}
+.opus-workspace .opus-editor.reference-editor .editor-export-popover .text-link{font-size:11px;margin-top:6px}
+.clip-export-progress{width:min(528px,calc(100vw - 48px));max-height:calc(100dvh - 48px);overflow:auto;min-height:330px;padding:24px;border:1px solid var(--border);border-radius:14px;background:var(--card);color:var(--text);box-shadow:var(--menu-shadow);margin:auto}
+.clip-export-progress::backdrop{background:rgb(0 0 0 / 55%)}
+.clip-export-progress:not([open]){display:none}
+.clip-export-progress-preview{height:136px;overflow:hidden;opacity:.5;filter:blur(2px);pointer-events:none}
+.clip-export-progress-preview .clip-export-source-preview{height:136px;background:var(--card)}
+.clip-export-progress-copy{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px;text-align:center}
+.clip-export-progress-copy h2{font-size:17px;font-weight:550;line-height:24px;margin:0}
+.clip-export-progress-copy p{font-size:12px;line-height:20px;color:var(--muted);margin:0;overflow-wrap:anywhere}
+.clip-export-progress-copy progress{width:100%;height:4px;accent-color:var(--accent);margin:8px 0}
+.clip-export-progress-copy[data-state="completed"]>svg{color:var(--green)}
+.clip-export-progress-copy[data-state="failed"]>svg{color:var(--danger)}
+.clip-export-progress-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:24px}
+.clip-export-progress-actions .btn{font-size:12px;min-height:34px}
+@media(hover:hover) and (pointer:fine){.opus-workspace .opus-editor.reference-editor .editor-export-actions>button:not(:disabled):hover{background:var(--soft)}.opus-workspace .opus-editor.reference-editor .editor-export-popover-heading a:hover{text-decoration:underline}}
+@media(prefers-reduced-motion:reduce){.editor-export-menu button,.clip-export-progress button{transition:none}}

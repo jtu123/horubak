@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { FileVideo, Link2, Maximize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { Poster } from './Poster';
 import { SubtitleText } from './SubtitleText';
@@ -61,9 +62,11 @@ export function SourceReconnect({ project }: { project: Project }) {
   }} /></div>;
 }
 
-export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion, words, cropPlan, cropIssue, informationAnalysis }: {
+export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion, words, cropPlan, cropIssue, informationAnalysis, controlsTarget }: {
   project: Project; edit: EditState; time: number; playing: boolean;
-  onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string; words?: TranscriptWord[]; cropPlan?: CropPlan | null; cropIssue?: string | null; informationAnalysis?: InformationAnalysis | null;
+  onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string; words?: TranscriptWord[];
+  cropPlan?: CropPlan | null; cropIssue?: string | null; informationAnalysis?: InformationAnalysis | null;
+  controlsTarget?: HTMLElement | null;
 }) {
   const { videos } = useWorkspace();
   const video = useRef<HTMLVideoElement>(null);
@@ -165,6 +168,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   }, [stillSample, playing, time, edit.start, edit.end, onTime]);
   useEffect(() => { setError(false); }, [url]);
   useEffect(() => { if (invalidBounds) onPlaying(false); }, [invalidBounds, onPlaying]);
+  const playbackControls = <div className="player-controls"><button className="icon-button" aria-label="구간 처음으로" onClick={() => { onTime(edit.start); if (video.current) video.current.currentTime = edit.start; }}><RotateCcw size={16} /></button><button className="play-button" aria-label={playing ? '일시 정지' : '미리보기 재생'} disabled={(!url && !stillSample) || mediaError || invalidBounds} onClick={togglePlayback}>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><span className="player-time">{formatTime(Math.max(0, time - edit.start))}<span> / {formatTime(Math.max(0, edit.end - edit.start))}</span></span><button className="icon-button" disabled={!canMute} aria-label={match ? '무음 경기 영상' : muted ? '음소거 해제' : '음소거'} aria-pressed={!!match || muted} onClick={() => setMuted(value => !value)}>{match || muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button className="icon-button" aria-label="미리보기 전체 화면" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void frame.current?.requestFullscreen().catch(() => {}); }}><Maximize2 size={16} /></button></div>;
   return <div className="preview-player">
     <div className="preview-stage"><div className={'portrait-frame output-frame layout-' + previewLayout + (previewLayout === 'full' ? ' full-frame' : '') + (usableInformation ? ' layout-information' : '')} data-aspect-ratio={profile.ratio} style={{ width: 'min(100%, calc(var(--output-frame-height) * ' + profile.width / profile.height + '))', height: 'auto', maxHeight: 'none', aspectRatio: profile.cssRatio }} ref={frame}>
       <div className={'preview-source' + (usableInformation ? ' information-source' : '')} style={automatic ? undefined : { transform: 'scale(' + edit.scale + ')', transformOrigin: edit.cropX + '% ' + edit.cropY + '%' }}>
@@ -207,6 +211,6 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
     {automatic && cropIssue && <p className="settings-note" role="status">{cropIssue} 원본 전체를 표시하고 있습니다.</p>}
     {informationReason && <p className="settings-note" role="status">{informationReason}</p>}
     {pendingLayout && <p className="settings-note" role="status">저장된 자료·분할 화면 설정은 유지됩니다. 구성 준비 중으로 원본 전체로 미리보기합니다.</p>}
-    <div className="player-controls"><button className="icon-button" aria-label="구간 처음으로" onClick={() => { onTime(edit.start); if (video.current) video.current.currentTime = edit.start; }}><RotateCcw size={16} /></button><button className="play-button" aria-label={playing ? '일시 정지' : '미리보기 재생'} disabled={(!url && !stillSample) || mediaError || invalidBounds} onClick={togglePlayback}>{playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button><span className="player-time">{formatTime(Math.max(0, time - edit.start))}<span> / {formatTime(Math.max(0, edit.end - edit.start))}</span></span><button className="icon-button" disabled={!canMute} aria-label={match ? '무음 경기 영상' : muted ? '음소거 해제' : '음소거'} aria-pressed={!!match || muted} onClick={() => setMuted(value => !value)}>{match || muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</button><button className="icon-button" aria-label="미리보기 전체 화면" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void frame.current?.requestFullscreen().catch(() => {}); }}><Maximize2 size={16} /></button></div>
+    {controlsTarget ? createPortal(playbackControls, controlsTarget) : playbackControls}
   </div>;
 }

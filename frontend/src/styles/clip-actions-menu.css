@@ -1,0 +1,48 @@
+.hub-clip-menu-popover {
+  position: fixed;
+  z-index: 150;
+  width: 188px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+}
+.hub-clip-menu-popover > button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 400 13px/20px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+.hub-clip-menu-popover > button > svg { flex-shrink: 0; }
+.hub-clip-menu-popover > button.is-danger {
+  margin-top: 4px;
+  color: var(--danger);
+}
+.hub-clip-menu-popover > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  background: var(--soft);
+}
+.hub-clip-menu-popover > button:active { background: var(--soft); }
+@media (hover: hover) and (pointer: fine) {
+  .hub-clip-menu-popover > button { transition: background-color 100ms ease; }
+  .hub-clip-menu-popover > button:hover { background: var(--soft); }
+  .hub-clip-menu-popover > button.is-danger:hover { background: var(--danger-soft); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-clip-menu-popover > button { transition: none; }
+}

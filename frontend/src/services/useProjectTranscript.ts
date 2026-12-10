@@ -203,3 +203,5 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
     reload: () => setReload(value => value + 1),
   };
 }
+
+export type ProjectTranscriptState = ReturnType<typeof useProjectTranscript>;

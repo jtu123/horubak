@@ -16,8 +16,9 @@ interface SelectedFile { key: string; file: File; url: string }
 const failure = (error: unknown) => error instanceof Error ? error.message : '전체 추적 정보를 확인하지 못했어요.';
 const JOB_LABELS = { queued: '분석 대기', running: '전체 영상 추적 중', cancelling: '분석 중단 중', cancelled: '분석 중단됨', interrupted: '실행이 중단됐어요', failed: '분석 실패', completed: '전체 영상 추적 완료' };
 
-export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady, onTrackingChange, onSelectionChange }: {
-  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void; onTrackingChange?: () => void; onSelectionChange?: () => void;
+export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady, onTrackingChange, onSelectionChange, presentation = 'panel' }: {
+  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void;
+  onTrackingChange?: () => void; onSelectionChange?: () => void; presentation?: 'panel' | 'dialog';
 }) {
   const key = sourceUploadKey(ownerId, project);
   const active = useRef(key); active.current = key;
@@ -173,7 +174,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
     setTime(next); setWindowStart(trackingWindowStart(next, duration, job?.chunkSeconds));
   };
 
-  return <section className="tracking-panel" aria-label="주요 피사체 추적">
+  const controls = <>
     <div className="control-title"><h3>주요 피사체 추적</h3><span className="tiny-tag">원본 전체</span></div>
     <p className="tracking-help">처음부터 끝까지 대상을 추적하고, 재생 위치에 맞춰 관측 결과를 보여줍니다.</p>
     {!enabled && <p className="tracking-note">로그인 후 전체 추적과 결과 저장을 사용할 수 있어요.</p>}
@@ -203,6 +204,8 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
       {resumableTrackingJob(job) && <button type="button" className="btn primary full" disabled={busy} onClick={() => void changeJob('resume')}>저장된 지점부터 재개</button>}
     </div>}
     {error && <p className="field-error" role="alert">{error}</p>}{notice && <p className="tracking-note" role="status">{notice}</p>}
+  </>;
+  const canvas = <>
     <div className="tracking-viewport" ref={viewport}>
       {playback ? <video ref={video} src={playback} controls muted playsInline preload="metadata" aria-label="피사체 추적 원본 전체 보기"
         onLoadedMetadata={event => { const element = event.currentTarget; element.currentTime = Math.min(time, Math.max(0, element.duration - .001)); setDimensions(old => ({ ...old, videoWidth: element.videoWidth, videoHeight: element.videoHeight })); }}
@@ -214,6 +217,8 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
     {source && <div className="tracking-window-nav"><button type="button" className="icon-button" aria-label="이전 추적 구간" disabled={windowStart <= 0} onClick={() => seek(Math.max(0, windowStart - (job?.chunkSeconds ?? 60)))}><ChevronLeft size={15} /></button>
       <label>확인 위치(초)<input type="number" min="0" max={source.duration} step="1" aria-label="피사체 결과 확인 초" value={Math.round(time)} onChange={event => seek(Number(event.target.value))} /></label>
       <button type="button" className="icon-button" aria-label="다음 추적 구간" disabled={windowStart + (job?.chunkSeconds ?? 60) >= source.duration} onClick={() => seek(windowStart + (job?.chunkSeconds ?? 60))}><ChevronRight size={15} /></button></div>}
+  </>;
+  const scenes = <>
     {windowLoading && <p className="tracking-help" role="status">현재 위치의 추적 결과를 불러오는 중…</p>}
     {job && !windowLoading && !result && <p className="tracking-help">이 위치의 결과가 아직 없어요. 처리된 위치의 결과는 분석 중에도 확인할 수 있습니다.</p>}
     {verified && result && <>
@@ -232,5 +237,12 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
       {result.warnings.length > 0 && <details className="tracking-warnings"><summary>분석 안내 {result.warnings.length}개</summary><ul>{result.warnings.map((warning, index) => <li key={index}>{warning.message}</li>)}</ul></details>}
       <p className="tracking-help">가림·작은 대상·빠른 움직임은 놓칠 수 있어요. 관측 공백에는 상자를 표시하지 않습니다. 선택은 자동 저장됩니다. 구도 탭에서 자동 구도를 켜면 저장한 대상을 사용해요.</p>
     </>}
+  </>;
+  return <section className="tracking-panel" aria-label="주요 피사체 추적">
+    {presentation === 'dialog' ? <>
+      <div className="tracking-dialog-controls">{controls}</div>
+      <div className="tracking-dialog-canvas">{canvas}</div>
+      <div className="tracking-dialog-scenes">{scenes}</div>
+    </> : <>{controls}{canvas}{scenes}</>}
   </section>;
 }

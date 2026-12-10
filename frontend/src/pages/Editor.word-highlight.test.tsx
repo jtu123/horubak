@@ -10,8 +10,10 @@ vi.mock('../services/api', async importOriginal => ({ ...await importOriginal<ty
 vi.mock('../store', () => ({ useWorkspace: () => ({ projects: [project], notify: vi.fn(), videos: {}, storageError: false,
   createClip: vi.fn(), selectClip: vi.fn(), updateClip: vi.fn(), updateProject: vi.fn(), serverAuth: true, user: { id: 'owner', guest: false }, syncStatus: 'saved' }) }));
 vi.mock('../services/useMediaConfig', () => ({ useMediaConfig: () => ({ config: supported ? config : null, error: '' }) }));
-vi.mock('../services/useProjectTranscript', () => ({ useProjectTranscript: () => ({ source: null, job: completed ? { state: 'completed' } : null,
-  items, windowItems: items, identity: 'fixed', loading: false, analyzing: false, error: '', contextReady: true }) }));
+vi.mock('../services/useProjectTranscript', () => ({ useProjectTranscript: () => ({ source: null, job: completed ? {
+  state: 'completed', processedSeconds: 120, duration: 120, completedChunks: 1, totalChunks: 1, segmentCount: items.length,
+} : null, items, windowItems: items, windowStart: 0, operation: null, supported: true, configured: true,
+  identity: 'fixed', loading: false, analyzing: false, error: '', contextReady: true }) }));
 vi.mock('../services/usePlaybackTranscript', () => ({ usePlaybackTranscript: () => ({ items, error: '' }) }));
 vi.mock('../components/VideoPreview', () => ({ VideoPreview: () => <div>원본 미리보기</div>, SourceReconnect: () => null }));
 

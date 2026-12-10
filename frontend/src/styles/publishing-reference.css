@@ -1,0 +1,40 @@
+/* O10 calendar / O11 account dialog structure, retaining HoRuBak's supported controls. */
+.opus-workspace .publishing-reference .publishing-heading{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:16px}
+.opus-workspace .publishing-reference .publishing-title-actions,.opus-workspace .publishing-reference .publishing-header-tools{display:flex;align-items:center;gap:16px;min-width:0}
+.opus-workspace .publishing-reference .publishing-heading h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.5px;white-space:nowrap}
+.opus-workspace .publishing-reference .publishing-heading .btn{min-height:34px;padding:0 14px;gap:7px;font-size:12px;border-radius:6px;white-space:nowrap}
+.opus-workspace .publishing-reference .publishing-header-tools{gap:20px}
+.opus-workspace .publishing-reference .publishing-connection-note{margin:0 0 16px;font-size:12px;line-height:20px;color:var(--muted)}
+.opus-workspace .publishing-reference .utility-calendar-toolbar{justify-content:flex-start;min-height:36px;margin-bottom:16px}
+.opus-workspace .publishing-reference .utility-calendar-toolbar>.app-tabs{width:auto;flex:none}
+.opus-workspace .publishing-reference .app-tabs [role="tablist"]{gap:4px}
+.opus-workspace .publishing-reference .app-tabs [role="tab"]{min-height:32px;padding:6px 16px;font-size:12px;border-radius:5px}
+.opus-workspace .publishing-reference .publishing-calendar-surface{overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--card)}
+.opus-workspace .publishing-reference .utility-calendar-navigation{min-height:56px;margin:0;padding:8px 16px;border-bottom:1px solid var(--border)}
+.opus-workspace .publishing-reference .utility-calendar-month{gap:16px}
+.opus-workspace .publishing-reference .utility-calendar-month h2{min-width:120px;font-size:15px;font-weight:550;line-height:22px}
+.opus-workspace .publishing-reference .utility-calendar-month .icon-button{width:28px;min-height:28px;height:28px;border:0;background:transparent;color:var(--muted)}
+.opus-workspace .publishing-reference .utility-calendar-navigation>.btn{right:16px;min-height:30px;border-radius:5px;font-size:12px}
+.opus-workspace .publishing-reference .utility-calendar-wrap{border:0;border-radius:0;background:transparent}
+.opus-workspace .publishing-reference .utility-calendar th{height:34px;padding:7px 12px;background:var(--card);font-size:12px;font-weight:500;color:var(--muted)}
+.opus-workspace .publishing-reference .utility-calendar td{height:92px;padding:10px 12px}
+.opus-workspace .publishing-reference .utility-calendar time{position:relative;display:inline-flex;align-items:center;justify-content:flex-start;width:auto;min-width:20px;height:22px;border-radius:0;font-size:12px;line-height:22px}
+.opus-workspace .publishing-reference .utility-calendar time[aria-current="date"]{gap:6px;background:transparent;color:var(--text);font-weight:700}
+.opus-workspace .publishing-reference .utility-calendar time[aria-current="date"]::before{content:"";display:block;width:5px;height:5px;border-radius:50%;background:currentColor}
+.opus-workspace .publishing-reference .utility-footnote{font-size:11px;line-height:18px;margin-top:14px}
+.opus-workspace .publishing-reference .utility-table-wrap{border-radius:8px}
+.opus-workspace .publishing-reference .utility-panel-heading{margin:0 0 8px;min-height:36px}
+.opus-workspace .publishing-reference .utility-panel-heading h2{font-size:14px;font-weight:550}
+.opus-workspace .publishing-reference .modal{width:450px;max-width:calc(100vw - 48px);padding:0;border-radius:12px;background:var(--raised);color:var(--text);translate:none;transition:none}
+.opus-workspace .publishing-reference .modal::backdrop{background:rgb(0 0 0 / 55%);backdrop-filter:none}
+.opus-workspace .publishing-reference .modal-inner{padding:24px}
+.opus-workspace .publishing-reference .modal-heading{gap:16px;margin:0 0 20px}
+.opus-workspace .publishing-reference .modal-heading h2{font-size:18px;line-height:26px;font-weight:550;letter-spacing:-.3px}
+.opus-workspace .publishing-reference .modal-heading .icon-button{width:28px;height:28px;min-height:28px;border:0;border-radius:5px;background:transparent;color:var(--muted)}
+.opus-workspace .publishing-reference .publishing-channels{border-block:1px solid var(--border)}
+.opus-workspace .publishing-reference .utility-channel-row{min-height:58px;padding:14px 0;font-size:13px}
+.opus-workspace .publishing-reference .utility-channel-row:first-child{border-top:0}
+.opus-workspace .publishing-reference .utility-channel-row .tiny-tag{font-size:11px;background:var(--soft);color:var(--muted)}
+.opus-workspace .publishing-reference .modal .utility-footnote{margin-top:20px;line-height:19px;font-size:12px}
+@media(hover:hover) and (pointer:fine){.opus-workspace .publishing-reference .utility-calendar-month .icon-button:hover,.opus-workspace .publishing-reference .modal-heading .icon-button:hover{background:var(--soft);color:var(--text)}}
+@media(prefers-reduced-motion:reduce){.opus-workspace .publishing-reference button,.opus-workspace .publishing-reference a,.opus-workspace .publishing-reference .modal{transition:none}}

@@ -1,0 +1,28 @@
+/* Common workspace finish only; OpusClip's internal team UI was not observed. */
+.opus-workspace .team-reference>.utility-heading{min-height:36px;margin-bottom:16px}
+.opus-workspace .team-reference>.utility-heading h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.5px}
+.opus-workspace .team-reference .utility-heading-actions .btn{min-height:36px;padding:0 16px;border-radius:6px;font-size:12px}
+.opus-workspace .team-reference>.utility-status-note{gap:8px;margin:0 0 24px;padding:0;border:0;border-radius:0;background:transparent;font-size:12px;line-height:20px}
+.opus-workspace .team-reference>.utility-panel-heading{min-height:36px;margin-bottom:8px}
+.opus-workspace .team-reference .utility-panel-heading h2{font-size:14px;line-height:20px;font-weight:550}
+.opus-workspace .team-reference .utility-table-wrap{border-radius:8px}
+.opus-workspace .team-reference .utility-table{table-layout:fixed}
+.opus-workspace .team-reference .utility-table th:nth-child(1){width:44%}
+.opus-workspace .team-reference .utility-table th:nth-child(2){width:18%}
+.opus-workspace .team-reference .utility-table th:nth-child(3){width:22%}
+.opus-workspace .team-reference .utility-table th:nth-child(4){width:16%}
+.opus-workspace .team-reference .utility-table th{padding:11px 20px;font-size:12px;line-height:18px}
+.opus-workspace .team-reference .utility-table td{padding:18px 20px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.opus-workspace .team-reference .utility-table td:last-child{width:auto}
+.opus-workspace .team-reference .utility-member{gap:12px;min-width:0}
+.opus-workspace .team-reference .utility-member-avatar{width:32px;height:32px;border-radius:50%;font-size:12px}
+.opus-workspace .team-reference .utility-member>span:last-child{min-width:0;overflow-wrap:anywhere}
+.opus-workspace .team-reference .utility-member b{font-weight:550;line-height:20px}
+.opus-workspace .team-reference .utility-member small{margin-top:2px;font-size:12px;line-height:18px}
+.opus-workspace .team-reference .utility-member b small{margin-top:0;margin-left:6px;font-size:11px}
+.opus-workspace .team-reference .utility-state-active{gap:6px;font-size:12px}
+.opus-workspace .team-reference .utility-divided-section{gap:24px;margin-top:24px;padding:24px 0}
+.opus-workspace .team-reference .utility-divided-section h2{font-size:14px;line-height:20px;font-weight:550}
+.opus-workspace .team-reference .utility-divided-section p{margin-top:6px;font-size:12px;line-height:20px}
+.opus-workspace .team-reference .utility-divided-section .btn{min-height:34px;padding:0 14px;border-radius:6px;font-size:12px;white-space:nowrap}
+@media(prefers-reduced-motion:reduce){.opus-workspace .team-reference button,.opus-workspace .team-reference a{transition:none}}

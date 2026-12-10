@@ -1,0 +1,24 @@
+/* Source filmstrip and existing trim controls, following observed P17/P25. */
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content{min-width:0}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content>.timeline-ruler{height:24px;padding:0 0 6px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-text-lane{position:relative;height:30px;margin:12px 0 8px;overflow:hidden}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-text-lane>div{position:absolute;top:0;bottom:0;min-width:1px;display:flex;align-items:center;gap:8px;padding:0 10px;overflow:hidden;border-radius:5px;background:var(--accent-soft);color:var(--text);font-size:12px;line-height:18px}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-text-lane>div>span:first-child{flex:none;font-size:14px}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-text-lane>div>span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content>.opus-trim-track{height:82px;margin-top:12px;border:0;border-radius:5px;background:var(--soft);isolation:isolate}
+.opus-workspace .opus-editor.reference-editor .reference-source-filmstrip{position:absolute;inset:0;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:1px;border-radius:5px;overflow:hidden;pointer-events:none}
+.opus-workspace .opus-editor.reference-editor .reference-source-filmstrip>span{position:relative;min-width:0;height:100%;background:var(--soft);overflow:hidden}
+.opus-workspace .opus-editor.reference-editor .reference-source-filmstrip video{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;pointer-events:none}
+.opus-workspace .opus-editor.reference-editor .reference-source-filmstrip video.is-ready{opacity:1}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content .v3-interval-selection{top:0;bottom:0;border:2px solid var(--text);border-radius:5px;background:transparent;z-index:1}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content .v3-interval-selection>span{align-self:flex-start;margin:3px 5px;padding:0 5px;max-width:calc(100% - 10px);border-radius:3px;background:var(--card);color:var(--text);font-size:10px;line-height:17px}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content .v3-playhead{top:-10px;bottom:-10px;background:var(--text);z-index:3}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content .v3-playhead:before{content:"";position:absolute;left:-4px;top:-2px;width:10px;height:10px;border-radius:50%;background:var(--text)}
+.opus-workspace .opus-editor.reference-editor .reference-timeline-content .opus-trim-handle{top:0;bottom:0;width:12px;background:var(--text);color:var(--card);border-color:var(--text);border-radius:4px;z-index:5}
+.opus-workspace .opus-editor.reference-editor .v3-timeline[data-collapsed="true"] .reference-timeline-text-lane,
+.opus-workspace .opus-editor.reference-editor .v3-timeline.is-collapsed .reference-timeline-text-lane{display:none}
+.opus-workspace .opus-editor.reference-editor .v3-timeline[data-collapsed="true"] .reference-timeline-content>.opus-trim-track,
+.opus-workspace .opus-editor.reference-editor .v3-timeline.is-collapsed .reference-timeline-content>.opus-trim-track{height:46px;margin-top:2px}
+.opus-workspace .opus-editor.reference-editor .v3-timeline[data-collapsed="true"] .reference-timeline-content .v3-interval-selection>span,
+.opus-workspace .opus-editor.reference-editor .v3-timeline.is-collapsed .reference-timeline-content .v3-interval-selection>span{display:none}
+@media(prefers-reduced-motion:reduce){.opus-workspace .opus-editor.reference-editor .reference-source-filmstrip video{transition:none}}

@@ -1,0 +1,61 @@
+/* Library hierarchy with adjacent desktop brand settings and preview. */
+.opus-workspace .library-page.library-reference{max-width:1440px}
+.opus-workspace .library-page.library-reference>.utility-heading{margin-bottom:24px;min-height:36px}
+.opus-workspace .library-page.library-reference>.utility-heading h1{font-size:24px;line-height:32px;font-weight:600;letter-spacing:-.5px}
+.opus-workspace .library-page.library-reference .utility-heading-actions .btn{min-height:36px;padding:0 16px;font-size:12px;border-radius:6px}
+.opus-workspace .library-page.library-reference>.app-tabs{margin-bottom:20px;padding-bottom:0}
+.opus-workspace .library-page.library-reference>.app-tabs [role="tablist"]{gap:24px}
+.opus-workspace .library-page.library-reference>.app-tabs [role="tab"]{padding:12px 0;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;box-shadow:none;font-size:13px;line-height:20px;color:var(--muted);font-weight:500}
+.opus-workspace .library-page.library-reference>.app-tabs [role="tab"][aria-selected="true"]{border-bottom-color:var(--text);color:var(--text)}
+.opus-workspace .library-page.library-reference .utility-library-toolbar{gap:10px;margin-bottom:24px}
+.opus-workspace .library-page.library-reference .utility-search{width:260px;min-width:220px;height:34px;border-radius:6px}
+.opus-workspace .library-page.library-reference .utility-search input{font-size:12px}
+.opus-workspace .library-page.library-reference .utility-select-label select{height:34px;border-radius:6px}
+.opus-workspace .library-page.library-reference .utility-result-count{margin-left:auto;white-space:nowrap}
+.opus-workspace .library-page.library-reference .utility-view-switch{margin-left:8px;padding:2px;border-radius:6px}
+.opus-workspace .library-page.library-reference .utility-view-switch button{width:30px;height:28px;border-radius:4px}
+.opus-workspace .library-page.library-reference .utility-media-grid{grid-template-columns:repeat(auto-fill,minmax(204px,224px));gap:28px 20px}
+.opus-workspace .library-page.library-reference .utility-media-grid.is-clips{grid-template-columns:repeat(auto-fill,184px)}
+.opus-workspace .library-page.library-reference .utility-media-preview{border-radius:7px}
+.opus-workspace .library-page.library-reference .utility-media-card>b{margin-top:10px;font-size:13px;font-weight:550;line-height:20px}
+.opus-workspace .library-page.library-reference .utility-media-card>span{font-size:11px;line-height:18px;gap:6px}
+.opus-workspace .library-page.library-reference .utility-table-wrap{border-radius:8px}
+.opus-workspace .library-page.library-reference .utility-table{table-layout:fixed}
+.opus-workspace .library-page.library-reference .utility-table th:first-child{width:46%}
+.opus-workspace .library-page.library-reference .utility-table th:last-child{width:56px}
+.opus-workspace .library-page.library-reference .utility-table th,.opus-workspace .library-page.library-reference .utility-table td{padding:12px 16px}
+.opus-workspace .library-page.library-reference .utility-media-cell{min-width:0;max-width:100%}
+.opus-workspace .library-page.library-reference .utility-media-cell>b,.opus-workspace .library-page.library-reference .utility-media-cell>span:last-child{display:block}
+.opus-workspace .library-page.library-reference .utility-media-cell b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opus-workspace .library-page.library-reference>.utility-footnote{font-size:11px;line-height:18px;margin-top:20px}
+.opus-workspace .library-page.library-reference .utility-empty{border:0;background:transparent;min-height:320px}
+.opus-workspace .library-page.library-reference .utility-brand-layout{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 300px;
+  align-items:start;
+  gap:24px;
+  width:1000px;
+  max-width:100%;
+  margin:28px auto 0;
+}
+.opus-workspace .library-page.library-reference .library-brand-form{display:flex;flex-direction:column;gap:20px;width:100%;min-width:0}
+.opus-workspace .library-page.library-reference .library-brand-section{display:block;min-width:0;margin:0;padding:24px 32px;border:1px solid var(--border);border-radius:20px;background:var(--card)}
+.opus-workspace .library-page.library-reference .library-brand-section>.utility-panel-heading{min-height:0;margin-bottom:20px}
+.opus-workspace .library-page.library-reference .library-brand-section h2{font-size:14px;line-height:20px;font-weight:550}
+.opus-workspace .library-page.library-reference .library-brand-section .field-label{display:block;font-size:12px;font-weight:500;color:var(--muted);line-height:18px}
+.opus-workspace .library-page.library-reference .library-brand-section .text-input{width:100%;min-height:38px;margin-top:8px;font-size:13px;border-radius:6px}
+.opus-workspace .library-page.library-reference fieldset.library-brand-section{position:relative;padding-top:52px}
+.opus-workspace .library-page.library-reference fieldset.library-brand-section>legend{float:left;width:100%;padding:0;margin:-28px 0 16px;color:var(--text);font-size:14px;line-height:20px;font-weight:550}
+.opus-workspace .library-page.library-reference .brand-colors>div{display:flex;gap:16px;clear:both}
+.opus-workspace .library-page.library-reference .brand-colors button{display:grid;place-items:center;width:38px;height:38px;min-height:38px;border:4px solid var(--card);border-radius:50%;color:#fff;box-shadow:0 0 0 1px var(--border)}
+.opus-workspace .library-page.library-reference .brand-colors button.selected{box-shadow:0 0 0 2px var(--focus)}
+.opus-workspace .library-page.library-reference .brand-template-picker{display:flex;gap:10px;clear:both}
+.opus-workspace .library-page.library-reference .brand-template-picker button{min-height:38px;flex:1;padding:8px 16px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--muted);font-size:12px}
+.opus-workspace .library-page.library-reference .brand-template-picker button[aria-pressed="true"]{border-color:var(--text);color:var(--text);background:var(--soft)}
+.opus-workspace .library-page.library-reference .utility-brand-save{display:block;margin:0;padding:0 4px;border:0}
+.opus-workspace .library-page.library-reference .utility-brand-save .utility-footnote{max-width:none;margin:0;font-size:11px;line-height:18px}
+.opus-workspace .library-page.library-reference .utility-brand-save .field-error{margin:10px 0 0;font-size:12px}
+.opus-workspace .library-page.library-reference .utility-brand-preview{position:sticky;top:24px;width:100%}
+.opus-workspace .library-page.library-reference .utility-brand-canvas{max-width:200px}
+@media(hover:hover) and (pointer:fine){.opus-workspace .library-page.library-reference .brand-template-picker button:hover{color:var(--text);background:var(--soft)}}
+@media(prefers-reduced-motion:reduce){.opus-workspace .library-page.library-reference button,.opus-workspace .library-page.library-reference a,.opus-workspace .library-page.library-reference .utility-media-preview{transition:none}}

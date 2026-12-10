@@ -9,8 +9,15 @@ import { describeProject } from '../project-presentation';
 import { downloadText, formatTime } from '../lib';
 import { PillTabs } from '../components/lucian/PillTabs';
 import { SourcePoster } from '../components/SourcePoster';
+import { Modal } from '../components/Modal';
+import { outputAvailability } from '../output-availability';
+import { MP4_RENDER_ENABLED } from '../services/api';
+import { useMediaConfig } from '../services/useMediaConfig';
 import { recommendationSourceIssue } from '../recommendation-model';
 import type { Project } from '../types';
+import '../styles/library-reference.css';
+import '../styles/publishing-reference.css';
+import '../styles/team-reference.css';
 
 function Heading({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
   return <header className="page-heading utility-heading"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="utility-heading-actions">{actions}</div>}</header>;
@@ -70,8 +77,8 @@ export function LibraryPage() {
   const clips = collectionProjects.flatMap(project => getProjectClips(project).map(clip => ({ project, clip })))
     .filter(({ project, clip }) => `${project.title} ${clip.title}`.toLocaleLowerCase().includes(search));
   const count = tab === 'assets' ? sources.length : clips.length;
-  return <div className="workspace-page utility-page library-page">
-    <Heading title="라이브러리" actions={<Link className="btn primary" to="/projects/new"><Plus size={15} />영상 추가</Link>} />
+  return <div className="workspace-page utility-page library-page library-reference">
+    <Heading title="라이브러리" actions={<><Link className={'btn ' + (tab === 'brand' ? 'secondary' : 'primary')} to="/projects/new"><Plus size={15} />영상 추가</Link>{tab === 'brand' && <button className="btn primary" type="submit" form="library-brand-form">{saved ? <><Check size={15} />저장됨</> : '변경 사항 저장'}</button>}</>} />
     <PillTabs label="라이브러리 보기" value={tab} onChange={setTab} options={[{ value: 'assets', label: '미디어' }, { value: 'clips', label: '클립 컬렉션' }, { value: 'brand', label: '브랜드 키트' }]} />
     {tab !== 'brand' ? <>
       <div className="utility-library-toolbar">
@@ -88,25 +95,26 @@ export function LibraryPage() {
           {tab === 'assets' ? sources.map(project => <tr key={project.id}><td><Link className="utility-media-cell" to={projectPath(project) + '?tab=source'}><span className="utility-media-thumb"><SourcePoster project={project} /></span><span><b>{project.sourceName}</b><small>{getProjectLabel(project)}</small></span></Link></td><td>{sourceLocation(project)}</td><td className="utility-numeric">{project.duration ? formatTime(project.duration) : '—'}</td><td>{updatedDate(project.updatedAt)}</td><td><Link className="icon-button" aria-label={project.title + ' 원본 열기'} to={projectPath(project) + '?tab=source'}><ArrowRight size={16} /></Link></td></tr>)
             : clips.map(({ project, clip }) => <tr key={project.id + ':' + clip.id}><td><Link className="utility-media-cell" to={projectPath(project) + '/editor?clip=' + encodeURIComponent(clip.id)}><span className="utility-media-thumb"><SourcePoster project={project} candidateId={clip.edit.candidateId} start={clip.edit.start} blockedReason={recommendationSourceIssue(clip, null)} /></span><b>{clip.title}</b></Link></td><td>{project.title}</td><td className="utility-numeric">{formatTime(Math.max(0, clip.edit.end - clip.edit.start))}</td><td>{updatedDate(clip.updatedAt)}</td><td><Link className="icon-button" aria-label={clip.title + ' 편집'} to={projectPath(project) + '/editor?clip=' + encodeURIComponent(clip.id)}><ArrowRight size={16} /></Link></td></tr>)}
         </tbody></table></div>}
-      <p className="utility-footnote">{tab === 'assets' ? '프로젝트에 등록한 원본입니다. 로컬 파일은 브라우저를 닫은 뒤 다시 연결해야 할 수 있어요.' : '저장된 편집 클립입니다. 즐겨찾기 필터는 프로젝트의 즐겨찾기를 기준으로 합니다.'}</p>
-    </> : <div className="utility-brand-layout"><form className="utility-brand-form" onSubmit={event => { event.preventDefault(); if (!brand.name.trim()) return; try { localStorage.setItem(key, JSON.stringify({ ...brand, name: brand.name.trim() })); setSaved(true); notify('브랜드 프리셋을 저장했어요', '현재 브라우저에 저장됩니다.'); } catch { setError('브라우저에 저장하지 못했어요.'); } }}>
-      <div className="utility-panel-heading"><h2>브랜드 설정</h2><span className="tiny-tag">이 브라우저</span></div>
-      <div className="utility-brand-fields"><label className="field-label" htmlFor="brand-name">키트 이름</label><input className="text-input" id="brand-name" maxLength={40} required value={brand.name} onChange={event => change({ name: event.target.value })} />
-        <fieldset className="brand-colors"><legend className="field-label">포인트 색상</legend><div>{['#3182f6', '#1d6b53', '#a34961', '#555e71', '#177e95'].map(color => <button type="button" className={brand.color === color ? 'selected' : ''} key={color} aria-label={color + ' 색상'} aria-pressed={brand.color === color} style={{ backgroundColor: color }} onClick={() => change({ color })}>{brand.color === color && <Check size={15} />}</button>)}</div></fieldset>
-        <fieldset className="utility-caption-field"><legend className="field-label">자막 스타일</legend><div className="brand-template-picker">{[{ value: 'clean', label: '기본' }, { value: 'bold', label: '강조' }, { value: 'minimal', label: '미니멀' }].map(item => <button type="button" key={item.value} aria-pressed={brand.caption === item.value} onClick={() => change({ caption: item.value })}>{item.label}</button>)}</div></fieldset>
-      </div>
-      <div className="utility-brand-save"><p className="utility-footnote">스타일 미리보기와 브라우저 저장을 제공합니다. 클립 적용·영상 합성은 연결 전입니다.</p>{error && <p className="field-error" role="alert">{error}</p>}<button className="btn primary" type="submit">{saved ? <><Check size={15} />저장됨</> : '변경 사항 저장'}</button></div>
-    </form><section className="utility-brand-preview" aria-label="브랜드 스타일 미리보기"><div className="utility-panel-heading"><h2>미리보기</h2><span className="tiny-tag">9:16</span></div><div className={'utility-brand-canvas ' + brand.caption} style={{ '--brand-color': brand.color } as CSSProperties}><span className="utility-preview-brand">{brand.name || '나의 브랜드'}</span><Palette size={35} className="utility-preview-icon" aria-hidden="true" /><div className="utility-preview-caption">기억하고 싶은<br /><b>바로 그 순간.</b></div><small>자막 스타일 예시</small></div></section></div>}
+      <p className="utility-footnote">{tab === 'assets' ? '로컬 원본은 브라우저를 닫은 뒤 다시 연결해야 할 수 있어요.' : '즐겨찾기는 프로젝트 기준입니다.'}</p>
+    </> : <div className="utility-brand-layout"><form id="library-brand-form" className="library-brand-form" onSubmit={event => { event.preventDefault(); if (!brand.name.trim()) return; try { localStorage.setItem(key, JSON.stringify({ ...brand, name: brand.name.trim() })); setSaved(true); notify('브랜드 프리셋을 저장했어요', '현재 브라우저에 저장됩니다.'); } catch { setError('브라우저에 저장하지 못했어요.'); } }}>
+      <section className="library-brand-section"><div className="utility-panel-heading"><h2>브랜드 설정</h2><span className="tiny-tag">이 브라우저</span></div><label className="field-label" htmlFor="brand-name">키트 이름</label><input className="text-input" id="brand-name" maxLength={40} required value={brand.name} onChange={event => change({ name: event.target.value })} /></section>
+      <fieldset className="library-brand-section brand-colors"><legend className="field-label">포인트 색상</legend><div>{['#3182f6', '#1d6b53', '#a34961', '#555e71', '#177e95'].map(color => <button type="button" className={brand.color === color ? 'selected' : ''} key={color} aria-label={color + ' 색상'} aria-pressed={brand.color === color} style={{ backgroundColor: color }} onClick={() => change({ color })}>{brand.color === color && <Check size={15} />}</button>)}</div></fieldset>
+      <fieldset className="library-brand-section utility-caption-field"><legend className="field-label">자막 스타일</legend><div className="brand-template-picker">{[{ value: 'clean', label: '기본' }, { value: 'bold', label: '강조' }, { value: 'minimal', label: '미니멀' }].map(item => <button type="button" key={item.value} aria-pressed={brand.caption === item.value} onClick={() => change({ caption: item.value })}>{item.label}</button>)}</div></fieldset>
+      <div className="utility-brand-save"><p className="utility-footnote">이 브라우저에 저장됩니다. 클립 적용·영상 합성은 연결 전입니다.</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
+    </form><section className="library-brand-section utility-brand-preview" aria-label="브랜드 스타일 미리보기"><div className="utility-panel-heading"><h2>미리보기</h2><span className="tiny-tag">9:16</span></div><div className={'utility-brand-canvas ' + brand.caption} style={{ '--brand-color': brand.color } as CSSProperties}><span className="utility-preview-brand">{brand.name || '나의 브랜드'}</span><Palette size={35} className="utility-preview-icon" aria-hidden="true" /><div className="utility-preview-caption">기억하고 싶은<br /><b>바로 그 순간.</b></div><small>자막 스타일 예시</small></div></section></div>}
   </div>;
 }
 
 export function JobsPage() {
-  const { projects, videos, updateProject, notify } = useWorkspace();
+  const { projects, videos, updateProject, notify, serverAuth, user } = useWorkspace();
   const [tab, setTab] = useState('preparation');
+  const authenticated = serverAuth && !!user && !user.guest;
+  const media = useMediaConfig(authenticated && tab === 'render', user?.id);
+  const output = outputAvailability({ enabled: MP4_RENDER_ENABLED, authenticated, config: media.config, error: media.error });
   return <div className="workspace-page utility-page jobs-page"><Heading title="작업센터" /><PillTabs label="작업 유형" value={tab} onChange={setTab} options={[{ value: 'preparation', label: '프로젝트 준비' }, { value: 'render', label: '영상 출력' }]} />
-    <StatusNote>{tab === 'render' ? '영상 렌더 작업은 연결 전입니다. 편집 정보와 제공 가능한 파일은 프로젝트 결과에서 확인하세요.' : '프로젝트의 화면 준비 상태입니다. 전사·맥락 분석 결과는 각 프로젝트에서 확인할 수 있어요.'}</StatusNote>
+    <StatusNote>{tab === 'render' ? output.state === 'ready' ? '출력은 각 클립의 내보내기에서 시작할 수 있어요.' : output.state === 'error' ? output.detail : output.label : '프로젝트의 화면 준비 상태입니다. 전사·맥락 분석 결과는 각 프로젝트에서 확인할 수 있어요.'}</StatusNote>
     <div className="utility-table-wrap"><table className="utility-table"><thead><tr><th>프로젝트</th><th>유형</th><th>상태</th><th>수정일</th><th><span className="sr-only">작업</span></th></tr></thead><tbody>
-      {tab === 'render' ? <EmptyRow columns={5}><Clapperboard size={22} aria-hidden="true" /><span>연결된 영상 출력 작업이 없어요.</span><Link className="text-link" to="/projects">프로젝트 보기<ArrowRight size={14} /></Link></EmptyRow>
+      {tab === 'render' ? <EmptyRow columns={5}><Clapperboard size={22} aria-hidden="true" /><span>출력 이력은 준비 중이에요.</span><Link className="text-link" to="/projects">프로젝트 보기<ArrowRight size={14} /></Link></EmptyRow>
         : projects.length ? projects.map(project => { const info = describeProject(project, project.edit, !!videos[project.id]); return <tr key={project.id}><td><Link className="utility-row-title" to={projectPath(project)}>{project.title}</Link><small className="utility-cell-note">{getProjectClips(project).length}개 클립 · {getProjectLabel(project)}</small></td><td>화면 준비</td><td><span className={'project-status ' + project.status}><span />{info.statusLabel}</span></td><td>{updatedDate(project.updatedAt)}</td><td className="utility-row-action">{project.status === 'processing' ? <button className="btn secondary" onClick={() => { if (updateProject(project.id, { status: 'cancelled' })) notify('화면 준비를 취소했어요'); }}>취소</button> : ['failed', 'cancelled'].includes(project.status) ? <button className="btn secondary" onClick={() => { if (updateProject(project.id, { status: 'processing', progress: 0, startedAt: Date.now() })) notify('데모 화면 준비를 다시 시작해요'); }}>다시 시작</button> : <Link className="icon-button" to={projectPath(project)} aria-label={project.title + ' 열기'}><ArrowRight size={16} /></Link>}</td></tr>; })
           : <EmptyRow columns={5}>등록한 프로젝트가 없어요.<Link className="text-link" to="/projects/new">영상 추가<ArrowRight size={14} /></Link></EmptyRow>}
     </tbody></table></div>
@@ -116,27 +124,29 @@ export function JobsPage() {
 export function PublishingPage() {
   const [view, setView] = useState('calendar');
   const [month, setMonth] = useState<CalendarMonth>(currentCalendarMonth);
+  const [channelsOpen, setChannelsOpen] = useState(false);
   const today = CALENDAR_DAY.format(new Date());
   const monthLabel = `${month.year}년 ${month.month + 1}월`;
   const weeks = calendarWeeks(month);
-  return <div className="workspace-page utility-page"><Heading title="게시·예약" actions={<button className="btn primary" disabled title="외부 채널 게시 API가 연결되지 않았습니다."><Plus size={15} />게시 예약</button>} />
-    <StatusNote>외부 채널 연결과 자동 게시·예약은 연결 전입니다.</StatusNote>
-    <div className="utility-split-layout utility-publishing-layout"><section>
-      <div className="utility-calendar-toolbar"><PillTabs label="게시 일정 보기" value={view} onChange={setView} options={[{ value: 'calendar', label: '캘린더' }, { value: 'list', label: '목록' }]} /><span className="utility-calendar-timezone">서울 · UTC+9</span></div>
-      {view === 'calendar' ? <>
+  return <div className="workspace-page utility-page publishing-reference">
+    <header className="page-heading publishing-heading"><div className="publishing-title-actions"><h1>게시·예약</h1><button className="btn primary" disabled title="외부 채널 게시 API가 연결되지 않았습니다."><Plus size={15} />게시 예약</button></div><div className="publishing-header-tools"><span className="utility-calendar-timezone">서울 · UTC+9</span><button type="button" className="btn secondary" aria-haspopup="dialog" aria-expanded={channelsOpen} onClick={() => setChannelsOpen(true)}><Link2 size={15} />채널 관리</button></div></header>
+    <p className="publishing-connection-note" role="status">외부 채널 연결과 자동 게시·예약은 연결 전입니다.</p>
+    <div className="utility-calendar-toolbar"><PillTabs label="게시 일정 보기" value={view} onChange={setView} options={[{ value: 'calendar', label: '캘린더' }, { value: 'list', label: '목록' }]} /></div>
+    <section className="publishing-content">
+      {view === 'calendar' ? <><div className="publishing-calendar-surface">
         <div className="utility-calendar-navigation"><div className="utility-calendar-month"><button className="icon-button" type="button" aria-label="이전 달" onClick={() => setMonth(current => moveCalendarMonth(current, -1))}><ChevronLeft size={17} /></button><h2 aria-live="polite">{monthLabel}</h2><button className="icon-button" type="button" aria-label="다음 달" onClick={() => setMonth(current => moveCalendarMonth(current, 1))}><ChevronRight size={17} /></button></div><button className="btn secondary" type="button" onClick={() => setMonth(currentCalendarMonth())}>오늘</button></div>
-        {/* Official Classic calendar structure, adapted to HoRuBak; not asserted as exact 4.0 geometry. */}
+        {/* Observed O10 monthly calendar structure; existing date semantics stay unchanged. */}
         <div className="utility-calendar-wrap"><table className="utility-calendar"><caption className="sr-only">{monthLabel} 게시 일정. 시간대 {CALENDAR_TIME_ZONE}. 외부 게시 미연결로 예약된 게시물이 없습니다.</caption><thead><tr>{['일', '월', '화', '수', '목', '금', '토'].map(day => <th key={day} scope="col" aria-label={day + '요일'}>{day}</th>)}</tr></thead><tbody>{weeks.map(week => <tr key={week[0].toISOString()}>{week.map(date => { const key = date.toISOString().slice(0, 10); return <td key={key} className={date.getUTCMonth() !== month.month ? 'is-adjacent-month' : ''}><time dateTime={key} aria-current={key === today ? 'date' : undefined}>{date.getUTCDate()}</time></td>; })}</tr>)}</tbody></table></div>
-        <p className="utility-footnote">예약된 게시물이 없습니다. 외부 채널을 연결하기 전에는 일정을 생성하거나 게시할 수 없습니다.</p>
+        </div><p className="utility-footnote">예약된 게시물이 없습니다. 채널 연결 전에는 예약·게시할 수 없습니다.</p>
       </> : <><div className="utility-panel-heading"><h2>게시 대기열</h2><span className="utility-muted">0개</span></div><div className="utility-table-wrap"><table className="utility-table"><thead><tr><th>클립</th><th>채널</th><th>예약 시각</th><th>상태</th></tr></thead><tbody><EmptyRow columns={4}>예약된 게시물이 없어요.<Link className="text-link" to="/projects">편집한 클립 확인<ArrowRight size={14} /></Link></EmptyRow></tbody></table></div></>}
     </section>
-      <aside className="utility-side-panel"><div className="utility-panel-heading"><h2>소셜 채널</h2><Link2 size={16} aria-hidden="true" /></div>{['YouTube', 'TikTok', 'Instagram'].map(channel => <div className="utility-channel-row" key={channel}><b>{channel}</b><span className="tiny-tag">미연결</span></div>)}<p className="utility-footnote">소셜 로그인과 게시 권한은 별도입니다. 현재 로그인 계정으로 영상을 게시하지 않습니다.</p></aside></div>
+    {channelsOpen && <Modal title="소셜 채널" onClose={() => setChannelsOpen(false)}><div className="publishing-channels">{['YouTube', 'TikTok', 'Instagram'].map(channel => <div className="utility-channel-row" key={channel}><b>{channel}</b><span className="tiny-tag">미연결</span></div>)}</div><p className="utility-footnote">소셜 로그인과 게시 권한은 별도입니다. 현재 로그인 계정으로 영상을 게시하지 않습니다.</p></Modal>}
   </div>;
 }
 
 export function TeamPage() {
   const { user, serverAuth } = useWorkspace();
-  return <div className="workspace-page utility-page"><Heading title="팀·검토" actions={<button className="btn primary" disabled title="팀 초대 기능은 아직 연결되지 않았습니다."><Plus size={15} />멤버 초대</button>} />
+  return <div className="workspace-page utility-page team-reference"><Heading title="팀·검토" actions={<button className="btn primary" disabled title="팀 초대 기능은 아직 연결되지 않았습니다."><Plus size={15} />멤버 초대</button>} />
     <StatusNote>개인 작업공간입니다. 팀 초대·검토 링크·댓글·승인은 연결 전입니다.</StatusNote>
     <div className="utility-panel-heading"><h2>내 계정</h2><span className="utility-muted">1명</span></div><div className="utility-table-wrap"><table className="utility-table"><thead><tr><th>멤버</th><th>권한</th><th>작업공간</th><th>상태</th></tr></thead><tbody><tr><td><span className="utility-member"><span className="utility-member-avatar" aria-hidden="true">{user?.name.slice(0, 1) || <Users size={16} />}</span><span><b>{user?.name || '게스트'} <small>나</small></b><small>{user?.guest ? '샘플 게스트' : user?.email}</small></span></span></td><td>{user?.role === 'admin' ? '관리자' : '개인 계정'}</td><td>{serverAuth && !user?.guest ? '서버 작업공간' : '브라우저 데모'}</td><td><span className="utility-state-active">이용 중</span></td></tr></tbody></table></div>
     <section className="utility-divided-section"><div><h2>클립 검토</h2><p>현재 편집 버전은 프로젝트에서 직접 확인할 수 있어요.</p></div><Link className="btn secondary" to="/projects">프로젝트 보기<ArrowRight size={14} /></Link></section>
