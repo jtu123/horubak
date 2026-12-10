@@ -1,3 +1,4 @@
+import { recommendationEmptyMessage } from '../recommendation-empty-state';
 import { useEffect, useRef, useState } from 'react';
 import type { ContentSignal, Project } from '../types';
 import { activeRecommendationJob } from '../services/recommendations';
@@ -26,6 +27,7 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
     setSignals(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']); setCount(5);
     setRangeDraft({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) }); }, [project.id]);
   if (project.source === 'sample') return null;
+  const emptyMessage = recommendationEmptyMessage(state.result, state.job);
   const active = activeRecommendationJob(state.job); const busy = state.loading || state.operation !== null;
   const sourceDuration = state.source?.duration ?? project.duration;
   const jobRange = state.job ? analysisBounds(state.job.input.analysisRange, state.job.duration) : null;
@@ -82,7 +84,7 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       {state.result.evaluation.coverage.truncatedPairs && <p className="muted">비교 한도에 도달해 일부 후보 쌍은 중복 여부를 확인하지 못했어요.</p>}
     </div>}
     {state.resultLoading && <p role="status" className="muted">추천 후보 불러오는 중…</p>}
-    {state.result?.emptyReason && <p className="muted" role="status">{state.result.emptyReason}</p>}
+    {emptyMessage && <p className="muted" role="status">{emptyMessage}</p>}
     {state.notice && <p className="muted" role="status">{state.notice}</p>}{state.error && <p className="field-error" role="alert">{state.error}</p>}
   </section>;
 }

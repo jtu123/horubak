@@ -1,3 +1,4 @@
+import { recommendationEmptyMessage } from '../recommendation-empty-state';
 import type { Candidate } from '../types';
 import { formatTime } from '../lib';
 import { analysisBounds, formatAnalysisTimecode } from '../recommendation-range';
@@ -40,6 +41,7 @@ export function RecommendationComparison({ state, currentJob, disabled, onPrevie
         const reference = state.draft[index];
         const key = reference ? comparisonReferenceKey(reference) : '';
         const group = state.groups.find(value => comparisonReferenceKey(value.reference) === key);
+        const emptyMessage = recommendationEmptyMessage(group?.result, group?.job);
         return <article key={index} className="recommendation-comparison-group" aria-label={'후보 그룹 ' + (index === 0 ? 'A' : 'B')}>
           <label>그룹 {index === 0 ? 'A' : 'B'}<select aria-label={'그룹 ' + (index === 0 ? 'A' : 'B') + ' 결과'} value={key}
             disabled={state.loading || state.saving || index === 1 && !state.draft[0]} onChange={event => state.select(index, event.target.value)}>
@@ -52,7 +54,7 @@ export function RecommendationComparison({ state, currentJob, disabled, onPrevie
           {group?.error && <p className="field-error" role="alert">{group.error}</p>}
           {reference && !group && <p className="muted" role="status">저장된 결과를 불러오는 중…</p>}
           {group?.result?.evaluation && <p className="muted">평가 {group.result.evaluation.coverage.evaluated}/{group.result.evaluation.coverage.total}개 · 중복 정리 {group.result.evaluation.coverage.duplicates}개</p>}
-          {group?.result?.emptyReason && <p className="muted">{group.result.emptyReason}</p>}
+          {emptyMessage && <p className="muted" role="status">{emptyMessage}</p>}
           {!reference && pending && index === state.draft.length && <><h3>{pending.input.purpose}</h3>
             <p className="muted" role="status">{stateLabels[pending.state]}</p><p className="muted">분석 범위 {rangeLabel(pending)}</p>{pending.error && <p className="field-error">{pending.error.message}</p>}</>}
           {group?.candidates.map(candidate => <div className="recommendation-comparison-candidate" key={candidate.id}>

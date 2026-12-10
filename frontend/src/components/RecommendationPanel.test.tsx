@@ -117,3 +117,15 @@ describe('purpose-based recommendation controls', () => {
     expect(html).toMatch(/disabled=""[^>]*>AI 추천 받기/);
   });
 });
+
+
+describe('recommendation panel empty-result semantics', () => {
+  it('uses a safe saved-result message when no matching execution is available', () => {
+    const raw = '해당 장면은 원본에 없습니다.';
+    const result = { jobId: 'saved-empty', resultVersion: 1, inputHash: 'a'.repeat(64), sourceSha256: 'b'.repeat(64), candidates: [], emptyReason: raw };
+    const html = render(state({ result, showingPrevious: true }));
+    expect(html).not.toContain(raw);
+    expect(html).toContain('저장된 결과에서 후보를 찾지 못했습니다.');
+    expect(result.emptyReason).toBe(raw);
+  });
+});

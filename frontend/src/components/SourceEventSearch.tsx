@@ -1,3 +1,4 @@
+import { recommendationEmptyMessage } from '../recommendation-empty-state';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { ContentSignal, Project } from '../types';
@@ -56,6 +57,7 @@ export function SourceEventSearch({ project, enabled, state, onSourceReady, onIn
     setRange({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) });
   }, [project.id]);
   if (project.source === 'sample') return null;
+  const emptyMessage = recommendationEmptyMessage(state.result, state.job);
   const active = activeRecommendationJob(state.job);
   const busy = state.loading || state.operation !== null;
   const current = active ? state.job : null;
@@ -81,8 +83,9 @@ export function SourceEventSearch({ project, enabled, state, onSourceReady, onIn
     <div className="scene-workflow-heading"><div><h2><Search size={17} />원본에서 장면 찾기</h2><p className="muted">찾을 장면을 입력하면 원본을 분석합니다.</p></div>
       <button type="button" className="text-link" disabled={!enabled || busy} onClick={state.reload}>다시 불러오기</button></div>
     <form onSubmit={event => { event.preventDefault(); submit(); }}>
+      <p id={`${id}-interpretation`} className="muted">요청 원문을 분석에 전달합니다. 조건을 별도로 해석·확정한 결과는 아닙니다.</p>
       <div className="recommendation-fields">
-        <label htmlFor={`${id}-query`}>찾을 장면<textarea id={`${id}-query`} maxLength={1000} rows={2} value={draft.query}
+        <label htmlFor={`${id}-query`}>찾을 장면<textarea id={`${id}-query`} maxLength={1000} rows={2} value={draft.query} aria-describedby={`${id}-interpretation`}
           disabled={busy || active} onChange={event => setQuery(event.target.value)} placeholder="예: 공격수가 슈팅하는 장면" /></label>
         <label htmlFor={`${id}-focus`}>관심 대상 <span className="muted">선택</span><input id={`${id}-focus`} maxLength={200} value={draft.focus}
           disabled={busy || active} onChange={event => setFocus(event.target.value)} placeholder="인물, 행동, 주제" /></label>
@@ -109,7 +112,7 @@ export function SourceEventSearch({ project, enabled, state, onSourceReady, onIn
     {state.operation === 'preparing' && <p role="status" className="muted">원본 확인 중…</p>}
     {state.operation === 'start' && <p role="status" className="muted">분석 요청 중…</p>}
     {state.job && bounds && <div className="recommendation-progress" data-search-job-id={state.job.id} data-search-job-version={state.job.resultVersion}>
-      <strong role="status">{jobLabels[state.job.state]}</strong><span>실행 조건: {state.job.input.purpose}</span>
+      <strong role="status">{jobLabels[state.job.state]}</strong><span>전달한 요청 원문: {state.job.input.purpose}</span>
       <span>분석 범위 {state.job.input.analysisRange ? `${formatAnalysisTimecode(bounds.start)}–${formatAnalysisTimecode(bounds.end)}` : '전체 원본'}
         {' · '}{formatTime(bounds.end - bounds.start)}</span>
       <progress aria-label="장면 분석 완료 범위" value={state.job.analyzedRanges.reduce((sum, item) => sum + item.end - item.start, 0)} max={bounds.end - bounds.start} />
@@ -122,7 +125,7 @@ export function SourceEventSearch({ project, enabled, state, onSourceReady, onIn
       {state.showingPrevious ? '이전 결과를 표시합니다' : '표시한 분석 결과'} · 버전 v{state.result.resultVersion} · 후보 {state.result.candidates.length}개
     </p>}
     {state.resultLoading && <p role="status" className="muted">분석 결과 불러오는 중…</p>}
-    {state.result?.emptyReason && <p role="status" className="muted">{state.result.emptyReason}</p>}
+    {emptyMessage && <p role="status" className="muted">{emptyMessage}</p>}
     {state.notice && <p role="status" className="muted">{state.notice}</p>}
     {state.error && <p role="alert" className="field-error">{state.error}</p>}
   </section>;

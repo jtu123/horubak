@@ -50,3 +50,17 @@ describe('purpose comparison groups', () => {
     expect(html).toContain('새 목적');
   });
 });
+
+
+describe('saved comparison empty-result semantics', () => {
+  it('does not reveal a provider absence claim in a frozen comparison group', () => {
+    const raw = '해당 장면은 원본에 없습니다.';
+    const empty = { ...result, candidates: [], emptyReason: raw };
+    const html = renderToStaticMarkup(<RecommendationComparison state={state({ groups: [{ reference, job, result: empty, candidates: [], error: '' }] })}
+      currentJob={null} disabled={false} onPreview={() => {}} onAdopt={() => {}} />);
+    expect(html).not.toContain(raw);
+    expect(html).toContain('찾지 못했습니다.');
+    expect(html).toContain(job.id);
+    expect(empty.emptyReason).toBe(raw);
+  });
+});
