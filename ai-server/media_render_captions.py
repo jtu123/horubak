@@ -71,15 +71,23 @@ def _color(value):
 
 
 def _word_spans(segment):
+    # A clip may begin/end inside an utterance. In that case the canonical
+    # caption intentionally retains the full utterance while its word timings
+    # contain only words intersecting the clip. Map those words as an exact,
+    # ordered subsequence of the displayed text; never infer missing tokens or
+    # attach timing to a merely similar phrase.
     positions = [index for index, char in enumerate(segment.text) if not char.isspace()]
     flattened = "".join(segment.text[index] for index in positions)
     words = ["".join(word.text.split()) for word in segment.words]
-    if flattened != "".join(words):
-        return []  # Text edits never receive guessed or fabricated word timing.
     spans, offset = [], 0
-    for word, text in zip(segment.words, words):
-        spans.append((word, positions[offset], positions[offset + len(text) - 1] + 1))
-        offset += len(text)
+    for word, token in zip(segment.words, words):
+        if not token:
+            return []
+        found = flattened.find(token, offset)
+        if found < 0:
+            return []  # Edited/mismatched text never receives guessed timing.
+        spans.append((word, positions[found], positions[found + len(token) - 1] + 1))
+        offset = found + len(token)
     return spans
 
 

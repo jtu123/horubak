@@ -209,6 +209,19 @@ def test_actual_assembly_canonical_captions_and_silent_source(tmp_path, monkeypa
     output = tmp_path / "assembly-canonical-silent.mp4"
     output.write_bytes(response.content)
     assert frame(ffmpeg, output, 1.2) != frame(ffmpeg, output, 1.7)
+    # A 2-FPS source must be normalized before ASS evaluation: at 1.4s the
+    # first word has ended, so the highlighted and plain renders must match.
+    plain_body = assembly_payload(1)
+    plain_body["clips"][0]["edit"] = canonical_payload()["edit"]
+    plain_body["clips"][0]["edit"].update(subtitleHighlightKeywords=["고정"], subtitleHighlightColor="#ff0000",
+                                                   subtitleWordHighlight=False)
+    with TestClient(app) as client:
+        plain_response = client.post("/api/media/render-assembly", json=plain_body)
+    assert plain_response.status_code == 200, plain_response.text[:500] if plain_response.status_code != 200 else ""
+    plain_output = tmp_path / "assembly-canonical-plain.mp4"
+    plain_output.write_bytes(plain_response.content)
+    assert frame(ffmpeg, output, 1.4) == frame(ffmpeg, plain_output, 1.4)
+    assert frame(ffmpeg, output, 1.7) != frame(ffmpeg, plain_output, 1.7)
     metadata = json.loads(native([ffprobe, "-v", "error", "-show_streams", "-of", "json", str(output)]))
     assert all(stream["codec_type"] != "audio" for stream in metadata["streams"])
     evidence(output.name, response.content)
@@ -320,3 +333,7 @@ def test_actual_assembly_native_failure_reaps_child_slot_and_files(tmp_path, mon
             timer.join()
         session.close()
     assert not lock.locked() and not session.directory.exists()
+
+   plain_body = assembly_payload(1)
+plain_body["source"] = body["source"].copy()
+plain_body["clips"][0]["edit"] = canonical_payload()["edit"]

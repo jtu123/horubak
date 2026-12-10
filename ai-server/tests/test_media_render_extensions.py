@@ -148,6 +148,22 @@ def test_inward_short_word_keeps_entire_base_caption_and_original_times():
     assert "0:00:00.00,0:00:02.00" in text
 
 
+def test_clip_boundary_keeps_full_caption_and_highlights_only_exact_retained_words():
+    body = canonical_payload()
+    body["edit"].update(subtitleWordHighlight=True, captionSegments=[{
+        "startSeconds": 0, "endSeconds": 3, "text": "앞말 실제 발화",
+        "words": [
+            {"startSeconds": 0, "endSeconds": 1, "text": "실제"},
+            {"startSeconds": 2, "endSeconds": 3, "text": "발화"},
+        ],
+    }])
+    ass = captions.build_ass(media.validate_request(body).edit)
+    assert "앞말 실제 발화" in ass
+    assert "\\u1}실제" in ass
+    assert "\\u1}발화" in ass
+    assert "\\u1}앞말" not in ass
+
+
 def test_inward_noncollapsed_word_and_mismatched_text_fallback():
     body = canonical_payload()
     body["edit"]["captionSegments"][0]["words"][0].update(startSeconds=1.001, endSeconds=1.409)
