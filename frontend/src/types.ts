@@ -67,6 +67,7 @@ export interface EditState {
   scale: number;
   contextApplied: boolean;
   layout: 'speaker' | 'material' | 'split' | 'full';
+  informationAnalysisId?: string;
   aspectRatio?: AspectRatio;
   showSafeArea?: boolean;
 }

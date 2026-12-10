@@ -16,8 +16,8 @@ interface SelectedFile { key: string; file: File; url: string }
 const failure = (error: unknown) => error instanceof Error ? error.message : '전체 추적 정보를 확인하지 못했어요.';
 const JOB_LABELS = { queued: '분석 대기', running: '전체 영상 추적 중', cancelling: '분석 중단 중', cancelled: '분석 중단됨', interrupted: '실행이 중단됐어요', failed: '분석 실패', completed: '전체 영상 추적 완료' };
 
-export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady, onTrackingChange }: {
-  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void; onTrackingChange?: () => void;
+export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSourceReady, onTrackingChange, onSelectionChange }: {
+  project: Project; clip: Clip; enabled: boolean; ownerId?: string; videoUrl?: string; onSourceReady?: (uploadId: string) => void; onTrackingChange?: () => void; onSelectionChange?: () => void;
 }) {
   const key = sourceUploadKey(ownerId, project);
   const active = useRef(key); active.current = key;
@@ -162,7 +162,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
     const expected = windowKey; const request = begin('save');
     try {
       const selections = await fullTrackingApi.select(project.id, data, sceneId, trackId, request.abort.signal);
-      if (request.current() && currentWindowKey.current === expected) { setRecord({ key: expected, data: { ...data, selections } }); setNotice('주요 대상을 저장했어요. 자동 구도를 다시 확인해 주세요.'); onTrackingChange?.(); }
+      if (request.current() && currentWindowKey.current === expected) { setRecord({ key: expected, data: { ...data, selections } }); setNotice('주요 대상을 저장했어요. 자동 구도를 다시 확인해 주세요.'); onTrackingChange?.(); onSelectionChange?.(); }
     } catch (reason) { if (request.current()) setError(failure(reason)); }
     finally { if (request.current()) setOperation(null); }
   };

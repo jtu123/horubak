@@ -17,6 +17,7 @@ import { fullTrackingApi } from '../services/full-tracking';
 import { sourceUploadKey } from '../services/source-upload';
 import { recommendationSourceIssue } from '../recommendation-model';
 import { useProjectTranscript } from '../services/useProjectTranscript';
+import { useInformationAnalysis } from '../services/information';
 import { MP4_RENDER_ENABLED } from '../services/api';
 import { mediaConfig, renderEditIssue, renderSubtitle, renderVideo, styledRender } from '../services/media-render';
 import type { MediaConfig } from '../services/media-render';
@@ -46,6 +47,7 @@ export function Results() {
   const transcript = useProjectTranscript(project, serverUser, user?.id, clip?.edit.start ?? 0);
   const sourceKey = JSON.stringify([project ? sourceUploadKey(user?.id, project) : '', clip?.recommendationRef?.sourceUploadId]);
   const [verifiedSource, setVerifiedSource] = useState<{ key: string; source: FullSource | null; error: string } | null>(null);
+  const information = useInformationAnalysis(project, clip, transcript.source ?? (verifiedSource?.key === sourceKey ? verifiedSource.source : null), serverUser, user?.id);
   const previewIssue = !clip ? null : verifiedSource?.key === sourceKey && verifiedSource.error
     || recommendationSourceIssue(clip, transcript.source ?? (verifiedSource?.key === sourceKey ? verifiedSource.source : null));
   const subtitleSourceIssue = !clip?.recommendationRef ? null : !transcript.job
@@ -175,7 +177,7 @@ export function Results() {
       <Link className="btn secondary" to={editorPath}><PencilLine size={15} />편집으로 돌아가기</Link>
     </header>
     <div className="results-layout">
-      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewCaption.edit} words={previewCaption.words} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? renderSource?.uploadId} cropPlan={automaticCrop.result?.plan} cropIssue={automaticCrop.issue} />}<AutoCropStatus state={automaticCrop} /><div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
+      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview informationAnalysis={information.analysis} project={project} edit={previewCaption.edit} words={previewCaption.words} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? renderSource?.uploadId ?? transcript.source?.uploadId} cropPlan={automaticCrop.result?.plan} cropIssue={automaticCrop.issue} />}<AutoCropStatus state={automaticCrop} /><div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
       <section className="results-card" aria-label="출력과 다운로드">
         <div className="v3-output-heading"><h2>내보내기</h2><span className="tiny-tag">{serverUser ? '서버 작업공간' : '브라우저 데모'}</span></div>
         <div className="opus-output-spec"><span className="opus-output-ratio">{profile.ratio}</span><div><b>{profile.width} × {profile.height}</b><span>{formatTime(edit.end - edit.start)} · {info.sourceLabel}</span></div><Film size={20} /></div>

@@ -11,14 +11,17 @@ export interface MediaConfig {
   maxOutputBytes: 134217728; processingTimeoutSeconds: 120; totalTimeoutSeconds: 180; layouts: Array<'full' | 'speaker'>;
   wordHighlightVersion?: 1;
   autoCropVersion?: 1;
+  informationLayoutVersion?: 1;
   assembly?: { version: 1; maxClips: 20; maxSeconds: 1200; maxOutputBytes: 134217728; maxTemporaryBytes: 268435456;
     processingTimeoutSeconds: 900; totalTimeoutSeconds: 960 };
 }
 export type TranscriptExpectation = { jobId: string; sourceSha256: string } | null;
 export interface StyledRenderExpectation { workspaceVersion: number; transcript: TranscriptExpectation; cropPlanFingerprint?: string }
 const captionStyleRender = (edit: EditState) => edit.subtitleVisible && (edit.subtitleWordHighlight === true || edit.subtitleHighlightKeywords.length > 0);
-export const styledRender = (edit: EditState) => !!edit.autoCrop || captionStyleRender(edit);
+export const informationLayout = (edit: EditState) => edit.layout === 'material' || edit.layout === 'split';
+export const styledRender = (edit: EditState) => !!edit.autoCrop || informationLayout(edit) || captionStyleRender(edit);
 export const supportsAutoCrop = (config: MediaConfig | null) => !!config?.enabled && config.mode === 'cloud' && config.autoCropVersion === 1;
+export const supportsInformationLayout = (config: MediaConfig | null) => !!config?.enabled && config.mode === 'cloud' && config.informationLayoutVersion === 1;
 export const supportsWordHighlight = (config: MediaConfig | null) => !!config?.enabled && config.mode === 'cloud' && config.wordHighlightVersion === 1;
 const invalid = () => new ApiError(503, 'MP4_RENDER_NOT_CONNECTED', '출력 서버 연결을 확인하지 못했어요. 자막과 편집 정보는 내려받을 수 있어요.');
 export function parseMediaConfig(value: unknown): MediaConfig {
@@ -26,6 +29,7 @@ export function parseMediaConfig(value: unknown): MediaConfig {
   if (!v || v.protocol !== 'mp4-v1' || typeof v.enabled !== 'boolean' || !['cloud', 'local'].includes(v.mode ?? '')
     || v.maxClipSeconds !== 60 || v.maxOutputBytes !== 134217728 || v.processingTimeoutSeconds !== 120 || v.totalTimeoutSeconds !== 180
     || !Array.isArray(v.layouts) || v.layouts.length !== 2 || !v.layouts.includes('full') || !v.layouts.includes('speaker')) throw invalid();
+  if (v.informationLayoutVersion !== undefined && v.informationLayoutVersion !== 1) throw invalid();
   if (v.wordHighlightVersion !== undefined && v.wordHighlightVersion !== 1) throw invalid();
   if (v.autoCropVersion !== undefined && v.autoCropVersion !== 1) throw invalid();
   if (v.assembly !== undefined) {
@@ -41,7 +45,11 @@ export async function mediaConfig(signal?: AbortSignal) {
 }
 export function renderEditIssue(edit: EditState, config?: MediaConfig | null): string | null {
   if (edit.start < 0 || !validClipSpan(edit.start, edit.end)) return 'MP4 출력은 30~60초 클립을 지원해요.';
-  if (!['full', 'speaker'].includes(edit.layout)) return '자료·분할 화면 출력은 준비 중이에요. 원본 전체 또는 피사체 중심을 선택해 주세요.';
+  if (informationLayout(edit)) {
+    if (!supportsInformationLayout(config ?? null)) return '자료 배치를 지원하는 출력 서버 연결이 필요해요.';
+    if (edit.aspectRatio !== '9:16' || !edit.informationAnalysisId) return '현재 클립의 자료 분석을 적용하고 9:16 비율을 선택해 주세요.';
+    if (edit.subtitleVisible && edit.subtitlePosition !== 'bottom') return '자료 보존 화면의 자막은 아래쪽 영역에 배치해 주세요.';
+  }
   if (edit.autoCrop) {
     const autoIssue = autoCropEditIssue(edit); if (autoIssue) return autoIssue;
     if (!supportsAutoCrop(config ?? null)) return '이 출력 서버는 자동 구도를 지원하지 않아요.';

@@ -83,6 +83,7 @@ contextApplied: value.contextApplied === true,
 layout: value.layout === 'speaker' || value.layout === 'material' || value.layout === 'split' ? value.layout : 'full',
     ...(Object.hasOwn(value, 'aspectRatio') ? { aspectRatio: getOutputProfile(value.aspectRatio).ratio } : {}),
     ...(Object.hasOwn(value, 'autoCrop') ? { autoCrop: object(value.autoCrop) && value.autoCrop.version === 1 && typeof value.autoCrop.jobId === 'string' && /^[a-f0-9-]{36}$/i.test(value.autoCrop.jobId) ? { version: 1 as const, jobId: value.autoCrop.jobId } : undefined } : {}),
+    ...(typeof value.informationAnalysisId === 'string' && /^[0-9a-f-]{36}$/i.test(value.informationAnalysisId) ? { informationAnalysisId: value.informationAnalysisId } : {}),
     ...(Object.hasOwn(value, 'showSafeArea') ? { showSafeArea: value.showSafeArea === true } : {}),
     ...(Object.hasOwn(value, 'subtitleWordHighlight') ? { subtitleWordHighlight: value.subtitleWordHighlight === true } : {}),
   };
@@ -241,4 +242,3 @@ export function loadProjectCollection(storage: ProjectStorage, key: string, fall
     return { projects, writeAllowed: false, notice: '이전 목록을 백업하지 못했어요. 원본 보존을 위해 자동 저장을 중지했습니다.' };
   }
 }
-
