@@ -175,12 +175,44 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         const user = security.user(req); security.verifyMutation(req);
         const id = String(req.params.id);
         const row = db.prepare(`SELECT s.filename FROM projects p JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id WHERE p.owner_id=? AND p.id=? AND p.archived_at IS NULL`).get(user.id, id) as { filename: string } | undefined;
-        const segments = Array.isArray(req.body?.segments) ? req.body.segments : [];
-        if (!row || segments.length < 2 || segments.length > 20) throw new HttpError(400, 'INVALID_MERGE', '합칠 장면을 2개 이상 선택해 주세요.');
-        const ranges = segments.map((item: any) => ({ start: Number(item.start), end: Number(item.end) }));
+        const segments = Array.isArray(req.body?.segments)
+  ? req.body.segments
+  : [];
+
+if (!row || segments.length < 2 || segments.length > 20) {
+  throw new HttpError(
+    400,
+    'INVALID_MERGE',
+    '합칠 장면을 2개 이상 선택해 주세요.'
+  );
+}
+
+const ranges: Array<{ start: number; end: number }> =
+  segments.map((item: unknown) => {
+    const value = item as {
+      start?: unknown;
+      end?: unknown;
+    };
+
+    return {
+      start: Number(value.start),
+      end: Number(value.end),
+    };
+  });
         if (ranges.some((range: any) => !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start < 0 || range.end <= range.start || range.end - range.start > 60)) throw new HttpError(400, 'INVALID_RANGE', '합칠 장면의 구간을 확인해 주세요.');
         const stamp = Date.now(); const output = join(rendered, `${id}-merge-${stamp}.mp4`); const sourcePath = join(originals, row.filename);
-        const args: string[] = ['-y']; ranges.forEach(range => args.push('-ss', String(range.start), '-t', String(range.end - range.start), '-i', sourcePath));
+        const args: string[] = ['-y'];
+
+            ranges.forEach((range: { start: number; end: number }) => {
+              args.push(
+                '-ss',
+                String(range.start),
+                '-t',
+                String(range.end - range.start),
+                '-i',
+                sourcePath
+              );
+            });
         const inputs = ranges.map((_range: any, index: number) => `[${index}:v:0][${index}:a:0]`).join('');
         args.push('-filter_complex', `${inputs}concat=n=${ranges.length}:v=1:a=1[v][a]`, '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', '-movflags', '+faststart', output);
         await execFileAsync('ffmpeg', args, { cwd: rendered, maxBuffer: 4 * 1024 * 1024 });

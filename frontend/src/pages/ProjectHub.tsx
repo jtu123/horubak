@@ -23,6 +23,7 @@ import { useRecommendations } from '../services/useRecommendations';
 import { useRecommendationComparison } from '../services/useRecommendationComparison';
 import { RecommendationComparison } from '../components/RecommendationComparison';
 import { recommendationSourceIssue } from '../recommendation-model';
+import { requestBlob } from '../services/api';
 import '../styles/editor-v3.css';
 import '../styles/candidate-explorer.css';
 
@@ -69,6 +70,7 @@ export function ProjectHub() {
   const [clipLayout, setClipLayout] = useState<'grid' | 'list'>('grid');
   const [selectingClips, setSelectingClips] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [merging, setMerging] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
   useLayoutEffect(() => {
@@ -89,6 +91,16 @@ export function ProjectHub() {
   const orderLocked = searchingClips || clipSort !== 'saved';
   const visibleClips = searchClips(clips, clipQuery).sort((a, b) => clipSort === 'start' ? a.edit.start - b.edit.start : clipSort === 'name' ? a.title.localeCompare(b.title, 'ko') : clipSort === 'recent' ? b.updatedAt.localeCompare(a.updatedAt) : 0);
   const selectedClips = clips.filter(clip => selectedClipIds.includes(clip.id));
+  const mergeSelectedClips = async () => {
+    if (selectedClips.length < 2 || merging || !serverAuth || user?.guest) return;
+    setMerging(true);
+    try {
+      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/merge`, { method: 'POST', body: JSON.stringify({ segments: selectedClips.map(clip => ({ start: clip.edit.start, end: clip.edit.end })) }) });
+      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${project.title}-합본.mp4`; anchor.click(); URL.revokeObjectURL(url);
+      notify('선택한 클립을 합쳤어요', `${selectedClips.length}개 장면을 선택한 순서대로 만들었습니다.`);
+    } catch (error) { notify('합본에 실패했어요', error instanceof Error ? error.message : '장면을 합치지 못했습니다.', 'error'); }
+    finally { setMerging(false); }
+  };
   const clearClipSearch = () => { setClipQuery(''); setSelectedClipIds([]); clipSearchInput.current?.focus(); };
   const moveSavedClip = (clipId: string, direction: -1 | 1, button: HTMLButtonElement) => {
     if (!orderLocked && moveClip(project.id, clipId, direction)) pendingMoveFocus.current = button;
@@ -185,7 +197,7 @@ export function ProjectHub() {
           <div className="view-toggle" role="group" aria-label="클립 보기 방식"><button aria-label="클립 카드 보기" aria-pressed={clipLayout === 'grid'} onClick={() => setClipLayout('grid')}><Grid2X2 size={16} /></button><button aria-label="클립 목록 보기" aria-pressed={clipLayout === 'list'} onClick={() => setClipLayout('list')}><List size={17} /></button></div>
         </div>
         <div className="opus-saved-clip-status"><span role="status">표시 {visibleClips.length} / 전체 {clips.length}개</span>{orderLocked && <p id="clip-order-help">순서를 바꾸려면 검색을 지우고 저장 순서를 선택하세요.</p>}</div>
-        {selectingClips && clips.length > 0 && <div className="opus-clip-selection-bar"><label><input type="checkbox" aria-label="보이는 클립 모두 선택" checked={visibleClips.length > 0 && visibleClips.every(clip => selectedClipIds.includes(clip.id))} onChange={() => setSelectedClipIds(visibleClips.every(clip => selectedClipIds.includes(clip.id)) ? [] : visibleClips.map(clip => clip.id))} />전체 선택</label><span role="status">{selectedClips.length}개 선택</span><button className="btn secondary" disabled={!selectedClips.length} onClick={() => { downloadText('horubak-clips.json', JSON.stringify({ schemaVersion: 3, project: { id: project.id, title: project.title, duration: project.duration }, clips: selectedClips }, null, 2), 'application/json'); notify('선택한 클립의 편집 정보를 받았어요', 'JSON 파일이며 완성된 MP4 영상은 포함하지 않습니다.'); }}><Download size={15} />편집 정보 받기</button></div>}
+        {selectingClips && clips.length > 0 && <div className="opus-clip-selection-bar"><label><input type="checkbox" aria-label="보이는 클립 모두 선택" checked={visibleClips.length > 0 && visibleClips.every(clip => selectedClipIds.includes(clip.id))} onChange={() => setSelectedClipIds(visibleClips.every(clip => selectedClipIds.includes(clip.id)) ? [] : visibleClips.map(clip => clip.id))} />전체 선택</label><span role="status">{selectedClips.length}개 선택</span><button className="btn secondary" disabled={!selectedClips.length} onClick={() => { downloadText('horubak-clips.json', JSON.stringify({ schemaVersion: 3, project: { id: project.id, title: project.title, duration: project.duration }, clips: selectedClips }, null, 2), 'application/json'); notify('선택한 클립의 편집 정보를 받았어요', 'JSON 파일이며 완성된 MP4 영상은 포함하지 않습니다.'); }}><Download size={15} />편집 정보 받기</button><button className="btn primary" disabled={selectedClips.length < 2 || merging || !serverAuth || !!user?.guest} onClick={() => void mergeSelectedClips()}>{merging ? '합본 생성 중…' : '선택한 장면 합본'}</button></div>}
         {visibleClips.length ? <div className={'opus-clips-grid' + (clipLayout === 'list' ? ' is-list' : '')}>{visibleClips.map((clip, index) => <article key={clip.id} className={'opus-clip-card' + (selectedClipIds.includes(clip.id) ? ' is-selected' : '') + (active?.id === clip.id ? ' is-active' : '')}>
           <div className="opus-clip-cover"><button className="opus-clip-preview" aria-label={clip.title + ' 편집'} onClick={() => openClip(clip)}><SourcePoster project={project} candidateId={clip.edit.candidateId} start={clip.edit.start} sourceVersion={clip.recommendationRef?.sourceUploadId ?? posterSourceVersion} blockedReason={recommendationSourceIssue(clip, recommendations.source ?? transcriptState.source) ?? undefined} /><span className="opus-clip-duration">{formatTime(clip.edit.end - clip.edit.start)}</span><span className="opus-clip-play"><Play size={20} fill="currentColor" /></span></button>{selectingClips && <label className="opus-clip-checkbox"><input type="checkbox" aria-label={clip.title + ' 선택'} checked={selectedClipIds.includes(clip.id)} onChange={() => setSelectedClipIds(current => current.includes(clip.id) ? current.filter(id => id !== clip.id) : [...current, clip.id])} /></label>}</div>
           <div className="opus-clip-info"><h3><button onClick={() => openClip(clip)}>{clip.title}</button></h3><p>{formatTime(clip.edit.start)} — {formatTime(clip.edit.end)}<span>·</span>{clip.edit.aspectRatio ?? '9:16'}</p><div className="opus-clip-card-status"><span>{active?.id === clip.id ? '최근 편집' : '편집 저장됨'}</span>{sample && <small>샘플</small>}</div></div>
