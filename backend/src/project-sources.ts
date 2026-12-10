@@ -24,6 +24,11 @@ function srtTimestampToAss(value: string) {
 }
 
 function srtToAss(srt: string, width: number, height: number, fontSize: number, color: string, alignment: number, marginV: number, bold: number) {
+  // Use explicit coordinates so libass and the CSS preview share the same
+  // vertical anchors. ASS Alignment/MarginV alone can be interpreted
+  // differently when the video is scaled or padded.
+  const anchorY = alignment === 8 ? Math.round(height * 0.08) : alignment === 5 ? Math.round(height * 0.5) : Math.round(height * 0.9);
+  const anchorTag = `{\\an${alignment}\\pos(${Math.round(width / 2)},${anchorY})}`;
   const events: string[] = [];
   const blocks = srt.replace(/\r/g, '').split(/\n\s*\n/);
   for (const block of blocks) {
@@ -34,11 +39,11 @@ function srtToAss(srt: string, width: number, height: number, fontSize: number, 
     if (timing.length !== 2) continue;
     const text = lines.slice(timingIndex + 1).join('\\N').trim();
     if (!text) continue;
-    events.push(`Dialogue: 0,${srtTimestampToAss(timing[0])},${srtTimestampToAss(timing[1])},Default,,0,0,${marginV},,${text}`);
+    events.push(`Dialogue: 0,${srtTimestampToAss(timing[0])},${srtTimestampToAss(timing[1])},Default,,0,0,${marginV},,${anchorTag}${text}`);
   }
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${width}\nPlayResY: ${height}\nScaledBorderAndShadow: yes\n\n[V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,${fontSize},${color},&H00000000,&H00000000,&H99000000,${bold},0,0,0,100,100,0,0,1,2,1,${alignment},40,40,${marginV},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${events.join('\n')}\n`;
+Style: Default,Arial,${fontSize},${color},&H00000000,&H00000000,&HA6000000,${bold},0,0,0,100,100,0,0,3,0,0,${alignment},40,40,${marginV},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${events.join('\n')}\n`;
 }
 
 export function mountProjectSources(db: Database, directory = env.uploadDir): NonNullable<ServerOptions['mountSources']> {
@@ -276,7 +281,7 @@ const ranges: Array<{ start: number; end: number }> =
           const subtitleBold = body.subtitleBold === false ? 0 : 1;
           const subtitleColor = typeof body.subtitleColor === 'string' && /^#[0-9a-f]{6}$/i.test(body.subtitleColor)
           ? `&H00${body.subtitleColor.slice(5, 7)}${body.subtitleColor.slice(3, 5)}${body.subtitleColor.slice(1, 3)}` : '&H00FFFFFF';
-        const subtitleFilter = subtitle ? `subtitles=filename='${subtitleName}':force_style='Fontsize=${subtitleSize},PrimaryColour=${subtitleColor},Alignment=${subtitlePosition},MarginV=${subtitleMargin},Bold=${subtitleBold},Outline=2,Shadow=1'` : '';
+        const subtitleFilter = subtitle ? `subtitles=filename='${subtitleName}':force_style='Fontsize=${subtitleSize},PrimaryColour=${subtitleColor},Bold=${subtitleBold},Outline=2,Shadow=1'` : '';
         if (subtitle) writeFileSync(subtitlePath, srtToAss(subtitle, dimensions[0], dimensions[1], subtitleSize, subtitleColor, subtitlePosition, subtitleMargin, subtitleBold), 'utf8');
         const args = ['-y', '-ss', String(start), '-i', sourcePath, '-t', String(end - start), '-vf', subtitle ? `${vf},${subtitleFilter}` : vf, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-movflags', '+faststart', output];
         try {

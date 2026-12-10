@@ -137,7 +137,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
         }} onEnded={() => { onPlaying(false); onTime(edit.start); }} onError={() => { setError(true); onPlaying(false); }} /> : match || stillSample ? <div className="sample-visual" style={stillSample ? { transform: 'translate(' + (50 - edit.cropX) * .5 + '%, ' + (50 - edit.cropY) * .5 + '%)' } : undefined}><Poster project={project} candidateId={edit.candidateId} vertical /></div> : <div className="no-video"><FileVideo size={32} /><b>원본을 연결해 주세요</b><p>이 브라우저에서 영상을 재생합니다.</p></div>}
       </div>
       <span className="preview-watermark">{match ? '경기 샘플' : stillSample ? '샘플 이미지' : '원본 미리보기'}</span>
-     {edit.subtitleVisible && edit.subtitle && (
+     {!renderedUrl && edit.subtitleVisible && edit.subtitle && (
   <div
     className={
       'subtitle-overlay subtitle-' +
