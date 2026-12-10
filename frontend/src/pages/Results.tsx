@@ -61,12 +61,13 @@ export function Results() {
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [playing, setPlaying] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [renderedPreviewUrl, setRenderedPreviewUrl] = useState<string>();
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof projectHistoryApi.versions>>['versions']>([]);
   const [renderResults, setRenderResults] = useState<Awaited<ReturnType<typeof projectHistoryApi.results>>['results']>([]);
   const [historyBusy, setHistoryBusy] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
-  useEffect(() => { setPlaying(false); setTime(clip?.edit.start ?? 0); }, [id, clip?.id]);
+  useEffect(() => { setPlaying(false); setTime(clip?.edit.start ?? 0); return () => { if (renderedPreviewUrl) URL.revokeObjectURL(renderedPreviewUrl); }; }, [id, clip?.id, renderedPreviewUrl]);
   useEffect(() => { if (project && clip && project.activeClipId !== clip.id) selectClip(project.id, clip.id); }, [project?.id, project?.activeClipId, clip?.id, selectClip]);
   useEffect(() => {
     if (!project || !serverUser) return;
@@ -119,8 +120,8 @@ export function Results() {
         const saved = await projectHistoryApi.saveVersion(project.id, `렌더링 버전 ${versions.length + 1}`);
         versionId = saved.version.id; setVersions(current => [saved.version, ...current]);
       }
-      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ renderRequestId: crypto.randomUUID(), startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio, subtitleSrt: edit.subtitleVisible ? subtitles.content : '', subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold }) });
-      const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); URL.revokeObjectURL(url); notify('MP4 영상을 만들고 내려받았어요');
+      const blob = await requestBlob(`/api/projects/${encodeURIComponent(project.id)}/render`, { method: 'POST', body: JSON.stringify({ renderRequestId: crypto.randomUUID(),clipId: clip.id,versionId, startSeconds: edit.start, endSeconds: edit.end, aspectRatio: edit.aspectRatio,layout: edit.layout,cropX: edit.cropX,cropY: edit.cropY,scale: edit.scale, subtitleSrt: edit.subtitleVisible ? subtitles.content : '', subtitleVisible: edit.subtitleVisible, subtitleSize: edit.subtitleSize, subtitleColor: edit.subtitleColor, subtitlePosition: edit.subtitlePosition, subtitleBold: edit.subtitleBold }) });
+      const url = URL.createObjectURL(blob); setRenderedPreviewUrl(current => { if (current) URL.revokeObjectURL(current); return url; }); setTime(0); const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${clip.title}.mp4`; anchor.click(); notify('MP4 영상을 만들고 내려받았어요');
       if (serverUser) setRenderResults((await projectHistoryApi.results(project.id)).results);
     } catch (error) { notify('MP4 렌더링 실패', error instanceof Error ? error.message : 'MP4 영상을 만들지 못했어요.', 'error'); } finally { setRendering(false); }
   };
@@ -130,7 +131,7 @@ export function Results() {
       <Link className="btn secondary" to={editorPath}><PencilLine size={15} />편집으로 돌아가기</Link>
     </header>
     <div className="results-layout">
-      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewEdit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? transcript.source?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
+      <div className="results-preview"><div className="v3-panel-caption"><h2>클립 미리보기</h2><span>{profile.ratio} · {formatTime(edit.end - edit.start)}</span></div>{previewIssue ? <div className="v3-hub-empty" role="status"><Info size={24} /><p>{previewIssue}</p><Link to={editorPath} className="text-link">편집 화면에서 확인</Link></div> : <VideoPreview project={project} edit={previewEdit} time={time} renderedUrl={renderedPreviewUrl} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={clip.recommendationRef?.sourceUploadId ?? transcript.source?.uploadId} />}<div className="opus-preview-note"><Info size={14} />원본에 편집 설정을 적용한 미리보기입니다.</div></div>
       <section className="results-card" aria-label="출력과 다운로드">
         <div className="v3-output-heading"><h2>내보내기</h2><span className="tiny-tag">{serverUser ? '서버 작업공간' : '브라우저 데모'}</span></div>
         <div className="opus-output-spec"><span className="opus-output-ratio">{profile.ratio}</span><div><b>{profile.width} × {profile.height}</b><span>{formatTime(edit.end - edit.start)} · {info.sourceLabel}</span></div><Film size={20} /></div>

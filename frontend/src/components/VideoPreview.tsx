@@ -53,8 +53,8 @@ export function SourceReconnect({ project }: { project: Project }) {
   }} /></div>;
 }
 
-export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion }: {
-  project: Project; edit: EditState; time: number; playing: boolean;
+export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, renderedUrl, sourceVersion }: {
+  project: Project; edit: EditState; time: number; playing: boolean; renderedUrl?: string;
   onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string;
 }) {
   const { videos } = useWorkspace();
@@ -63,12 +63,13 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   const [error, setError] = useState(false);
   const [muted, setMuted] = useState(false);
   const [sampleMedia, setSampleMedia] = useState<{ source: string; url: string | null }>();
-  const previousEditKey = useRef<string>();
+  const previousEditKey = useRef<string | undefined>(undefined);
   const match = getSportsSample(project);
   const sampleSource = match?.videoUrl;
   const loadedSample = sampleMedia?.source === sampleSource ? sampleMedia : undefined;
   const uploadedSource = !!(project.sourceUploaded || sourceVersion);
-  const url = previewMediaUrl({ projectId: project.id, sourceUploaded: project.sourceUploaded, sourceVersion, localUrl: videos[project.id], sampleUrl: loadedSample?.url });
+  const sourceUrl = previewMediaUrl({ projectId: project.id, sourceUploaded: project.sourceUploaded, sourceVersion, localUrl: videos[project.id], sampleUrl: loadedSample?.url });
+  const url = renderedUrl ?? sourceUrl;
   const stillSample = project.source === 'sample' && !match && !url;
   const canMute = !!url && !match;
   const mediaError = error || loadedSample?.url === null;
