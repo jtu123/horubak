@@ -1,4 +1,5 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import express from 'express';
@@ -121,6 +122,48 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         next(error);
       });
     });
+    // SFR-024: immutable project snapshots.
+    app.get('/api/projects/:id/versions', (req, res) => {
+      const user = security.user(req);
+      const rows = db.prepare('SELECT id,version_number AS versionNumber,label,created_at AS createdAt FROM project_versions WHERE owner_id=? AND project_id=? ORDER BY version_number DESC').all(user.id, String(req.params.id));
+      res.json({ versions: rows });
+    });
+    app.post('/api/projects/:id/versions', express.json({ limit: '4mb' }), (req, res) => {
+      const user = security.user(req); security.verifyMutation(req);
+      const projectId = String(req.params.id);
+      const project = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=? AND archived_at IS NULL').get(user.id, projectId) as { document: string } | undefined;
+      if (!project) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      const label = typeof req.body?.label === 'string' ? req.body.label.slice(0, 100) : '';
+      const next = Number(db.prepare('SELECT COALESCE(MAX(version_number),0)+1 AS next FROM project_versions WHERE owner_id=? AND project_id=?').get(user.id, projectId)?.next ?? 1);
+      const id = randomUUID(); const createdAt = new Date().toISOString();
+      db.prepare('INSERT INTO project_versions(id,owner_id,project_id,version_number,label,document,created_at) VALUES(?,?,?,?,?,?,?)').run(id, user.id, projectId, next, label, project.document, createdAt);
+      res.status(201).json({ version: { id, versionNumber: next, label, createdAt } });
+    });
+    app.post('/api/projects/:id/versions/:versionId/restore', express.json({ limit: '4mb' }), (req, res) => {
+      const user = security.user(req); security.verifyMutation(req);
+      const projectId = String(req.params.id); const versionId = String(req.params.versionId);
+      const row = db.prepare('SELECT document FROM project_versions WHERE owner_id=? AND project_id=? AND id=?').get(user.id, projectId, versionId) as { document: string } | undefined;
+      if (!row) throw new HttpError(404, 'NOT_FOUND', '복원할 버전을 찾을 수 없습니다.');
+      const current = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=? AND archived_at IS NULL').get(user.id, projectId) as { document: string } | undefined;
+      if (!current) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      db.transaction(() => {
+        db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=?').run(row.document, user.id, projectId);
+        db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(user.id);
+      });
+      res.json({ project: JSON.parse(row.document) });
+    });
+    // SFR-025: rendered files remain addressable after the initial download.
+    app.get('/api/projects/:id/render-results', (req, res) => {
+      const user = security.user(req);
+      const rows = db.prepare('SELECT id,clip_id AS clipId,version_id AS versionId,display_name AS displayName,status,error_message AS errorMessage,created_at AS createdAt FROM render_results WHERE owner_id=? AND project_id=? ORDER BY created_at DESC').all(user.id, String(req.params.id));
+      res.json({ results: rows.map(row => ({ ...row, downloadUrl: `/api/projects/${encodeURIComponent(String(req.params.id))}/render-results/${encodeURIComponent(String(row.id))}/download` })) });
+    });
+    app.get('/api/projects/:id/render-results/:resultId/download', (req, res, next) => {
+      const user = security.user(req);
+      const row = db.prepare('SELECT filename,display_name,status FROM render_results WHERE owner_id=? AND project_id=? AND id=?').get(user.id, String(req.params.id), String(req.params.resultId)) as { filename: string; display_name: string; status: string } | undefined;
+      if (!row || row.status !== 'completed') throw new HttpError(404, 'NOT_FOUND', '다운로드할 결과 영상을 찾을 수 없습니다.');
+      res.download(row.filename, row.display_name, error => { if (error && !res.headersSent) next(error); });
+    });
     app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
       try {
         const user = security.user(req);
@@ -139,6 +182,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
         const layout = body.layout === 'full' ? 'full' : 'cropped';
         const stamp = Date.now();
         const output = join(rendered, `${id}-${stamp}.mp4`);
+        const resultId = randomUUID();
         const subtitleName = `${id}-${stamp}.ass`;
         const subtitlePath = join(rendered, subtitleName);
         const subtitle = typeof body.subtitleSrt === 'string' ? body.subtitleSrt.slice(0, 200_000) : '';
@@ -178,7 +222,12 @@ export function mountProjectSources(db: Database, directory = env.uploadDir): No
           throw new HttpError(500, 'RENDER_FAILED', 'FFmpeg가 영상을 만들지 못했습니다. 백엔드 콘솔의 렌더링 오류를 확인해 주세요.');
         }
         if (subtitle) rmSync(subtitlePath, { force: true });
-        res.download(output, `${id}.mp4`, error => { rmSync(output, { force: true }); if (error && !res.headersSent) next(error); });
+        const clipId = typeof body.clipId === 'string' ? body.clipId : null;
+        const versionId = typeof body.versionId === 'string' ? body.versionId : null;
+        const displayName = typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName.slice(0, 180) : `${id}.mp4`;
+        db.prepare('INSERT INTO render_results(id,owner_id,project_id,clip_id,version_id,filename,display_name,status,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+          .run(resultId, user.id, id, clipId, versionId, output, displayName.endsWith('.mp4') ? displayName : `${displayName}.mp4`, 'completed', null, new Date().toISOString());
+        res.download(output, displayName.endsWith('.mp4') ? displayName : `${displayName}.mp4`, error => { if (error && !res.headersSent) next(error); });
       } catch (error) { next(error); }
     });
   };
