@@ -8,6 +8,7 @@ import subprocess
 import threading
 import socket
 import time
+import copy
 
 import pytest
 from fastapi import HTTPException
@@ -211,10 +212,9 @@ def test_actual_assembly_canonical_captions_and_silent_source(tmp_path, monkeypa
     assert frame(ffmpeg, output, 1.2) != frame(ffmpeg, output, 1.7)
     # A 2-FPS source must be normalized before ASS evaluation: at 1.4s the
     # first word has ended, so the highlighted and plain renders must match.
-    plain_body = assembly_payload(1)
-    plain_body["clips"][0]["edit"] = canonical_payload()["edit"]
-    plain_body["clips"][0]["edit"].update(subtitleHighlightKeywords=["고정"], subtitleHighlightColor="#ff0000",
-                                                   subtitleWordHighlight=False)
+    plain_body = copy.deepcopy(body)
+
+    plain_body["clips"][0]["edit"]["subtitleWordHighlight"] = False
     with TestClient(app) as client:
         plain_response = client.post("/api/media/render-assembly", json=plain_body)
     assert plain_response.status_code == 200, plain_response.text[:500] if plain_response.status_code != 200 else ""
@@ -334,6 +334,5 @@ def test_actual_assembly_native_failure_reaps_child_slot_and_files(tmp_path, mon
         session.close()
     assert not lock.locked() and not session.directory.exists()
 
-   plain_body = assembly_payload(1)
-plain_body["source"] = body["source"].copy()
-plain_body["clips"][0]["edit"] = canonical_payload()["edit"]
+    plain_body = assembly_payload(1)
+    plain_body["clips"][0]["edit"] = canonical_payload()["edit"]
