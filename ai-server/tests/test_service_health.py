@@ -3,7 +3,6 @@ from fastapi.testclient import TestClient
 
 import main
 import full_tracking_control
-import tracking
 
 
 def test_public_liveness_remains_available_without_service_configuration(monkeypatch):
@@ -25,9 +24,7 @@ def test_authenticated_health_does_not_initialize_models_storage_or_jobs(monkeyp
     monkeypatch.setenv('ANALYSIS_SERVICE_TOKEN', token)
     def unexpected(*args, **kwargs):
         raise AssertionError('Connectivity must not perform analysis or access storage')
-    monkeypatch.setattr(tracking, 'verify_model', unexpected)
     monkeypatch.setattr(full_tracking_control, 'configured_store', unexpected)
-    monkeypatch.setattr(main.subprocess, 'run', unexpected)
     with TestClient(main.app) as client:
         response = client.get('/api/health', headers={'Authorization': 'Bearer ' + token})
         assert response.status_code == 200

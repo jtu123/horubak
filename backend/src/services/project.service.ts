@@ -16,12 +16,12 @@ function readContentProfile(value: unknown): StagedProject['contentProfile'] {
   catch { throw new HttpError(400, 'INVALID_CONTENT_PROFILE', '제작 목적을 확인해 주세요.'); }
   const profile = object(parsed);
   const purpose = text(profile.purpose, 80, '제작 목적');
-  const focus = profile.focus === undefined ? undefined : text(profile.focus, 160, '남기고 싶은 순간', 0);
   const signals = profile.signals ?? [];
   if (!Array.isArray(signals) || signals.length > SIGNALS.size || !signals.every(signal => SIGNALS.has(signal))) {
     throw new HttpError(400, 'INVALID_CONTENT_PROFILE', '영상 단서를 확인해 주세요.');
   }
-  return { purpose, ...(focus ? { focus } : {}), signals: [...new Set<ContentSignal>(signals)] };
+  // 등록 화면은 제작 목적만 받는다. 관심 대상(focus)은 추천 화면에서 따로 저장한다.
+  return { purpose, signals: [...new Set<ContentSignal>(signals)] };
 }
 
 export async function inspectStagedProject(body: unknown, file: Express.Multer.File | undefined, signal: AbortSignal): Promise<StagedProject> {

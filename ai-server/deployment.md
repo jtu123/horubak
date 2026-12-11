@@ -28,10 +28,8 @@ Docker 빌드 중 `preload_model.py`가 공개 `small` 모델 파일을 이미�
 
 - `GET /health`는 공개 상태 확인용 `{ "status": "ok" }`만 반환한다.
 - 모든 `/api/*`는 `Authorization: Bearer <ANALYSIS_SERVICE_TOKEN>`을 요구한다. 비밀 미설정 시 503, 불일치 시 401이다.
-- `POST /api/stt/transcribe`는 multipart `file` 하나를 받는다. 확장자를 신뢰하지 않고 FFprobe로 오디오와 길이를 검사한 뒤 FFmpeg로 첫 오디오 트랙을 추출한다. MP4/MOV/MKV/WebM/WAV/MP3 등 설치된 FFmpeg가 인식하는 파일을 지원한다. URL이나 클라이언트 파일 경로는 받지 않는다.
-- Cloud Run HTTP/1 요청 제한은 32MiB다. 현재 Uvicorn과 서버 요청 경로는 HTTP/1이므로 데모 파일 제한을 25MiB, Cloudflare multipart 요청을 26MiB로 맞춘다. Cloud Run 배포 명령이 Python `MAX_UPLOAD_BYTES=26214400`을 설정한다. 단순히 `--use-http2`만 켜서 이 제한을 우회하지 않는다. 원본 길이는 최대 1시간이지만 이는 처리 가능 길이를 입증한 성능 기준이 아니다. 임시 원본과 추출 음성은 Cloud Run 메모리를 사용하는 파일시스템에 저장되며 성공·실패 시 정리한다. 이 서비스에 원본을 영구 보관하지 않는다.
-- 전사 프로세스는 기본 600초에 종료한다. FFmpeg는 기본 90초, FFprobe는 20초, Gemini는 기본 60초다. 브라우저의 전체 분석 요청 기한은 업로드·응답을 포함해 15분이다. 전사 중 추가 전사 요청은 503과 `Retry-After: 15`를 반환한다. 모델은 요청별 격리 프로세스에서 지연 로드해 시간 초과 시 네이티브 추론도 종료한다.
-- 전사 결과는 기존 `{language,segments:[{start,end,text}]}`에 업로드 파일의 `sourceSha256`을 추가한다. 시간은 원본 초 단위다.
+- 원본 영상은 브라우저가 원본 저장소에 직접 올린다. 이 서버의 `/api/*`는 모두 4MiB 이하 JSON만 받으며, 업로드 multipart 경로(구버전 `/api/stt/transcribe`, `/api/tracking/analyze`)는 2026-12-11에 제거했다.
+- 전사는 `/api/transcripts/full/jobs/*` 전체 전사 작업으로 처리한다. 결과 형식과 제한은 `contracts/transcript-words-v1.md`를 따른다.
 - `/api/highlights/context-check`와 `/api/highlights/recommend`는 lee의 계약을 유지한다. JSON 본문은 4MiB 이하, 자막은 최대 20,000개다. Gemini 설정이 없으면 실제 LLM 검토는 503이며 샘플 성공으로 바꾸지 않는다. 기존 문장 경계 규칙은 독립적으로 동작한다.
 
 요청 본문·전사·토큰을 접근 로그에 남기지 않는다. 컨테이너의 시스템 로그에도 비밀 값이 없도록 관리한다. `/health` 정상은 외부 공급자 호출까지 정상이라는 뜻은 아니다.

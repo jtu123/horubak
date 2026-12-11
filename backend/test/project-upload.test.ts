@@ -115,7 +115,7 @@ test('Node 파일 등록은 인증 후 디스크에서 분석하고 임시 파�
   assert.equal(registered[0].projectId, projectId);
   assert.equal(registered[0].file.size, media.byteLength);
   assert.notEqual(registered[0].file.filename, projectId + '.mp4');
-  assert.deepEqual(registered[0].contentProfile, { purpose: '하이라이트', focus: '전반', signals: ['visual'] });
+  assert.deepEqual(registered[0].contentProfile, { purpose: '하이라이트', signals: ['visual'] });
   assert.deepEqual(await readdir(join(uploadDir, '.staging')), []);
 
   rejectRegistration = true;

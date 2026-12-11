@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, AudioLines, Clapperboard, Clock3, Grid2X2, Image, List, Plus, Search, SlidersHorizontal, Star, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Clapperboard, Clock3, Grid2X2, Image, List, Plus, Search, Star, X } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { SourcePoster } from '../components/SourcePoster';
 import { ProjectMenu } from '../components/lucian/ProjectMenu';
@@ -14,17 +14,9 @@ import { getProjectLabel } from '../data';
 import { getDashboardSampleProject, SPORTS_SAMPLES, type SportsSample } from '../sports-samples';
 import { getActiveClip, getProjectClips } from '../workspace-model';
 import { formatTime } from '../lib';
-import type { ContentSignal, Project } from '../types';
+import type { Project } from '../types';
 import '../styles/reference-dashboard.css';
 
-const SIGNALS: Array<{ value: ContentSignal | 'all'; label: string }> = [
-  { value: 'all', label: '모든 영상' }, { value: 'speech', label: '발화·대화' },
-  { value: 'visual', label: '장면·행동' }, { value: 'music', label: '음악·소리' }, { value: 'screen', label: '화면·자료' },
-];
-function hasSignal(project: Project, signal: ContentSignal) {
-  const signals = project.contentProfile?.signals;
-  return signals ? signals.includes(signal) : project.genre !== 'general' && signal === 'speech';
-}
 function projectPath(project: Project) {
   const base = '/projects/' + encodeURIComponent(project.id);
   return ['processing', 'failed', 'cancelled'].includes(project.status) ? base + '/processing' : base;
@@ -35,7 +27,6 @@ export function Dashboard() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const view = params.get('view') ?? 'all';
-  const [signal, setSignal] = useState<ContentSignal | 'all'>('all');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState('recent');
   const { layout, changeLayout, gridRef } = useProjectView();
@@ -46,7 +37,7 @@ export function Dashboard() {
   const search = useRef<HTMLInputElement>(null);
   const recoverFocus = useRef(false);
 
-  useEffect(() => { if (recoverFocus.current) { recoverFocus.current = false; search.current?.focus({ preventScroll: true }); } }, [query, signal, view]);
+  useEffect(() => { if (recoverFocus.current) { recoverFocus.current = false; search.current?.focus({ preventScroll: true }); } }, [query, view]);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'k' && !event.isComposing) { event.preventDefault(); search.current?.scrollIntoView({ block: 'center', behavior: 'instant' }); search.current?.focus({ preventScroll: true }); } };
     window.addEventListener('keydown', handler);
@@ -54,15 +45,14 @@ export function Dashboard() {
   }, []);
 
   const filtered = searchProjects(projects, { query, genre: 'all', view })
-    .filter(project => signal === 'all' || hasSignal(project, signal))
     .sort((a, b) => sort === 'name' ? a.title.localeCompare(b.title, 'ko') : sort === 'old' ? a.updatedAt.localeCompare(b.updatedAt) : b.updatedAt.localeCompare(a.updatedAt));
   const recent = [...projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   const recentPath = recent ? projectPath(recent) : '';
   const recentClip = recent && (recent.status === 'ready' || recent.status === 'completed') ? getActiveClip(recent) : undefined;
   const title = view === 'favorites' ? '즐겨찾기' : view === 'exports' ? '편집 결과' : '프로젝트';
   const open = (project: Project) => navigate(projectPath(project));
-  const reset = () => { recoverFocus.current = true; setQuery(''); setSignal('all'); if (view !== 'all') navigate('/projects'); };
-  const removeFilter = (key: FilterKey) => { recoverFocus.current = true; if (key === 'query') setQuery(''); else if (key === 'genre') setSignal('all'); else navigate('/projects'); };
+  const reset = () => { recoverFocus.current = true; setQuery(''); if (view !== 'all') navigate('/projects'); };
+  const removeFilter = (key: FilterKey) => { recoverFocus.current = true; if (key === 'query') setQuery(''); else if (key === 'view') navigate('/projects'); };
   const openSample = (match: SportsSample) => {
     const project = getDashboardSampleProject(projects, match, serverAuth && !!user && !user.guest);
     if (projects.some(item => item.id === project.id)) {
@@ -94,7 +84,7 @@ export function Dashboard() {
       <span className="opus-create-card-copy"><b>새 영상 만들기</b><small>파일을 올리거나 영상 링크로 시작하세요 · MP4 · MOV · 최대 4GB</small></span>
       <ArrowRight className="opus-create-card-arrow" size={18} aria-hidden="true" />
     </Link>}
-    {recent && !query && signal === 'all' && view === 'all' && <section className="dashboard-recent" aria-label="최근 작업">
+    {recent && !query && view === 'all' && <section className="dashboard-recent" aria-label="최근 작업">
       <div className="dashboard-recent-copy">
         <span><Clock3 size={14} aria-hidden="true" />최근 작업</span>
         <h2 title={recent.title}>{recent.title}</h2>
@@ -113,7 +103,6 @@ export function Dashboard() {
     <nav className="project-view-tabs" aria-label="프로젝트 모음"><Link to="/projects" aria-current={view === 'all' ? 'page' : undefined}>전체 프로젝트</Link><Link to="/projects?view=favorites" aria-current={view === 'favorites' ? 'page' : undefined}><Star size={14} />즐겨찾기</Link><Link to="/projects?view=exports" aria-current={view === 'exports' ? 'page' : undefined}>편집 결과</Link><span className="collection-summary" role="status">{filtered.length}개 프로젝트</span></nav>
     <div className="project-toolbar">
       <div className="search-field"><Search size={16} /><input ref={search} id="project-search" aria-label="프로젝트 이름 검색" placeholder="프로젝트 검색" value={query} onChange={event => setQuery(event.target.value)} />{query && <button className="icon-button" aria-label="검색 지우기" onClick={() => { setQuery(''); search.current?.focus(); }}><X size={14} /></button>}</div>
-      <label className="signal-filter"><SlidersHorizontal size={15} /><span className="sr-only">콘텐츠 특성 필터</span><select aria-label="콘텐츠 특성 필터" value={signal} onChange={event => setSignal(event.target.value as ContentSignal | 'all')}>{SIGNALS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
       <label className="sort-control"><span className="sr-only">프로젝트 정렬</span><select aria-label="프로젝트 정렬" value={sort} onChange={event => setSort(event.target.value)}><option value="recent">최근 수정순</option><option value="old">오래된 순</option><option value="name">이름순</option></select></label>
       <div className="view-toggle" role="group" aria-label="프로젝트 보기 방식"><button aria-label="카드 보기" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}><Grid2X2 size={16} /></button><button aria-label="목록 보기" aria-pressed={layout === 'list'} onClick={() => changeLayout('list')}><List size={17} /></button></div>
     </div>
@@ -139,7 +128,7 @@ export function Dashboard() {
         </>}</ProjectMenu>;
       })}
     </div>
-    {!filtered.length && <>{signal !== 'all' && <div className="signal-recovery"><p>{SIGNALS.find(item => item.value === signal)?.label} 특성에 맞는 프로젝트가 없어요.</p><button className="text-link" onClick={reset}>모든 영상 보기<ArrowRight size={14} /></button></div>}<SearchRecovery projects={projects} filter={{ query, genre: 'all', view }} onRemove={removeFilter} onReset={reset} onNew={() => navigate('/projects/new')} /></>}
+    {!filtered.length && <><SearchRecovery projects={projects} filter={{ query, genre: 'all', view }} onRemove={removeFilter} onReset={reset} onNew={() => navigate('/projects/new')} /></>}
     {browsingSamples && <Modal title="경기 샘플" onClose={() => setBrowsingSamples(false)}>
       <div className="sports-sample-options">
         {SPORTS_SAMPLES.map(match => <button type="button" className="sports-sample-option" key={match.id} onClick={() => openSample(match)}>
