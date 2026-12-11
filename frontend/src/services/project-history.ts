@@ -1,7 +1,7 @@
 import { request } from './api';
 
 export interface ProjectVersion { id: string; versionNumber: number; label: string; createdAt: string }
-export interface RenderResult { id: string; clipId: string | null; versionId: string | null; displayName: string; status: 'completed' | 'failed'; errorMessage: string | null; createdAt: string; downloadUrl: string }
+export interface RenderResult { id: string; clipId: string | null; versionId: string | null; displayName: string; status: 'completed' | 'failed'; errorMessage: string | null; createdAt: string; downloadUrl: string | null }
 
 export const projectHistoryApi = {
   versions: (projectId: string, signal?: AbortSignal) => request<{ versions: ProjectVersion[] }>(`/api/projects/${encodeURIComponent(projectId)}/versions`, { signal }),

@@ -31,7 +31,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  const project={id:projectId,title:'전체 자료',genre:'lecture',source:'file',sourceName:'fixture.mp4',fileSize:5000,duration:125,status:'ready',progress:100,favorite:false,createdAt:stamp,updatedAt:stamp,clips:[{id:'A',title:'교차 창',edit,createdAt:stamp,updatedAt:stamp}]};
  assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:0,projects:[project]})).status,200);
  const source={uploadId,filename:'fixture.mp4',size:5000,duration:125,width:640,height:360,objectKey:`originals/${ownerId}/${projectId}/${uploadId}`,generation:'1',checksum:'fixture'};
- db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,projectId,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
+ db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,projectId,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
  const root='/api/information/projects/'+projectId,path=root+'/jobs';
  assert.deepEqual((await owner.send(path+'/config')).value,config);
  assert.equal((await owner.send(path+'/latest')).value.job,null);
@@ -77,7 +77,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[fractional]})).status,200);
  const exact=await owner.send(root+'/analyze','POST',{clipId:'A'});assert.equal(exact.status,200);assert.equal(nativeCalls,1);assert.equal(exact.value.analysis.startSeconds,14.001);
  holdStatus=true;const waiting=new Promise<void>(r=>{statusEntered=r;});const stale=owner.send(path+'/'+jobId);await Promise.race([waiting,stale.then(x=>{throw new Error("Status returned before provider: "+JSON.stringify(x));})]);
- db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'2'}),uploadId);statusRelease?.();assert.equal((await stale).status,409);holdStatus=false;
+ db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'2'}),uploadId);statusRelease?.();assert.equal((await stale).status,409);holdStatus=false;
  assert.equal((await owner.send(path+'/latest')).value.job,null);
  assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:true,reason:'완료 작업 보관'})).status,200);
  assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:false,reason:'완료 작업 복원'})).status,200);

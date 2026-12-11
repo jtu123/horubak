@@ -36,7 +36,7 @@ const body = (req: Request) => {
 export function mountFullTracking(app: Express, db: Database, security: Security, options: Options) {
   const router = express.Router({ mergeParams: true });
   const uploads = (owner: string, project: string, sourceRevision: string, ready: boolean) => db.prepare(
-    `SELECT * FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS ${ready ? 'NOT ' : ''}NULL ORDER BY created_at DESC,rowid DESC LIMIT 1`,
+    `SELECT * FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS ${ready ? 'NOT ' : ''}NULL ORDER BY created_at DESC,rowid DESC LIMIT 1`,
   ).get(owner, project, sourceRevision) as unknown as UploadRow | undefined;
   const jobRow = (owner: string, project: string, id: string) => db.prepare('SELECT * FROM tracking_full_jobs WHERE owner_id=? AND project_id=? AND id=?').get(owner, project, id) as unknown as JobRow | undefined;
   const latest = (owner: string, project: string) => db.prepare('SELECT * FROM tracking_full_jobs WHERE owner_id=? AND project_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(owner, project) as unknown as JobRow | undefined;
@@ -90,7 +90,7 @@ export function mountFullTracking(app: Express, db: Database, security: Security
     const rows = db.prepare('SELECT job_json FROM tracking_full_jobs WHERE owner_id=? AND project_id=? AND source_revision=?').all(ctx.ownerId, ctx.projectId, ctx.sourceRevision);
     if (rows.some(row => activeJob(JSON.parse(String(row.job_json))))) throw new HttpError(409, 'TRACKING_IN_PROGRESS', '실행 중인 전체 분석을 중단한 뒤 원본을 변경해 주세요.');
   };
-  const newestUpload = (ctx: Context) => db.prepare('SELECT upload_id FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
+  const newestUpload = (ctx: Context) => db.prepare('SELECT upload_id FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
     .get(ctx.ownerId, ctx.projectId, ctx.sourceRevision)?.upload_id;
   const mutation = [
     (req: Request, _res: express.Response, next: express.NextFunction) => { context(req); security.verifyMutation(req); configured(); if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.'); next(); },
@@ -146,13 +146,13 @@ export function mountFullTracking(app: Express, db: Database, security: Security
     const session = uploadSession(value, uploadId, options.analysis); const date = new Date().toISOString();
     db.transaction(() => {
       noReservedJob(ctx);
-      db.prepare('INSERT INTO tracking_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+      db.prepare('INSERT INTO project_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
         .run(ctx.ownerId, ctx.projectId, uploadId, ctx.sourceRevision, filename, size, String(input.contentType), JSON.stringify(session), null, date, date);
     });
     res.status(201).json(session);
   });
   router.post('/source/:uploadId/complete', ...mutation, async (req, res) => {
-    const ctx = context(req); const row = db.prepare('SELECT * FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND upload_id=?').get(ctx.ownerId, ctx.projectId, String(req.params.uploadId)) as unknown as UploadRow | undefined;
+    const ctx = context(req); const row = db.prepare('SELECT * FROM project_source_uploads WHERE owner_id=? AND project_id=? AND upload_id=?').get(ctx.ownerId, ctx.projectId, String(req.params.uploadId)) as unknown as UploadRow | undefined;
     if (!row) throw missing(); if (row.source_revision !== ctx.sourceRevision) throw sourceChanged();
     if (row.source_json) return res.json({ source: sourceResult(JSON.parse(row.source_json)) });
     if (newestUpload(ctx) !== row.upload_id) throw new HttpError(409, 'UPLOAD_SUPERSEDED', '더 최근에 선택한 원본의 업로드를 완료해 주세요.');
@@ -165,9 +165,9 @@ export function mountFullTracking(app: Express, db: Database, security: Security
     db.transaction(() => {
       noReservedJob(ctx);
       if (newestUpload(ctx) !== row.upload_id) throw new HttpError(409, 'UPLOAD_SUPERSEDED', '원본 업로드가 변경됐습니다. 최신 업로드를 확인해 주세요.');
-      db.prepare('UPDATE tracking_source_uploads SET source_json=?,updated_at=? WHERE owner_id=? AND project_id=? AND upload_id=?').run(JSON.stringify(source), date, ctx.ownerId, ctx.projectId, row.upload_id);
+      db.prepare('UPDATE project_source_uploads SET source_json=?,updated_at=? WHERE owner_id=? AND project_id=? AND upload_id=?').run(JSON.stringify(source), date, ctx.ownerId, ctx.projectId, row.upload_id);
       // A completed replacement supersedes only old upload sessions, never an active job.
-      db.prepare('DELETE FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND upload_id<>?').run(ctx.ownerId, ctx.projectId, row.upload_id);
+      db.prepare('DELETE FROM project_source_uploads WHERE owner_id=? AND project_id=? AND upload_id<>?').run(ctx.ownerId, ctx.projectId, row.upload_id);
       const projectRow = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(ctx.ownerId, ctx.projectId);
       const document = JSON.parse(String(projectRow!.document));
       document.sourceUploaded = true;
@@ -258,7 +258,7 @@ export function mountFullTracking(app: Express, db: Database, security: Security
     const versioned = version !== undefined || nestedVersion;
     let ctx = versioned ? context(req) : undefined;
     if (versioned && (nestedVersion || typeof version !== 'string')) throw sourceChanged();
-    if (!db.prepare('SELECT 1 FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL').get(owner.id, projectId)) {
+    if (!db.prepare('SELECT 1 FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL').get(owner.id, projectId)) {
       if (versioned) throw sourceChanged();
       return next();
     }

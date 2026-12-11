@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { DATABASE_SCHEMA } from './database-contract.js';
+import { DATABASE_SCHEMA, migrateDatabase } from './database-contract.js';
 
 class LocalDatabase extends DatabaseSync {
   transaction<T>(run: () => T): T {
@@ -21,7 +21,8 @@ export function openDatabase(path: string) {
   if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true });
   const db = new LocalDatabase(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+  db.transaction(() => migrateDatabase(db));
   db.exec(DATABASE_SCHEMA);
-  db.exec('PRAGMA user_version = 2;');
+  db.exec('PRAGMA user_version = 3;');
   return db;
 }

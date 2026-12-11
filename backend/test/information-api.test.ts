@@ -29,7 +29,7 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  const project={id,title:'자료',genre:'general',source:'file',sourceName:'local.mp4',fileSize:5000,duration:60,status:'ready',progress:100,favorite:false,createdAt:stamp,updatedAt:stamp,clips:[{id:'A',title:'장면',edit,createdAt:stamp,updatedAt:stamp}]};
  assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:0,projects:[project]})).status,200);
  const source={uploadId,filename:'local.mp4',size:5000,duration:60,width:1920,height:1080,objectKey:`originals/${ownerId}/${id}/${uploadId}`,generation:'1',checksum:'local-checksum'};
- db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,id,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
+ db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,id,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
  const path='/api/information/projects/'+id;
  assert.equal((await owner.send(path+'?clipId=A')).data.analysis,null);
  assert.equal((await other.send(path+'?clipId=A')).status,404);
@@ -45,7 +45,7 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  assert.equal(render.status,200);await render.arrayBuffer();assert.ok(rendered);assert.equal(Object.hasOwn(rendered!,'informationAnalysis'),false);const payload=rendered!.edit as Record<string,unknown>;
  assert.deepEqual(payload.informationAnalysis,analysis);assert.equal(Object.hasOwn(payload,'informationAnalysisId'),false);
  const bad=await fetch(base+'/api/projects/'+id+'/render',{method:'POST',headers:{Cookie:owner.cookie,Origin:origin,'X-CSRF-Token':owner.csrf,'Content-Type':'application/json'},body:JSON.stringify({clipId:'A',sourceUploadId:uploadId,sourceGeneration:'1',workspaceVersion:2,transcript:null,edit:{...changed.clips[0]!.edit,informationAnalysisId:randomUUID()}})});assert.equal(bad.status,409);await bad.arrayBuffer();
- const replacement={...source,generation:'2'};db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify(replacement),uploadId);
+ const replacement={...source,generation:'2'};db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify(replacement),uploadId);
  assert.equal((await owner.send(path+'?clipId=A')).data.analysis,null);
  hold=true;let reached!:()=>void;const ready=new Promise<void>(r=>{reached=r;});entered=reached;
  const pending=owner.send(path+'/analyze','POST',{clipId:'A'});await ready;
@@ -56,7 +56,7 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  assert.match(String(privateRequest!.attemptId),/^[a-f0-9-]{36}$/);assert.notEqual(privateRequest!.attemptId,privateRequest!.analysisId);
  assert.equal(cancels,1);assert.deepEqual(cancelRequest,{ownerId,projectId:id,analysisId:privateRequest!.analysisId,attemptId:privateRequest!.attemptId});
 
- db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'3'}),uploadId);release?.();
+ db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'3'}),uploadId);release?.();
  assert.equal((await pending).status,409);assert.equal((await owner.send(path+'?clipId=A')).data.analysis,null);
  hold=false;const jobId=randomUUID(),currentSource={...source,generation:'3'};
  db.prepare('INSERT INTO tracking_full_jobs VALUES(?,?,?,?,?,?,?,?,?,?)').run(jobId,ownerId,id,revision(project),uploadId,JSON.stringify(currentSource),JSON.stringify({sourceSha256:'a'.repeat(64),processedSeconds:60,state:'completed'}),1,stamp,stamp);
@@ -69,9 +69,9 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  const oldAttempt=privateRequest!.attemptId,stableId=privateRequest!.analysisId;subjectEntered=undefined;
  const retry=await owner.send(path+'/analyze','POST',{clipId:'A'});assert.equal(retry.status,200);assert.equal(retry.data.analysis.id,stableId);assert.notEqual(privateRequest!.attemptId,oldAttempt);
  const previousWindows=subjectCalls;
- db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'4'}),uploadId);
+ db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'4'}),uploadId);
  const newer=await owner.send(path+'/analyze','POST',{clipId:'A'});assert.equal(newer.status,200);assert.equal(subjectCalls,previousWindows);assert.equal(newer.data.analysis.subjectRegions,undefined);
- db.prepare('UPDATE tracking_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'5'}),uploadId);hold=true;
+ db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'5'}),uploadId);hold=true;
  let partialEntered!:()=>void;const partialReady=new Promise<void>(r=>{partialEntered=r;});entered=partialEntered;
  const native=owner.send(path+'/analyze','POST',{clipId:'A'});await partialReady;
  assert.equal((await owner.send(path+'/cancel','POST',{clipId:'A'})).status,200);release?.();

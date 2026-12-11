@@ -25,8 +25,8 @@ async function playbackFixture(t: TestContext) {
   const replaceSource = (uploadId = randomUUID()) => {
     const source = { uploadId, filename: metadata.sourceName, size: metadata.fileSize, duration: metadata.duration, width: 1280, height: 720,
       objectKey: `originals/${owner}/${projectId}/${uploadId}`, generation: '123', checksum: 'crc32-value' };
-    db.prepare('DELETE FROM tracking_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
-    db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(owner, projectId, uploadId, revision(metadata), metadata.sourceName,
+    db.prepare('DELETE FROM project_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
+    db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(owner, projectId, uploadId, revision(metadata), metadata.sourceName,
       metadata.fileSize, 'video/mp4', '{}', JSON.stringify(source), now(), now());
     return source;
   };
@@ -75,7 +75,7 @@ test('버전 재생은 권한과 원본 유무를 확인하고 다른 재생 경
   const fixture = await playbackFixture(t); const query = '?version=' + fixture.source.uploadId;
   assert.equal((await fixture.request(query, '')).status, 401);
   assert.equal((await fixture.request(query, fixture.otherToken)).status, 404);
-  fixture.db.prepare('DELETE FROM tracking_source_uploads WHERE owner_id=? AND project_id=?').run(fixture.owner, fixture.projectId);
+  fixture.db.prepare('DELETE FROM project_source_uploads WHERE owner_id=? AND project_id=?').run(fixture.owner, fixture.projectId);
   const response = await fixture.request(query);
   assert.equal(response.status, 409); assert.equal((await response.json()).code, 'SOURCE_CHANGED');
   assert.equal(fixture.providerCalls(), 0); assert.equal(fixture.legacyCalls(), 0);

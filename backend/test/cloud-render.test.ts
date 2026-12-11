@@ -4,12 +4,14 @@ import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { mountProjectSources } from '../src/project-sources.js';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openDatabase } from '../src/database.js';
-import { createApp } from '../src/server.js';
+import { createApp, type ServerOptions } from '../src/server.js';
 import { revision } from '../src/analysis.js';
 import { assemblyCapability, checkedMediaConfig, renderEdit } from '../src/media-render-contract.js';
 import { captionsForClip, decimalDifference } from '../src/render-transcript.js';
@@ -22,7 +24,7 @@ test('decimal 30/60 second clips remain valid without admitting out-of-source en
   assert.throws(() => renderEdit({ start: 14.001, end: 44.000999999 }, 120));
   assert.throws(() => renderEdit({ start: 14.001, end: 44.001 }, 44.000999999));
 });
-async function fixture(t: TestContext, duration = 120) {
+async function fixture(t: TestContext, duration = 120, extra: Partial<ServerOptions> | ((db: ReturnType<typeof openDatabase>) => Partial<ServerOptions>) = {}) {
   const db = openDatabase(':memory:');
   const received: any[] = [];
   const settings: { config: unknown; bytes: number; declared?: number; before?: () => void; beforeChunk?: () => void; hold?: boolean; closed: boolean;
@@ -57,7 +59,7 @@ async function fixture(t: TestContext, duration = 120) {
   upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
   const address = upstream.address(); assert.ok(address && typeof address !== 'string');
   const app = await createApp(db, { origin: 'http://127.0.0.1:5173', secureCookies: false, rateLimit: 300,
-    analysis: { baseUrl: 'http://127.0.0.1:' + address.port, serviceToken: 'q'.repeat(32), fullTrackingEnabled: true } });
+    analysis: { baseUrl: 'http://127.0.0.1:' + address.port, serviceToken: 'q'.repeat(32), fullTrackingEnabled: true }, ...(typeof extra === 'function' ? extra(db) : extra) });
   const server = createServer(app); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const publicAddress = server.address(); assert.ok(publicAddress && typeof publicAddress !== 'string');
   const base = 'http://127.0.0.1:' + publicAddress.port;
@@ -75,7 +77,7 @@ async function fixture(t: TestContext, duration = 120) {
   const source = { uploadId, filename: 'qa.mp4', size: 1024, duration, width: 1920, height: 1080, objectKey: `originals/${user.id}/${id}/${uploadId}`, generation: '123', checksum: 'crc32-12345678' };
   db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?)').run(user.id, id, JSON.stringify(project));
   const now = new Date().toISOString();
-  db.prepare('INSERT INTO tracking_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+  db.prepare('INSERT INTO project_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
     .run(user.id, id, uploadId, revision(project), 'qa.mp4', 1024, 'video/mp4', '{}', JSON.stringify(source), now, now);
   const input = { clipId, sourceUploadId: uploadId, sourceGeneration: '123', edit };
   const url = base + '/api/projects/' + id + '/render';
@@ -445,4 +447,49 @@ test('selection change after private headers is rejected before first MP4 byte',
   const f=await fixture(t), c=cropFixture(f); const plan=await(await c.plan()).json();
   f.settings.beforeChunk=()=>c.select('absent');
   const response=await f.send({...c.input,cropPlanFingerprint:plan.fingerprint}); assert.equal(response.status,409); assert.match(response.headers.get('content-type')!,/json/);
+});
+
+test('cloud renders keep the streamed MP4 and record completed and failed outputs', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'horubak-cloud-render-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const f = await fixture(t, 120, { renderDirectory: directory });
+  const response = await f.send(); assert.equal(response.status, 200); assert.equal((await response.arrayBuffer()).byteLength, 64);
+  const list = async () => (await (await fetch(f.base + '/api/projects/' + f.project.id + '/render-results', { headers: f.headers })).json()).results;
+  const [done] = await list();
+  assert.equal(done.status, 'completed'); assert.equal(done.clipId, f.input.clipId); assert.equal(done.displayName, 'QA.mp4');
+  assert.ok(done.versionId, 'a successful output is saved as a project version');
+  const download = await fetch(f.base + done.downloadUrl, { headers: f.headers });
+  assert.equal(download.status, 200); assert.equal((await download.arrayBuffer()).byteLength, 64);
+  assert.deepEqual(readdirSync(join(directory, 'render-history')).filter(name => name.endsWith('.partial')), []);
+  f.settings.declared = 128;
+  try { await (await f.send()).arrayBuffer(); } catch { /* truncated stream */ }
+  await delay(50);
+  const [failed] = await list();
+  assert.equal(failed.status, 'failed'); assert.equal(failed.downloadUrl, null); assert.ok(failed.errorMessage);
+  assert.equal(readdirSync(join(directory, 'render-history')).length, 1, 'failed output files are not kept');
+  const metrics = (await (await fetch(f.base + '/api/projects/' + f.project.id + '/render-metrics', { headers: f.headers })).json()).metrics;
+  assert.deepEqual(metrics.map((item: { status: string }) => item.status).sort(), ['completed', 'failed']);
+});
+
+test('without a render directory cloud outputs are still recorded without a download', async t => {
+  const f = await fixture(t);
+  await (await f.send()).arrayBuffer();
+  const [result] = (await (await fetch(f.base + '/api/projects/' + f.project.id + '/render-results', { headers: f.headers })).json()).results;
+  assert.equal(result.status, 'completed'); assert.equal(result.downloadUrl, null);
+});
+
+test('with AI storage connected, originals and renders use it even when local uploads are enabled', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'horubak-single-source-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const f = await fixture(t, 120, db => ({ mountSources: mountProjectSources(db, directory), renderDirectory: directory }));
+  const health = await (await fetch(f.base + '/api/health')).json();
+  assert.equal(health.resumableSourceUploads, true); assert.equal(health.sourceUploads, undefined);
+  assert.equal((await (await fetch(f.base + '/api/media/config', { headers: f.headers })).json()).mode, 'cloud');
+  const form = new FormData(); form.set('inputType', 'FILE');
+  const { 'Content-Type': _json, ...plain } = f.headers;
+  const multipart = await fetch(f.base + '/api/projects', { method: 'POST', headers: plain, body: form });
+  // 업로드 라우터가 없으면 일반 JSON 전용 검사에 걸린다(로컬 디스크 등록 꺼짐).
+  assert.equal(multipart.status, 415); assert.equal((await multipart.json()).code, 'JSON_REQUIRED');
+  const response = await f.send(); assert.equal(response.status, 200); await response.arrayBuffer();
+  assert.equal(f.received.length, 1, 'render goes to the AI server that holds the original');
 });

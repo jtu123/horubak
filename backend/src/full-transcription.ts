@@ -35,7 +35,7 @@ export function mountFullTranscription(app: Express, db: Database, security: Ret
   const provider = (action: string, input: unknown, maximum = 128 * 1024, timeout = 60000) => callService(options.analysis, '/api/transcripts/full/jobs/' + action,
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) }, timeout, maximum);
   const sourceFor = (ctx: Context) => {
-    const row = db.prepare('SELECT source_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1')
+    const row = db.prepare('SELECT source_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1')
       .get(ctx.ownerId, ctx.projectId, ctx.sourceRevision);
     if (!row) return null;
     const source = sourceResult(JSON.parse(String(row.source_json)));
@@ -126,7 +126,7 @@ export function mountFullTranscription(app: Express, db: Database, security: Ret
     return await cancelIfRequested() ?? cachedJob(liveRow(row));
   };
   const noPendingUpload = (ctx: Context, source: FullSource) => {
-    const newest = db.prepare('SELECT upload_id,source_json,session_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
+    const newest = db.prepare('SELECT upload_id,source_json,session_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1')
       .get(ctx.ownerId, ctx.projectId, ctx.sourceRevision);
     if (newest && newest.upload_id !== source.uploadId && !newest.source_json && Date.parse(JSON.parse(String(newest.session_json)).expiresAt) > Date.now()) {
       throw new HttpError(409, 'SOURCE_UPLOAD_PENDING', '새 원본의 업로드를 완료한 뒤 전사를 시작해 주세요.');

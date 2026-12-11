@@ -22,14 +22,19 @@ import { mountTracking } from './tracking.js';
 import { fullTrackingConfigured, mountFullTracking } from './full-tracking.js';
 import { mountFullTranscription } from './full-transcription.js';
 import { mountRecommendations, validateRecommendationClips } from './recommendations.js';
+import { mountRenderHistory, renderFiles, type RenderFiles } from './render-history.js';
 
 export interface ServerOptions extends SecurityOptions {
   staticDirectory?: string;
   trustProxy?: boolean;
   socialProviders?: SocialProviders;
   analysis?: AnalysisOptions;
-  mountSources?: (app: Express, security: ReturnType<typeof createSecurity>) => void;
+  /** 로컬 디스크 원본 저장(ENABLE_SOURCE_UPLOAD). AI 저장소가 연결되면 이전 원본 재생에만 쓴다. */
+  mountSources?: (app: Express, security: ReturnType<typeof createSecurity>, mode?: SourceMountMode) => void;
+  /** 출력 결과 파일을 보관할 디스크 경로. Cloudflare처럼 디스크가 없으면 비워 두고 기록만 남긴다. */
+  renderDirectory?: string;
 }
+export interface SourceMountMode { localWrites?: boolean; renderFiles?: RenderFiles }
 
 const INVALID_USERNAME_LOGIN = '아이디 또는 비밀번호를 확인해 주세요.';
 
@@ -52,14 +57,19 @@ export async function createApp(db: Database, options: ServerOptions) {
     beforeSourceChange: async req => { await transcription.beforeSourceChange(req); await recommendations.beforeSourceChange(req); await informationJobs.beforeSourceChange(req); },
     assertNoReservedSourceChange: (...args) => { transcription.assertNoReservedSourceChange(...args); recommendations.assertNoReservedSourceChange(...args); informationJobs.assertNoReservedSourceChange(...args); },
   });
-  options.mountSources?.(app, security);
-  if (!options.mountSources) mountCloudRender(app, db, security, options.analysis);
+  // 원본 저장소는 하나만 쓴다: AI 저장소가 연결되면 그쪽(project_source_uploads), 아니면 로컬 디스크(project_sources).
+  const cloudOriginals = fullTrackingConfigured(options.analysis);
+  const localSources = !!options.mountSources && !cloudOriginals;
+  const files = options.renderDirectory ? renderFiles(options.renderDirectory) : undefined;
+  options.mountSources?.(app, security, { localWrites: localSources, renderFiles: files });
+  if (!localSources) mountCloudRender(app, db, security, options.analysis, files);
+  mountRenderHistory(app, db, security, files);
   mountInformation(app, db, security, options.analysis);
   mountAnalysis(app, db, security, options.analysis);
   mountTracking(app, db, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);
   mountProjectHistory(app, db, security);
-  app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(options.mountSources && { sourceUploads: true }), resumableSourceUploads: fullTrackingConfigured(options.analysis) }));
+  app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(localSources && { sourceUploads: true }), resumableSourceUploads: fullTrackingConfigured(options.analysis) }));
   app.get('/api/auth/csrf', (req, res) => {
     const session = security.session(req);
     if (!session) security.rateAnonymousSession(req);
@@ -167,7 +177,7 @@ export async function createApp(db: Database, options: ServerOptions) {
           const source = JSON.parse(existing.document);
           Object.assign(doc, { source: 'file', sourceUrl: undefined, sourceName: source.sourceName, fileSize: source.fileSize, duration: source.duration, sourceUploaded: true });
         }
-        const cloud = db.prepare('SELECT source_revision FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(owner.id, doc.id as string);
+        const cloud = db.prepare('SELECT source_revision FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(owner.id, doc.id as string);
         if (cloud?.source_revision === revision(doc as unknown as import('./analysis.js').ProjectSource)) doc.sourceUploaded = true;
         db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?) ON CONFLICT(owner_id,id) DO UPDATE SET document=excluded.document').run(owner.id, doc.id as string, JSON.stringify(doc));
       }

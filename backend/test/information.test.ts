@@ -61,7 +61,7 @@ test('saved auto-crop plus information layouts fail before any provider request'
  const project={id,source:'file',sourceName:'local.mp4',fileSize:1024,duration:60,clips:[{id:clipId,title:'Local',edit}]};
  const source={uploadId,filename:'local.mp4',size:1024,duration:60,width:1920,height:1080,objectKey:`originals/${account.user.id}/${id}/${uploadId}`,generation:'1',checksum:'local-checksum'};
  db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?)').run(account.user.id,id,JSON.stringify(project));
- db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(account.user.id,id,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
+ db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(account.user.id,id,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
  for(const layout of ['material','split']){
   edit.layout=layout;db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=?').run(JSON.stringify(project),account.user.id,id);
   const response=await fetch(base+'/api/projects/'+id+'/render',{method:'POST',headers,body:JSON.stringify({clipId,sourceUploadId:uploadId,sourceGeneration:'1',workspaceVersion:0,transcript:null,edit})});

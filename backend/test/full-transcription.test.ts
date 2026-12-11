@@ -26,8 +26,8 @@ async function fixture(t: TestContext, duration = 36000, size = 4 * 1024 ** 3) {
     const uploadId = randomUUID();
     source = { uploadId, filename: 'source.mp4', size, duration, width: 1920, height: 1080,
       objectKey: `originals/${owner}/${projectId}/${uploadId}`, generation: '123', checksum: 'test-crc==' };
-    db.prepare('DELETE FROM tracking_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
-    db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(owner, projectId, uploadId, revision(metadata), 'source.mp4', size, 'video/mp4', '{}', JSON.stringify(source), date(), date());
+    db.prepare('DELETE FROM project_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
+    db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(owner, projectId, uploadId, revision(metadata), 'source.mp4', size, 'video/mp4', '{}', JSON.stringify(source), date(), date());
     return source;
   };
   replaceSource();
@@ -112,7 +112,7 @@ test('전사 작업은 사용자·CSRF·확정 원본을 확인한다', async t 
   assert.equal((await f.request('/jobs/latest', 'GET', undefined, f.otherSession)).status, 404);
   assert.equal((await f.request('/jobs', 'POST', {}, f.session, false)).status, 403);
   assert.equal((await f.request('/jobs', 'POST', { source: { objectKey: 'private' } })).status, 400);
-  f.db.prepare('DELETE FROM tracking_source_uploads').run();
+  f.db.prepare('DELETE FROM project_source_uploads').run();
   assert.equal((await f.request('/jobs', 'POST', {})).status, 409); assert.equal(f.calls.length, 0);
 });
 
@@ -204,10 +204,10 @@ test('동시 시작은 한 번만 실행하고 pending replacement와 검토 중
   assert.equal(f.calls.filter(value => value.action === 'dispatch').length, 1);
   f.complete(id);
   const uploadId = randomUUID();
-  f.db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(f.owner, f.projectId, uploadId, revision(f.metadata), 'source.mp4', f.metadata.fileSize,
+  f.db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(f.owner, f.projectId, uploadId, revision(f.metadata), 'source.mp4', f.metadata.fileSize,
     'video/mp4', JSON.stringify({ expiresAt: new Date(Date.now() + 600000).toISOString() }), null, date(), date());
   const pending = await f.request('/jobs', 'POST', {}); assert.equal(pending.status, 409); assert.equal((await pending.json()).code, 'SOURCE_UPLOAD_PENDING');
-  f.db.prepare('DELETE FROM tracking_source_uploads WHERE upload_id=?').run(uploadId);
+  f.db.prepare('DELETE FROM project_source_uploads WHERE upload_id=?').run(uploadId);
   f.after(action => {
     if (action !== 'context') return;
     const newer = randomUUID(), stamp = date();

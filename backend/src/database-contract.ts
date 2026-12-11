@@ -27,6 +27,33 @@ export function publicUser(row: UserRow, username?: string) {
   return { id: row.id, name: row.name, email: row.email, role: row.role, guest: false as const, ...(username && { username }) };
 }
 
+const tableExists = (db: Database, name: string) =>
+  !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+
+/** Run before DATABASE_SCHEMA. Every step is idempotent so old and new stores converge. */
+export function migrateDatabase(db: Database) {
+  // 원본 보관 테이블은 추적 전용이 아니라 전사·추천·정보 분석·출력이 함께 쓰는 단일 원본 저장소다.
+  if (tableExists(db, 'tracking_source_uploads')) {
+    if (!tableExists(db, 'project_source_uploads')) db.prepare('ALTER TABLE tracking_source_uploads RENAME TO project_source_uploads').run();
+    else {
+      // 새 스키마가 먼저 빈 테이블을 만든 경우: 기존 행을 옮긴 뒤 옛 테이블을 지운다.
+      db.prepare(`INSERT OR IGNORE INTO project_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at)
+        SELECT owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at FROM tracking_source_uploads t
+        WHERE EXISTS(SELECT 1 FROM projects p WHERE p.owner_id=t.owner_id AND p.id=t.project_id)`).run();
+      db.prepare('DROP TABLE tracking_source_uploads').run();
+    }
+  }
+  db.prepare('DROP INDEX IF EXISTS tracking_sources_project').run();
+  // 출력 결과는 PC마다 다른 절대경로 대신 보관 폴더 안의 파일 이름만 저장한다.
+  if (tableExists(db, 'render_results')) {
+    const rows = db.prepare("SELECT id, filename FROM render_results WHERE instr(filename,'/')>0 OR instr(filename,'\\')>0").all();
+    for (const row of rows) {
+      const name = String(row.filename).split(/[\\/]/).pop() ?? '';
+      db.prepare('UPDATE render_results SET filename=? WHERE id=?').run(name, String(row.id));
+    }
+  }
+}
+
 export const DATABASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS information_full_jobs (
     id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, project_id TEXT NOT NULL, source_revision TEXT NOT NULL,
@@ -135,14 +162,14 @@ export const DATABASE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS render_metrics_project
     ON render_metrics(owner_id, project_id, created_at);
   CREATE INDEX IF NOT EXISTS render_results_project ON render_results(owner_id,project_id,created_at);
-  CREATE TABLE IF NOT EXISTS tracking_source_uploads (
+  CREATE TABLE IF NOT EXISTS project_source_uploads (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, upload_id TEXT PRIMARY KEY NOT NULL,
     source_revision TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
     session_json TEXT NOT NULL CHECK(json_valid(session_json)), source_json TEXT CHECK(source_json IS NULL OR json_valid(source_json)),
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
   );
-  CREATE INDEX IF NOT EXISTS tracking_sources_project ON tracking_source_uploads(owner_id,project_id,source_revision);
+  CREATE INDEX IF NOT EXISTS project_source_uploads_project ON project_source_uploads(owner_id,project_id,source_revision);
   CREATE TABLE IF NOT EXISTS tracking_full_jobs (
     id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
     source_revision TEXT NOT NULL, upload_id TEXT NOT NULL,

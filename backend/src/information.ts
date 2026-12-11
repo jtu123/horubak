@@ -21,7 +21,7 @@ function context(db:Database,ownerId:string,projectId:string,clipId:string) {
   const edit=clips[0]!.edit,start=edit.start,end=edit.end;
   if(typeof start!=='number'||typeof end!=='number'||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>project.duration||!validSpan(start,end))throw invalid();
   const sourceRevision=revision(project);
-  const row=db.prepare('SELECT source_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ownerId,projectId,sourceRevision);
+  const row=db.prepare('SELECT source_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ownerId,projectId,sourceRevision);
   if(!row)throw new HttpError(409,'SOURCE_UPLOAD_REQUIRED','서버 원본 보관을 완료해 주세요.');
   const source=sourceResult(JSON.parse(String(row.source_json)));
   if(source.objectKey!==`originals/${ownerId}/${projectId}/${source.uploadId}`||end>source.duration)throw changed();

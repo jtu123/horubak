@@ -1,6 +1,5 @@
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
-import { link, lstat, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { localCaptionAss } from './local-caption-ass.js';
 import { execFile } from 'node:child_process';
@@ -11,16 +10,15 @@ import type { Request } from 'express';
 import env from './config/env.js';
 import type { Database } from './database-contract.js';
 import { createProjectRouter } from './routes/project.routes.js';
-import { expectWorkspaceVersion, historyProject, insertProjectVersion } from './project-history.js';
+import { expectWorkspaceVersion, historyProject } from './project-history.js';
+import { keepRenderFile, recordRender, renderDisplayName } from './render-history.js';
 import { HttpError } from './security.js';
 import { MAX_RENDER_BYTES, mediaConfig, renderCaptions, validSpan } from './media-render-contract.js';
-import type { ServerOptions } from './server.js';
+import type { ServerOptions, SourceMountMode } from './server.js';
 import type { StagedProject } from './types/project.types.js';
 
 const execFileAsync = promisify(execFile);
 const RENDER_TIMEOUT_MS = 120_000;
-const MAX_LOCAL_HISTORY_FILES = 32;
-const HISTORY_FILE = /^[0-9a-f-]{36}\.mp4$/i;
 
 interface RenderProcessOptions { cwd: string; signal: AbortSignal; timeoutMs: number }
 export interface SourceRenderOptions {
@@ -88,17 +86,18 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
   const uploadDir = resolve(directory);
   const originals = join(uploadDir, 'files');
   const rendered = join(uploadDir, 'rendered');
-  const history = join(uploadDir, 'render-history');
   const timeoutMs = renderOptions.timeoutMs ?? RENDER_TIMEOUT_MS;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000) throw new RangeError('Invalid render timeout');
   const run = renderOptions.run ?? ((args, options) => runSourceRender(process.env.FFMPEG_BINARY ?? 'ffmpeg', args, options));
   let activeRenders = 0;
   mkdirSync(originals, { recursive: true, mode: 0o700 });
   mkdirSync(rendered, { recursive: true, mode: 0o700 });
-  mkdirSync(history, { recursive: true, mode: 0o700 });
 
-  return (app, security) => {
-    app.get('/api/media/config', (req, res) => {
+  return (app, security, mode: SourceMountMode = {}) => {
+    const localWrites = mode.localWrites ?? true;
+    const files = mode.renderFiles;
+    // AI 저장소가 연결되면 원본은 그쪽에만 둔다. 로컬 디스크 원본은 이전 프로젝트의 재생용으로만 남긴다.
+    if (localWrites) app.get('/api/media/config', (req, res) => {
       security.user(req);
       res.json(mediaConfig('local'));
     });
@@ -151,7 +150,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
       }
     }
 
-    app.use('/api/projects', createProjectRouter({
+    if (localWrites) app.use('/api/projects', createProjectRouter({
       uploadDir,
       authorize(req, _res, next) {
         security.verifyMutation(req);
@@ -177,39 +176,10 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         next(error);
       });
     });
-    app.get('/api/projects/:id/render-results', (req, res) => {
-      const user = security.user(req);
-      const id = String(req.params.id);
-      historyProject(db, user.id, id);
-      const results = db.prepare('SELECT id,clip_id AS clipId,version_id AS versionId,display_name AS displayName,status,error_message AS errorMessage,created_at AS createdAt FROM render_results WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, id);
-      res.json({ results: results.map(row => ({ ...row, downloadUrl: `/api/projects/${encodeURIComponent(id)}/render-results/${encodeURIComponent(String(row.id))}/download` })) });
-    });
-    app.get('/api/projects/:id/render-results/:resultId/download', async (req, res, next) => {
-      const user = security.user(req);
-      const id = String(req.params.id);
-      historyProject(db, user.id, id);
-      const row = db.prepare("SELECT filename,display_name FROM render_results WHERE owner_id=? AND project_id=? AND id=? AND status='completed'").get(user.id, id, String(req.params.resultId));
-      const filename = typeof row?.filename === 'string' ? row.filename : '';
-      const legacyName = relative(rendered, filename);
-      const legacyStamp = legacyName.slice(id.length + 1);
-      const legacy = legacyName.startsWith(id + '-') && /^\d+\.mp4$/.test(legacyStamp);
-      const safeName = HISTORY_FILE.test(filename) ? filename : legacy ? legacyName : '';
-      const root = legacy ? rendered : history;
-      const file = safeName ? await lstat(join(root, safeName)).catch(() => null) : null;
-      if (!safeName || !file?.isFile() || file.size <= 0 || file.size > MAX_RENDER_BYTES) {
-        throw new HttpError(404, 'NOT_FOUND', '다운로드할 결과 영상을 찾을 수 없습니다.');
-      }
-      res.download(safeName, String(row!.display_name), { root }, error => { if (error && !res.headersSent) next(error); });
-    });
-    app.get('/api/projects/:id/render-metrics', (req, res) => {
-      const user = security.user(req);
-      const id = String(req.params.id);
-      historyProject(db, user.id, id);
-      const metrics = db.prepare('SELECT request_id AS requestId,status,total_ms AS totalMs,ffmpeg_ms AS ffmpegMs,error_message AS errorMessage,created_at AS createdAt FROM render_metrics WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, id);
-      res.json({ metrics });
-    });
+    if (!localWrites) return;
     app.post('/api/projects/:id/render', express.json({ limit: '4mb' }), async (req, res, next) => {
       let temporary: string | undefined;
+      let failure: { ownerId: string; projectId: string; clipId: string; displayName: string; started: number } | undefined;
       let acquired = false;
       let timer: NodeJS.Timeout | undefined;
       const abort = new AbortController();
@@ -243,6 +213,7 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         const started = performance.now();
         if (activeRenders) throw new HttpError(503, 'RENDER_BUSY', '서버가 다른 영상을 만들고 있어요. 잠시 후 다시 시도해 주세요.');
         activeRenders++; acquired = true;
+        if (historyClip) failure = { ownerId: user.id, projectId: id, clipId: String(clipId), displayName: renderDisplayName(project, String(clipId), id), started };
         res.once('close', disconnect);
         timer = setTimeout(() => {
           abort.abort(new DOMException('Render deadline exceeded', 'TimeoutError'));
@@ -251,7 +222,6 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
         timer.unref();
         if (res.destroyed) abort.abort();
         abort.signal.throwIfAborted();
-        const keepHistory = !!historyClip && (await readdir(history)).length < MAX_LOCAL_HISTORY_FILES;
         temporary = await mkdtemp(join(rendered, 'render-'));
         if (edit.captions) await writeFile(join(temporary, 'captions.ass'), edit.captions, { encoding: 'utf8', mode: 0o600 });
         abort.signal.throwIfAborted();
@@ -273,25 +243,16 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
           if (historyProject(db, user.id, id).document !== row.document) {
             throw new HttpError(409, 'RENDER_INPUT_CHANGED', '저장한 편집 내용이 변경됐어요.');
           }
-          if (keepHistory) {
-            const resultId = randomUUID(), filename = resultId + '.mp4';
-            const outputPath = join(history, filename);
-            await link(join(temporary, 'output.mp4'), outputPath);
-            try {
-              abort.signal.throwIfAborted();
-              db.transaction(() => {
-                expectWorkspaceVersion(db, user.id, historyVersion);
-                const saved = insertProjectVersion(db, user.id, id, row.document, '렌더링 버전');
-                const label = String(historyClip.title ?? id).slice(0, 160).replace(/[\x00-\x1f\x7f]/g, '');
-                db.prepare('INSERT INTO render_results(id,owner_id,project_id,clip_id,version_id,filename,display_name,status,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-                  .run(resultId, user.id, id, String(clipId), saved.id, filename, label + '.mp4', 'completed', null, saved.createdAt);
-                db.prepare('INSERT INTO render_metrics(id,owner_id,project_id,request_id,status,total_ms,ffmpeg_ms,error_message,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
-                  .run(resultId, user.id, id, resultId, 'completed', performance.now() - started, encodingMs, null, saved.createdAt);
-              });
-            } catch (error) {
-              await rm(outputPath, { force: true });
-              if (!(error instanceof HttpError && error.code === 'PROJECT_VERSION_LIMIT')) throw error;
-            }
+          const kept = await keepRenderFile(db, files, user.id, id, join(temporary, 'output.mp4'));
+          try {
+            abort.signal.throwIfAborted();
+            expectWorkspaceVersion(db, user.id, historyVersion);
+            recordRender(db, { ownerId: user.id, projectId: id, clipId: String(clipId), displayName: failure!.displayName, status: 'completed',
+              filename: kept?.filename, totalMs: performance.now() - started, ffmpegMs: encodingMs, document: row.document });
+            failure = undefined;
+          } catch (error) {
+            if (kept) await rm(kept.path, { force: true });
+            throw error;
           }
         }
         await new Promise<void>((complete, fail) => {
@@ -306,6 +267,13 @@ export function mountProjectSources(db: Database, directory = env.uploadDir, ren
           });
         });
       } catch (error) {
+        if (failure && !res.destroyed && !(error instanceof HttpError && error.status === 409)) {
+          const timeout = abort.signal.reason instanceof DOMException && abort.signal.reason.name === 'TimeoutError';
+          try {
+            recordRender(db, { ...failure, status: 'failed', totalMs: performance.now() - failure.started,
+              errorMessage: timeout ? '영상 생성 시간이 초과됐어요.' : error instanceof HttpError ? error.message : '서버에서 영상을 만들지 못했어요.' });
+          } catch { /* 출력 실패 기록이 실패해도 원래 오류를 돌려준다. */ }
+        }
         if (!res.destroyed) {
           if (abort.signal.reason instanceof DOMException && abort.signal.reason.name === 'TimeoutError') next(new HttpError(504, 'RENDER_TIMEOUT', '영상 생성 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.'));
           else if (error instanceof HttpError) next(error);

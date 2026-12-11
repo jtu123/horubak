@@ -21,7 +21,7 @@ const configOff={enabled:false,protocol:'information-full-v1',chunkSeconds:60,sa
 function sourceContext(db:Database,ownerId:string,projectId:string){
  const project=ownedProject(db,ownerId,projectId),sourceRevision=revision(project);
  if(project.source!=='file'||project.duration>36000)throw new HttpError(422,'INFORMATION_SOURCE_INVALID','10시간 이하의 서버 보관 원본을 선택해 주세요.');
- const row=db.prepare('SELECT source_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ownerId,projectId,sourceRevision);
+ const row=db.prepare('SELECT source_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ownerId,projectId,sourceRevision);
  const source=row?sourceResult(JSON.parse(String(row.source_json))):null;
  if(source&&source.objectKey!==`originals/${ownerId}/${projectId}/${source.uploadId}`)throw changed();
  return {ownerId,projectId,sourceRevision,source};
@@ -134,7 +134,7 @@ export function mountInformationJobs(app:Express,db:Database,security:ReturnType
  router.post('/',...mutation,async(req,res)=>{
   const ctx=context(req),source=ctx.source;if(!source)throw new HttpError(409,'SOURCE_UPLOAD_REQUIRED','서버 원본 보관을 완료해 주세요.');
   await ensureEnabled(ctx);
-  const newest=db.prepare('SELECT upload_id,source_json,session_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ctx.ownerId,ctx.projectId,ctx.sourceRevision);
+  const newest=db.prepare('SELECT upload_id,source_json,session_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? ORDER BY created_at DESC,rowid DESC LIMIT 1').get(ctx.ownerId,ctx.projectId,ctx.sourceRevision);
   if(newest&&newest.upload_id!==source.uploadId&&!newest.source_json&&Date.parse(JSON.parse(String(newest.session_json)).expiresAt)>Date.now())throw new HttpError(409,'SOURCE_UPLOAD_PENDING','새 원본 업로드를 완료한 뒤 분석해 주세요.');
   const fingerprint=createHash('sha256').update(JSON.stringify([INFORMATION_FULL_POLICY,ctx.ownerId,ctx.projectId,ctx.sourceRevision,source])).digest('hex');
   const id=fingerprint.slice(0,8)+'-'+fingerprint.slice(8,12)+'-5'+fingerprint.slice(13,16)+'-a'+fingerprint.slice(17,20)+'-'+fingerprint.slice(20,32);

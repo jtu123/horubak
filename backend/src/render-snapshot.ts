@@ -25,7 +25,7 @@ export function renderSnapshot(db: Database, ownerId: string, projectId: string,
   const sourceRevision = revision(project);
   const workspaceVersion = db.prepare('SELECT workspace_version FROM users WHERE id=?').get(ownerId)?.workspace_version;
   if (mode !== 'base' && (!Number.isSafeInteger(input.workspaceVersion) || input.workspaceVersion !== workspaceVersion)) throw renderChanged();
-  const row = db.prepare('SELECT source_json FROM tracking_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1')
+  const row = db.prepare('SELECT source_json FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_revision=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1')
     .get(ownerId, projectId, sourceRevision);
   if (!row) throw new HttpError(409, 'SOURCE_UPLOAD_REQUIRED', '원본 보관이 완료된 뒤 출력해 주세요.');
   const source = sourceResult(JSON.parse(String(row.source_json)));

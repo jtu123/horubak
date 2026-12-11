@@ -147,8 +147,8 @@ async function fixture(t: TestContext, duration = 600) {
     const uploadId = randomUUID();
     source = { uploadId, filename: project.sourceName, size: project.fileSize, duration, width: 1920, height: 1080,
       objectKey: `originals/${owner}/${projectId}/${uploadId}`, generation: '123', checksum: 'test-crc==' };
-    db.prepare('DELETE FROM tracking_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
-    db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+    db.prepare('DELETE FROM project_source_uploads WHERE owner_id=? AND project_id=?').run(owner, projectId);
+    db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)')
       .run(owner, projectId, uploadId, revision(project), project.sourceName, project.fileSize, 'video/mp4', '{}', JSON.stringify(source), now(), now());
     return source;
   };
@@ -242,7 +242,7 @@ test('추천 HTTP는 로그인·소유자·CSRF와 확정 원본을 검증한다
   assert.equal((await f.request('/jobs', 'POST', defaults, f.session, false)).status, 403);
   const invalidSource = await f.request('/jobs', 'POST', { ...defaults, source: { objectKey: 'arbitrary/source' } });
   assert.ok([400, 422].includes(invalidSource.status));
-  f.db.prepare('DELETE FROM tracking_source_uploads').run();
+  f.db.prepare('DELETE FROM project_source_uploads').run();
   assert.equal((await f.request('/jobs', 'POST', defaults)).status, 409);
   assert.equal(f.calls.filter(call => call.action === 'create').length, 0);
 });
@@ -609,7 +609,7 @@ test('그룹 저장 대기 중 원본 교체와 다른 프로젝트 참조를 �
   const project = { ...f.project, id: otherProjectId };
   f.db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?)').run(f.owner, otherProjectId, JSON.stringify(project));
   const otherSource = { ...f.source(), uploadId, objectKey: `originals/${f.owner}/${otherProjectId}/${uploadId}` };
-  f.db.prepare('INSERT INTO tracking_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)')
+  f.db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)')
     .run(f.owner, otherProjectId, uploadId, revision(project), project.sourceName, project.fileSize, 'video/mp4', '{}', JSON.stringify(otherSource), now(), now());
   assert.equal((await f.api(`/api/recommendations/projects/${otherProjectId}/comparison`, 'PUT', { ...body, sourceUploadId: uploadId })).status, 404);
   f.after(action => { if (action === 'result') f.replaceSource(); });

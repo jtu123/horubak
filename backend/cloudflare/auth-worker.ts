@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { httpServerHandler } from 'cloudflare:node';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
-import { DATABASE_SCHEMA } from '../src/database-contract.js';
+import { DATABASE_SCHEMA, migrateDatabase } from '../src/database-contract.js';
 import type { Database, SqlValue } from '../src/database-contract.js';
 import { createApp } from '../src/server.js';
 import { configureSocialProviders } from '../src/social-providers.js';
@@ -18,8 +18,7 @@ interface Env {
 }
 
 function cloudDatabase(storage: DurableObjectStorage): Database {
-  storage.sql.exec(DATABASE_SCHEMA);
-  return {
+  const db: Database = {
     prepare(sql) {
       const rows = (values: SqlValue[]) => storage.sql.exec(sql, ...values);
       return {
@@ -30,6 +29,9 @@ function cloudDatabase(storage: DurableObjectStorage): Database {
     },
     transaction: run => storage.transactionSync(run),
   };
+  db.transaction(() => migrateDatabase(db));
+  storage.sql.exec(DATABASE_SCHEMA);
+  return db;
 }
 
 export class HorubakAuthStore extends DurableObject<Env> {

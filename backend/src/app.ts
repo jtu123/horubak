@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { openDatabase } from './database.js';
 import { createApp } from './server.js';
 import { configureSocialProviders } from './social-providers.js';
+import env from './config/env.js';
 import { mountProjectSources, validatePrivateUploadDirectory } from './project-sources.js';
 
 async function start() {
@@ -16,6 +17,7 @@ async function start() {
     socialProviders: configureSocialProviders(origin, secureCookies),
     analysis: { baseUrl: process.env.ANALYSIS_BASE_URL, serviceToken: process.env.ANALYSIS_SERVICE_TOKEN, fullTrackingEnabled: process.env.FULL_TRACKING_ENABLED === '1' },
     mountSources: enableUploads ? mountProjectSources(db) : undefined,
+    renderDirectory: env.uploadDir,
   });
   const port = Number(process.env.PORT ?? 8080); const host = process.env.HOST ?? '127.0.0.1';
   const server = app.listen(port, host, () => console.log(`Horubak API: http://${host}:${port}`));

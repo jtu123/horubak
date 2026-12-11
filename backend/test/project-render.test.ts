@@ -20,7 +20,7 @@ async function fixture(t: TestContext, options: SourceRenderOptions = {}, hidden
   const app = await createApp(db, { origin, secureCookies: false, mountSources: mountProjectSources(db, directory, {
     run: async (args, settings) => { const captions = await readFile(join(settings.cwd, 'captions.ass'), 'utf8').catch(() => ''); calls.push({ args, cwd: settings.cwd, captions }); await writeFile(join(settings.cwd, 'output.mp4'), 'synthetic-mp4'); },
     ...options,
-  }) });
+  }), renderDirectory: directory });
   const server = createServer(app);
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
   t.after(async () => {
