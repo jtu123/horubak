@@ -78,3 +78,23 @@ def test_execution_status_requires_actual_completion_not_just_a_created_executio
     assert control.execution_active(store, execution) is True
     resource.update(completionTime="2026-11-27T00:00:00Z", runningCount=0)
     assert control.execution_active(store, execution) is False
+
+
+def test_gcs_delete_removes_the_object_and_everything_below_it():
+    from google.api_core.exceptions import NotFound
+    deleted = []
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+        def delete(self, timeout):
+            deleted.append(self.name)
+            if self.name == "jobs/a":
+                raise NotFound("prefix only")
+    class Client:
+        def bucket(self, name):
+            return SimpleNamespace(blob=Blob)
+        def list_blobs(self, bucket, prefix, timeout):
+            assert prefix == "jobs/a/"
+            return [Blob("jobs/a/state.json"), Blob("jobs/a/windows/0.json")]
+    GCSStore("private-test-bucket", client=Client()).delete("jobs/a")
+    assert deleted == ["jobs/a", "jobs/a/state.json", "jobs/a/windows/0.json"]

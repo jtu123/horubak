@@ -75,6 +75,34 @@ class CreateInput(JobInput):
     source: Source
 
 
+class PurgeJobs(Input):
+    tracking: list[UUID] = Field(default_factory=list, max_length=1000)
+    transcript: list[UUID] = Field(default_factory=list, max_length=1000)
+    recommendation: list[UUID] = Field(default_factory=list, max_length=1000)
+    information: list[UUID] = Field(default_factory=list, max_length=1000)
+
+
+class PurgeInput(Input):
+    ownerId: UUID
+    projectId: UUID
+    uploadIds: list[UUID] = Field(default_factory=list, max_length=1000)
+    jobs: PurgeJobs = Field(default_factory=PurgeJobs)
+
+
+JOB_PREFIXES = {"tracking": "jobs", "transcript": "stt-jobs", "recommendation": "recommendation-jobs", "information": "information-jobs"}
+
+
+def purge_keys(value):
+    """Every private key a deleted project owns. Shared caches such as
+    source-events/ are keyed by content and may serve other projects."""
+    owner, project = str(value.ownerId), str(value.projectId)
+    keys = [f"originals/{owner}/{project}", f"information/{owner}/{project}"]
+    keys += [f"uploads/{upload}.json" for upload in value.uploadIds]
+    for kind, prefix in JOB_PREFIXES.items():
+        keys += [f"{prefix}/{job}" for job in getattr(value.jobs, kind)]
+    return keys
+
+
 class WindowInput(JobInput):
     start: float = Field(ge=0, le=36000)
 
@@ -355,6 +383,17 @@ def create_full_tracking_router():
             else:
                 url = store.playback(source)
             return {"url": url, "expiresAt": iso(time.time() + 43200)}
+        except Exception as error:
+            return public_error(error)
+
+    @router.post("/api/full-tracking/projects/purge")
+    def purge(value: PurgeInput):
+        try:
+            store = configured_store()
+            keys = purge_keys(value)
+            for key in keys:
+                store.delete(key)
+            return {"deleted": len(keys)}
         except Exception as error:
             return public_error(error)
 

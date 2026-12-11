@@ -91,3 +91,28 @@ def test_source_schema_accepts_10_hours_and_rejects_larger():
     source["duration"] = 36000.01
     with pytest.raises(ValueError):
         control.Source.model_validate(source)
+
+
+def test_project_purge_removes_only_the_named_project_and_jobs(setup):
+    client, store = setup
+    owner, project, upload, job, other = (str(uuid4()) for _ in range(5))
+    original = store.path(f"originals/{owner}/{project}/{upload}")
+    original.parent.mkdir(parents=True)
+    original.write_bytes(b"video")
+    store.write_json(f"uploads/{upload}.json", {"uploadId": upload})
+    store.write_json(f"stt-jobs/{job}/state.json", {"state": "completed"})
+    store.write_json(f"information/{owner}/{project}/{uuid4()}/state.json", {})
+    store.write_json(f"stt-jobs/{other}/state.json", {"state": "completed"})
+    store.write_json("source-events/shared/state.json", {})
+    response = client.post("/api/full-tracking/projects/purge", json={
+        "ownerId": owner, "projectId": project, "uploadIds": [upload], "jobs": {"transcript": [job]}})
+    assert response.status_code == 200 and response.json()["deleted"] == 4
+    assert not original.exists() and not store.path(f"originals/{owner}/{project}").exists()
+    assert store.read_json(f"uploads/{upload}.json") == (None, None)
+    assert store.read_json(f"stt-jobs/{job}/state.json") == (None, None)
+    assert not store.path(f"information/{owner}/{project}").exists()
+    assert store.read_json(f"stt-jobs/{other}/state.json")[0] == {"state": "completed"}
+    assert store.read_json("source-events/shared/state.json")[0] == {}
+    # Purging again is harmless, and identities are validated.
+    assert client.post("/api/full-tracking/projects/purge", json={"ownerId": owner, "projectId": project}).status_code == 200
+    assert client.post("/api/full-tracking/projects/purge", json={"ownerId": "../x", "projectId": project}).status_code == 422

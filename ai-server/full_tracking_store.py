@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -218,6 +219,14 @@ class LocalStore(SeekableSource):
                 Path(name).unlink(missing_ok=True)
             return version
 
+    def delete(self, key):
+        """Remove one object or every object below the key; absent keys are fine."""
+        path = self.path(key)
+        if path.is_dir():
+            shutil.rmtree(path)
+            return
+        path.unlink(missing_ok=True)
+
     @contextmanager
     def open_source(self, source, start, end):
         path = self.path(checked_source(source))
@@ -269,6 +278,15 @@ class GCSStore(SeekableSource):
             return str(blob.generation)
         except (PreconditionFailed, GoogleConflict) as error:
             raise Conflict("Object version changed") from error
+
+    def delete(self, key):
+        from google.api_core.exceptions import NotFound
+        key = safe_key(key)
+        for blob in [self.bucket.blob(key), *self.client.list_blobs(self.bucket, prefix=key + "/", timeout=30)]:
+            try:
+                blob.delete(timeout=15)
+            except NotFound:
+                pass
 
     @contextmanager
     def open_source(self, source, start, end):

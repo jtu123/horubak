@@ -50,6 +50,8 @@ pnpm dev
 | 출력 기록·결과 파일 | `render_results`·`render_metrics` + `backend/data/originals/render-history` (Cloudflare 배포에서는 기록만) |
 | 브랜드 프리셋 | 브라우저 localStorage |
 
+삭제한 프로젝트는 목록에서만 숨겨졌다가(`projects.archived_at`) **7일 뒤 영구 정리**됩니다. AI 저장소의 원본·작업 결과, 로컬 원본·출력 파일, 관련 DB 행이 함께 지워지며, 진행 중인 작업이 있거나 AI 저장소 정리에 실패하면 다음 주기(6시간)에 다시 시도합니다. 기간은 `PROJECT_RETENTION_DAYS`로 바꾸고 `0`이면 끕니다. 구현: [project-purge.ts](backend/src/project-purge.ts)
+
 DB 구조 변경 규칙은 [database-contract.ts](backend/src/database-contract.ts) 상단 주석을 따릅니다. 기존 테이블 변경은 `MIGRATIONS`에 단계로 추가하며, 적용 기록은 `schema_migrations`에 남습니다.
 
 ## 기능 연결 상태
