@@ -21,7 +21,9 @@ const RECIPES = [
 ];
 
 export function NewProject() {
-  const { addProject, notify, registerProjectFile, user } = useWorkspace();
+  const { addProject, notify, registerProjectFile, user, serverAuth } = useWorkspace();
+  const [autoTranscribe, setAutoTranscribe] = useState(true);
+  const canAutoTranscribe = serverAuth && !!user && !user.guest;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [method, setMethod] = useState<'file' | 'url'>(params.get('method') === 'url' ? 'url' : 'file');
@@ -87,7 +89,8 @@ export function NewProject() {
       } else addProject(project);
       if (signal.aborted) return;
       notify('프로젝트를 만들었어요', savedProject.sourceUploaded ? '원본 파일을 서버에 저장했어요.' : '원본 확인과 수동 클립 편집을 시작할 수 있어요.');
-      navigate('/projects/' + encodeURIComponent(savedProject.id));
+      const startTranscript = method === 'file' && canAutoTranscribe && autoTranscribe && savedProject.sourceUploaded;
+      navigate('/projects/' + encodeURIComponent(savedProject.id) + (startTranscript ? '?start=transcript' : ''));
     } catch (error) {
       if (!signal.aborted) setError(error instanceof Error ? error.message : '프로젝트를 만들지 못했어요. 다시 시도해 주세요.');
     } finally {
@@ -116,6 +119,7 @@ export function NewProject() {
           <div className="reg-recipe-select"><Clapperboard size={21} aria-hidden="true" /><label htmlFor="creation-purpose">제작 방식</label><select id="creation-purpose" value={purpose} onChange={event => setPurpose(event.target.value)}>{RECIPES.map(({ key, purpose: recipePurpose, label }) => <option key={key} value={recipePurpose}>{label}</option>)}</select></div>
           <div className="reg-settings-body"><h2>제작 설정</h2>
             <div className="reg-name-section"><label className="field-label" htmlFor="project-name">프로젝트 이름</label><input className="text-input" id="project-name" required maxLength={80} placeholder="프로젝트 이름" value={projectTitle} onChange={event => { setTitle(event.target.value); setError(''); }} /></div>
+            {method === 'file' && canAutoTranscribe && <label className="reg-auto-transcribe"><input type="checkbox" checked={autoTranscribe} onChange={event => setAutoTranscribe(event.target.checked)} /><span><b>업로드 후 한국어 전사 자동 시작</b><small>자막 다운로드와 맥락 검토에 필요해요. 영상 길이에 따라 시간이 걸려요.</small></span></label>}
           </div>
         </section>
         {uploadProgress && <div role="status" aria-live="polite" className="reg-upload-progress"><p>{registering ? uploadProgress.phase === 'saving' ? '프로젝트를 서버에 저장하고 있어요.' : uploadProgress.phase === 'verifying' ? '서버 원본을 확인하고 있어요.' : '원본 영상을 올리고 있어요.' : '등록한 프로젝트를 유지하고 있어요. 같은 파일로 재시도할 수 있어요.'}</p>{uploadProgress.phase === 'uploading' && <><progress aria-label="원본 업로드" max={uploadProgress.total} value={uploadProgress.bytes} /><span>{Math.floor(uploadProgress.bytes / uploadProgress.total * 100)}%</span></>}</div>}
@@ -125,7 +129,10 @@ export function NewProject() {
         <dl className="reg-summary-facts"><div><dt>입력 방식</dt><dd>{method === 'file' ? '파일 업로드' : '영상 URL'}</dd></div><div><dt>원본 길이</dt><dd>{sourceDuration === undefined ? '—' : formatTime(sourceDuration)}</dd></div>{method === 'file' && file && <div><dt>파일 크기</dt><dd>{formatSize(file.size)}</dd></div>}<div><dt>제작 목적</dt><dd>{purposeLabel}</dd></div></dl>
         {error && <p className="field-error reg-error" role="alert">{error}</p>}
         <button className="btn primary full reg-submit" form="new-project-form" type="submit" disabled={busy}>{registering ? '원본 저장 중…' : busy ? '원본 확인 중…' : draftLocked ? '같은 파일로 재시도' : '프로젝트 만들기'}</button>
-        <p className="reg-summary-note">등록 후 전사·추적·추천은 별도로 실행해요.{method === 'file' && <><br />서버 업로드 미지원 환경에서는 원본이 브라우저에만 연결돼요.</>}</p>
+        <p className="reg-summary-note">{method === 'url'
+          ? 'URL 원본 가져오기는 아직 지원하지 않아요. URL 프로젝트는 전사·추천·MP4 출력을 사용할 수 없고, 구간 메모와 편집 정보만 저장돼요.'
+          : canAutoTranscribe && autoTranscribe ? '업로드가 끝나면 한국어 전사를 바로 시작해요. 추천 후보는 프로젝트 화면에서 목적을 입력해 만들어요.' : '등록 후 전사·추천은 프로젝트 화면에서 시작해요.'}
+          {method === 'file' && !canAutoTranscribe && <><br />서버 업로드 미지원 환경에서는 원본이 브라우저에만 연결돼요.</>}</p>
         {busy ? <button type="button" className="text-link reg-cancel" onClick={cancelRegistration}>전송 취소</button> : <Link className="text-link reg-cancel" to="/projects">{draftLocked ? '프로젝트 목록' : '취소'}</Link>}
       </aside>
     </div>

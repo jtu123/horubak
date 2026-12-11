@@ -62,6 +62,11 @@
   line-height: 15px;
 }
 
+/* 자막 크기·외곽선은 프레임 가로(cqw) 기준으로 계산한다(caption-style.ts). */
+.output-frame {
+  container-type: inline-size;
+}
+
 .output-frame .subtitle-overlay {
   word-break: keep-all;
   overflow-wrap: anywhere;

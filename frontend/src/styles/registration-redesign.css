@@ -58,3 +58,8 @@
   .registration-redesign .reg-recipe-select label { font-size: 14px; }
   .registration-redesign .reg-recipe-select select { font-size: 14px; }
 }
+.reg-auto-transcribe{display:flex;align-items:flex-start;gap:10px;margin-top:16px;cursor:pointer}
+.reg-auto-transcribe input{margin-top:3px;accent-color:var(--accent)}
+.reg-auto-transcribe span{display:flex;flex-direction:column}
+.reg-auto-transcribe b{font-size:13px;line-height:20px;font-weight:600}
+.reg-auto-transcribe small{font-size:12px;line-height:18px;color:var(--muted)}

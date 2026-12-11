@@ -1,4 +1,5 @@
 import { recommendationEmptyMessage } from '../recommendation-empty-state';
+import { DisabledReason } from './DisabledReason';
 import { useEffect, useRef, useState } from 'react';
 import type { ContentSignal, Project } from '../types';
 import { activeRecommendationJob } from '../services/recommendations';
@@ -59,6 +60,8 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       onChange={event => { const chosen = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (chosen) generate(chosen); }} />
     <div className="recommendation-actions"><button type="button" className="btn primary" disabled={disabled || !valid || !rangeValid} onClick={submit}>{state.operation === 'upload' ? '원본 업로드 중…' : state.operation === 'preparing' ? '원본 확인 중…' : state.operation === 'start' ? '추천 시작 중…' : 'AI 추천 받기'}</button>
       <span className="muted">후보 30~{selected.range ? Math.min(60, Number((selected.range.endSeconds - selected.range.startSeconds).toFixed(3))) : 60}초</span><button type="button" className="text-link" disabled={!enabled || busy} onClick={state.reload}>다시 불러오기</button></div>
+    {enabled && active && <DisabledReason>추천이 진행 중입니다. 끝나거나 중단한 뒤 다시 시작할 수 있습니다.</DisabledReason>}
+    {enabled && !active && !rangeValid && <DisabledReason>{selected.error || '이 추천 서버는 분석 범위 지정을 지원하지 않습니다. 전체 원본으로 선택해 주세요.'}</DisabledReason>}
     {!enabled ? <p className="muted">로그인 후 추천을 사용할 수 있어요.</p> : state.configured === false ? <p className="muted">{state.reason ?? '추천 분석 서버의 연결을 준비하고 있어요.'}</p> : null}
     {!state.supported && <p className="field-error">30초~10시간, 최대 4GiB의 MP4·MOV 원본을 지원합니다.</p>}
     {state.source && <p className="muted">{state.source.filename} · 서버 원본 사용</p>}

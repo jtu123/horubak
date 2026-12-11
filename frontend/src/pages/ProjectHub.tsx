@@ -30,6 +30,8 @@ import { useMediaConfig } from '../services/useMediaConfig';
 import { MP4_RENDER_ENABLED } from '../services/api';
 import { outputAvailability } from '../output-availability';
 import { useAssemblyRender } from '../services/useAssemblyRender';
+import { ProjectProgress } from '../components/ProjectProgress';
+import { DisabledReason } from '../components/DisabledReason';
 import { sceneSelectionIssue } from '../scene-selection';
 import '../styles/editor-v3.css';
 import '../styles/candidate-explorer.css';
@@ -126,6 +128,15 @@ export function ProjectHub() {
   useEffect(() => { setPreview(null); setPreviewSource(false); setPlaying(false); setTime(0); setRename(null); setRemove(null); }, [id, tab]);
   useEffect(() => { setFilters(DEFAULT_CANDIDATE_FILTERS); setSelectedIds([]); setSelectionNotice(''); setClipQuery(''); }, [id]);
   useEffect(() => { setSelectedIds([]); setSelectionNotice(''); }, [tab]);
+  // 새 프로젝트 화면에서 "업로드 후 전사 자동 시작"을 고르면 ?start=transcript로 들어온다. 한 번만 시도한다.
+  const autoTranscript = useRef<string | null>(null);
+  useEffect(() => {
+    if (params.get('start') !== 'transcript' || !project || autoTranscript.current === project.id) return;
+    if (transcriptState.loading || transcriptState.configured === null) return;
+    autoTranscript.current = project.id;
+    const next = new URLSearchParams(params); next.delete('start'); setParams(next, { replace: true });
+    if (transcriptState.configured && transcriptState.source && !transcriptState.job && !transcriptState.analyzing) void transcriptState.analyze();
+  }, [params, project?.id, transcriptState.loading, transcriptState.configured, transcriptState.source, transcriptState.job, transcriptState.analyzing]);
   useEffect(() => { setSelectedIds([]); setSelectionNotice(''); }, [recommendations.result?.jobId, recommendations.result?.resultVersion]);
   useEffect(() => { setSelectedClipIds([]); setSelectingClips(false); setClipQuery(''); setClipSort('saved'); }, [id, tab]);
   useEffect(() => { setSettingsExpanded(false); setComparisonExpanded(false); setSceneExpanded(false); pendingPanelFocus.current = null; }, [id]);
@@ -183,6 +194,12 @@ export function ProjectHub() {
       : recommendations.job ? RECOMMENDATION_STATES[recommendations.job.state] : null;
   const match = getSportsSample(project);
   const editable = ['ready', 'completed'].includes(project.status) && project.duration >= 30;
+  // 비활성 버튼 옆에 보여 줄 이유. 빈 문자열이면 사용할 수 있다.
+  const editReason = editable ? '' : project.duration < 30 ? '30초 이상의 원본에서 클립을 만들 수 있습니다.' : '프로젝트 준비가 끝난 뒤 사용할 수 있습니다.';
+  const sceneReason = (count: number) => editReason || (!canAnalyze ? '로그인 후 사용할 수 있습니다.'
+    : !sceneSource ? '원본 영상이 서버에 저장되지 않았습니다. 원본 탐색에서 원본을 연결해 주세요.'
+      : count > 20 ? '한 번에 20개 장면까지 담을 수 있습니다.' : '');
+  const outputStatus = outputAvailability({ enabled: MP4_RENDER_ENABLED, authenticated: canAnalyze, config: renderConfig.config, error: renderConfig.error });
   const sourceEdit: EditState = { ...initialEdit(project.genre), start: 0, end: project.duration, subtitleVisible: false, layout: 'full', cropX: 50, cropY: 50, scale: 1, aspectRatio: match ? '16:9' : undefined };
   const posterSourceVersion = readySource?.key === sourceKey ? readySource.uploadId : undefined;
   const previewIssue = preview ? recommendationSourceIssue(preview, recommendations.source ?? transcriptState.source) : null;
@@ -258,9 +275,16 @@ export function ProjectHub() {
         </div>
       </div>
       {tab === 'candidates' && hasCandidates && candidateSearch}
-      <div className="v3-hub-heading-actions"><span className={'v3-save-status' + (storageError ? ' is-error' : '')}>{saveLabel}</span><button className="btn primary" disabled={!editable} onClick={() => adopt()} title={!editable ? '30초 이상의 원본과 편집 준비 상태가 필요합니다.' : undefined}><Plus size={16} />직접 클립 만들기</button></div>
+      <div className="v3-hub-heading-actions"><span className={'v3-save-status' + (storageError ? ' is-error' : '')}>{saveLabel}</span><button className="btn primary" disabled={!editable} onClick={() => adopt()} title={editReason || undefined} aria-describedby={editReason ? 'hub-edit-reason' : undefined}><Plus size={16} />직접 클립 만들기</button>{editReason && <DisabledReason id="hub-edit-reason">{editReason}</DisabledReason>}</div>
     </div>
     {sample && <p className="hub-sample-note"><Info size={13} aria-hidden="true" />{match ? '실제 경기 영상 · 미리 정한 후보 구간' : '후보·근거는 제작 흐름을 위한 샘플입니다.'}</p>}
+    {!sample && <ProjectProgress signedIn={canAnalyze}
+      sourceStored={transcriptState.configured === true ? !!(transcriptState.source || recommendations.source) : !!project.sourceUploaded}
+      transcript={transcriptState} recommendation={{ state: recommendations.job?.state ?? null, configured: recommendations.configured, reason: recommendations.reason }}
+      candidateCount={candidates.length} clipCount={clips.length} editable={editable}
+      output={{ ready: outputStatus.state === 'ready', label: outputStatus.label, href: active ? '/projects/' + project.id + '/results?clip=' + encodeURIComponent(active.id) : null }}
+      onGo={value => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next); }}
+      onStartTranscript={() => void transcriptState.analyze()} />}
     <PillTabs label="프로젝트 탐색" value={tab} options={HUB_TABS} onChange={value => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next); }} panelId="project-hub-panel" />
     <div id="project-hub-panel" role="tabpanel" className="v3-hub-panel">
       {tab === 'candidates' && <>
@@ -302,7 +326,7 @@ export function ProjectHub() {
           </div>
         </>}
         {batch.selected > 0 && <div className="candidate-selection-bar" aria-label="선택한 후보 작업"><span><b>{batch.selected}개 선택</b><small>새 클립 {batch.newCandidates.length}개 · 이미 보관 {batch.existing}개</small></span><button className="text-link" onClick={() => { setSelectedIds([]); setSelectionNotice('선택을 해제했어요.'); }}>선택 해제</button><button className="btn primary" disabled={!editable || !!selectionSourceIssue} onClick={adoptSelected}>선택한 후보 보관<ArrowRight size={14} /></button><button type="button" className="btn secondary" disabled={!editable || !canAnalyze || !sceneSource || !!selectionSourceIssue || selectedCandidates.length > 20}
-          title={!sceneSource ? '서버 원본을 먼저 확인해 주세요.' : undefined} onClick={prepareSelectedScenes}>선택 장면으로 설정<Layers3 size={14} /></button></div>}
+          title={sceneReason(selectedCandidates.length) || undefined} onClick={prepareSelectedScenes}>선택 장면으로 설정<Layers3 size={14} /></button>{sceneReason(selectedCandidates.length) && <DisabledReason>{sceneReason(selectedCandidates.length)}</DisabledReason>}</div>}
         {batch.selected > 0 && selectionSourceIssue && <p className="field-error" role="alert">{selectionSourceIssue}</p>}
         {hasCandidates && (visible.length ? <div className={'v3-candidate-grid hub-candidate-collection' + (candidateLayout === 'list' ? ' is-list' : '')}>{visible.map(candidate => {
           const saved = clips.some(clip => matchesCandidate(clip, candidate));
@@ -327,7 +351,7 @@ export function ProjectHub() {
         <div className="opus-saved-clip-status"><span role="status">표시 {visibleClips.length} / 전체 {clips.length}개</span>{orderLocked && <p id="clip-order-help">순서를 바꾸려면 검색을 지우고 저장 순서를 선택하세요.</p>}</div>
         {selectingClips && clips.length > 0 && <div className="opus-clip-selection-bar"><label><input type="checkbox" aria-label="보이는 클립 모두 선택" checked={visibleClips.length > 0 && visibleClips.every(clip => selectedClipIds.includes(clip.id))} onChange={() => setSelectedClipIds(visibleClips.every(clip => selectedClipIds.includes(clip.id)) ? [] : visibleClips.map(clip => clip.id))} />전체 선택</label><span role="status">{selectedClips.length}개 선택</span><button className="btn secondary" disabled={!selectedClips.length} onClick={() => { downloadText('horubak-clips.json', JSON.stringify({ schemaVersion: 3, project: { id: project.id, title: project.title, duration: project.duration }, clips: selectedClips }, null, 2), 'application/json'); notify('선택한 클립의 편집 정보를 받았어요', 'JSON 파일이며 완성된 MP4 영상은 포함하지 않습니다.'); }}><Download size={15} />편집 정보 받기</button>
           <button type="button" className="btn secondary" disabled={!editable || !canAnalyze || !sceneSource || !selectedClipIds.length || selectedClipIds.length > 20}
-            title={!sceneSource ? '서버 원본을 먼저 확인해 주세요.' : undefined} onClick={prepareSavedScenes}><Layers3 size={15} />선택 장면으로 설정</button></div>}
+            title={sceneReason(selectedClipIds.length) || undefined} onClick={prepareSavedScenes}><Layers3 size={15} />선택 장면으로 설정</button>{(sceneReason(selectedClipIds.length) || !selectedClipIds.length) && <DisabledReason>{sceneReason(selectedClipIds.length) || '장면으로 설정할 클립을 먼저 선택해 주세요.'}</DisabledReason>}</div>}
         <div className="priority-scene-disclosure" hidden={!sceneVisible}>
           <div className="priority-scene-bar"><Layers3 size={17} aria-hidden="true" /><span><b>{sceneCount}개 장면 선택</b>{assembly.rendering && <small role="status">합본 MP4 출력 중…</small>}</span>
             <button ref={sceneTrigger} type="button" className="btn secondary" aria-expanded={sceneOpen} aria-controls="scene-preparation-panel" disabled={assembly.rendering} onClick={() => {
@@ -343,7 +367,7 @@ export function ProjectHub() {
           <div className="opus-clip-cover"><button className="opus-clip-preview" aria-label={clip.title + ' 편집'} onClick={() => openClip(clip)}><SourcePoster project={project} candidateId={clip.edit.candidateId} start={clip.edit.start} sourceVersion={clip.recommendationRef?.sourceUploadId ?? posterSourceVersion} blockedReason={recommendationSourceIssue(clip, recommendations.source ?? transcriptState.source) ?? undefined} /><span className="opus-clip-duration">{formatTime(clip.edit.end - clip.edit.start)}</span><span className="opus-clip-play"><Play size={20} fill="currentColor" /></span></button>{selectingClips && <label className="opus-clip-checkbox"><input type="checkbox" aria-label={clip.title + ' 선택'} checked={selectedClipIds.includes(clip.id)} onChange={() => setSelectedClipIds(current => current.includes(clip.id) ? current.filter(id => id !== clip.id) : [...current, clip.id])} /></label>}</div>
           <div className="opus-clip-info"><h3><button onClick={() => openClip(clip)}>{clip.title}</button></h3><p>{formatTime(clip.edit.start)} — {formatTime(clip.edit.end)}<span>·</span>{clip.edit.aspectRatio ?? '9:16'}</p><div className="opus-clip-card-status"><span>{active?.id === clip.id ? '최근 편집' : '편집 저장됨'}</span>{sample && <small>샘플</small>}</div></div>
           <div className="opus-clip-card-actions"><button className="icon-button" data-clip-move="up" aria-label={clip.title + ' 위로 이동'} aria-describedby={orderLocked ? 'clip-order-help' : undefined} disabled={orderLocked || index === 0} onClick={event => moveSavedClip(clip.id, -1, event.currentTarget)}><ArrowUp size={15} /></button><button className="icon-button" data-clip-move="down" aria-label={clip.title + ' 아래로 이동'} aria-describedby={orderLocked ? 'clip-order-help' : undefined} disabled={orderLocked || index === clips.length - 1} onClick={event => moveSavedClip(clip.id, 1, event.currentTarget)}><ArrowDown size={15} /></button><ClipActionsMenu title={clip.title} onRename={() => { setRename(clip); setName(clip.title); }} onDuplicate={() => { if (duplicateClip(project.id, clip.id)) notify('클립을 복제했어요'); }} onDelete={() => setRemove(clip)} /><button className="btn secondary" data-clip-edit onClick={() => openClip(clip)}>편집<ArrowRight size={14} /></button><Link className="text-link hub-clip-export" to={'/projects/' + project.id + '/results?clip=' + encodeURIComponent(clip.id)}><Download size={14} />내보내기</Link></div>
-        </article>)}</div> : searchingClips ? <div className="v3-hub-empty"><Search size={30} /><h3>검색 결과가 없어요</h3><button className="btn secondary" onClick={clearClipSearch}>검색 지우기</button></div> : <div className="v3-hub-empty"><Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 후보를 채택하거나 원본에서 직접 구간을 정할 수 있어요.</p><button className="btn primary" disabled={!editable} onClick={() => adopt()}>직접 클립 만들기<ArrowRight size={14} /></button><button className="btn secondary" onClick={() => setParams({ tab: 'candidates' })}>추천 후보 보기</button></div>}
+        </article>)}</div> : searchingClips ? <div className="v3-hub-empty"><Search size={30} /><h3>검색 결과가 없어요</h3><button className="btn secondary" onClick={clearClipSearch}>검색 지우기</button></div> : <div className="v3-hub-empty"><Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 후보를 채택하거나 원본에서 직접 구간을 정할 수 있어요.</p><button className="btn primary" disabled={!editable} title={editReason || undefined} onClick={() => adopt()}>직접 클립 만들기<ArrowRight size={14} /></button><button className="btn secondary" onClick={() => setParams({ tab: 'candidates' })}>추천 후보 보기</button>{editReason && <DisabledReason>{editReason}</DisabledReason>}</div>}
       </>}
       {tab === 'source' && <><SourceEventSearch project={project} enabled={canAnalyze} state={recommendations} onSourceReady={sourceReady}
         onInput={input => updateProject(project.id, { contentProfile: { purpose: input.purpose, focus: input.focus, signals: input.signals } })}
@@ -359,7 +383,7 @@ export function ProjectHub() {
           {sample && !transcript.length && <div className="v3-inline-note"><Info size={14} />{match ? '표시 시간은 샘플 영상 기준입니다.' : '음성 없는 영상의 장면 근거 예시입니다.'}</div>}
         </section>
       </div></>}
-      {tab === 'jobs' && <><div className="v3-section-heading"><div><h2>작업·출력</h2><p>편집 저장과 영상 출력은 별도의 단계입니다.</p></div></div><div className="v3-project-job"><div className="v3-job-icon"><Layers3 size={21} /></div><div><h3>클립 편집 정보</h3><p>{clips.length}개 클립 · {saveLabel}</p></div><button className="btn secondary" onClick={() => setParams({ tab: 'clips' })}>클립 보기<ArrowRight size={14} /></button></div><div className="v3-project-job"><div className="v3-job-icon"><ScanLine size={21} /></div><div><h3>{sample ? '샘플 분석 자료' : '한국어 전사'}</h3><p>{sample ? '제작 흐름 확인용 · 실제 AI 분석 결과가 아닙니다.' : transcriptState.analyzing ? '원본을 전사하고 있어요.' : transcript.length ? '저장된 발화 ' + (transcriptState.job?.segmentCount ?? transcriptState.windowItems.length) + '개 · 편집에서 맥락 검토 가능' : '원본 탐색에서 전사를 생성해 주세요.'}</p></div>{!sample ? <button className="btn secondary" onClick={() => setParams({ tab: 'source' })}>전사 보기<ArrowRight size={14} /></button> : <span className="tiny-tag">샘플</span>}</div><div className="v3-project-job"><div className="v3-job-icon"><Film size={21} /></div><div><h3>MP4 영상 출력</h3>{outputAvailability({ enabled: MP4_RENDER_ENABLED, authenticated: canAnalyze, config: renderConfig.config, error: renderConfig.error }).state !== 'ready' && <p role="status">{outputAvailability({ enabled: MP4_RENDER_ENABLED, authenticated: canAnalyze, config: renderConfig.config, error: renderConfig.error }).label}</p>}</div>{active && <Link className="btn secondary" to={'/projects/' + project.id + '/results?clip=' + encodeURIComponent(active.id)}>내보내기<ArrowRight size={14} /></Link>}</div></>}
+      {tab === 'jobs' && <><div className="v3-section-heading"><div><h2>작업·출력</h2><p>편집 저장과 영상 출력은 별도의 단계입니다.</p></div></div><div className="v3-project-job"><div className="v3-job-icon"><Layers3 size={21} /></div><div><h3>클립 편집 정보</h3><p>{clips.length}개 클립 · {saveLabel}</p></div><button className="btn secondary" onClick={() => setParams({ tab: 'clips' })}>클립 보기<ArrowRight size={14} /></button></div><div className="v3-project-job"><div className="v3-job-icon"><ScanLine size={21} /></div><div><h3>{sample ? '샘플 분석 자료' : '한국어 전사'}</h3><p>{sample ? '제작 흐름 확인용 · 실제 AI 분석 결과가 아닙니다.' : transcriptState.analyzing ? '원본을 전사하고 있어요.' : transcript.length ? '저장된 발화 ' + (transcriptState.job?.segmentCount ?? transcriptState.windowItems.length) + '개 · 편집에서 맥락 검토 가능' : '원본 탐색에서 전사를 생성해 주세요.'}</p></div>{!sample ? <button className="btn secondary" onClick={() => setParams({ tab: 'source' })}>전사 보기<ArrowRight size={14} /></button> : <span className="tiny-tag">샘플</span>}</div><div className="v3-project-job"><div className="v3-job-icon"><Film size={21} /></div><div><h3>MP4 영상 출력</h3>{outputStatus.state !== 'ready' && <p role="status">{outputStatus.label}</p>}</div>{active && <Link className="btn secondary" to={'/projects/' + project.id + '/results?clip=' + encodeURIComponent(active.id)}>내보내기<ArrowRight size={14} /></Link>}</div></>}
     </div>
     {preview && <Modal title="후보 살펴보기" onClose={() => { setPreview(null); setPlaying(false); }}>
       <div className="v3-candidate-modal">
@@ -378,7 +402,8 @@ export function ProjectHub() {
         {preview.warnings?.map((warning, index) => <p key={index} className="field-error">{warning}</p>)}
         {preview.warning && <div className="v3-inline-note"><Info size={14} />{preview.warning.title}</div>}
         <div className="modal-actions"><button className="btn secondary" onClick={() => { setPreview(null); setPlaying(false); }}>닫기</button>
-          <button className="btn primary" disabled={!editable || !!previewIssue} onClick={() => adopt(preview)}>클립 만들기<ArrowRight size={15} /></button></div>
+          <button className="btn primary" disabled={!editable || !!previewIssue} title={editReason || previewIssue || undefined} onClick={() => adopt(preview)}>클립 만들기<ArrowRight size={15} /></button></div>
+        {(editReason || previewIssue) && <DisabledReason>{editReason || previewIssue}</DisabledReason>}
       </div>
     </Modal>}
     {rename && <Modal title="클립 이름 변경" onClose={() => setRename(null)} fallbackFocusRef={clipSearchInput}><form onSubmit={event => { event.preventDefault(); if (!name.trim()) return; if (!renameClip(project.id, rename.id, name.trim())) return; setRename(null); notify('클립 이름을 변경했어요'); }}><label className="field-label" htmlFor="clip-name">클립 이름</label><input className="text-input" id="clip-name" maxLength={160} value={name} onChange={event => setName(event.target.value)} autoFocus required /><div className="modal-actions"><button type="button" className="btn secondary" onClick={() => setRename(null)}>취소</button><button className="btn primary" disabled={!name.trim()}>저장</button></div></form></Modal>}

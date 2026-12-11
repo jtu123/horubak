@@ -139,3 +139,8 @@
   border-color: currentColor;
   font-weight: 700;
 }
+
+/* 편집 중 MP4 출력 제한 안내 */
+.editor-output-issue{display:flex;align-items:flex-start;gap:8px;margin:8px 0 0;padding:9px 12px;border:1px solid color-mix(in srgb,#d98b00 40%,var(--border));border-radius:8px;background:color-mix(in srgb,#ffb020 10%,var(--surface,#fff));font-size:12px;line-height:19px}
+.editor-output-issue>svg{flex:none;margin-top:2px;color:#b06e00}
+.editor-output-issue b{font-weight:650;margin-right:4px}

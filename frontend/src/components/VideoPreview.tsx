@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { captionPreviewStyle } from '../caption-style';
 import { createPortal } from 'react-dom';
 import { FileVideo, Link2, Maximize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { Poster } from './Poster';
@@ -190,13 +191,7 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
       'subtitle-overlay subtitle-' +
       edit.subtitlePosition
     }
-    style={{
-      fontSize: usableInformation ? edit.subtitleSize / 10.8 + 'cqw' : edit.subtitleSize + 'px',
-      color: edit.subtitleColor,
-      fontWeight: edit.subtitleBold
-        ? 700
-        : 400,
-    }}
+    style={captionPreviewStyle(edit, profile, !!usableInformation)}
   >
     <span>
       <SubtitleText edit={edit} words={words} time={time} />

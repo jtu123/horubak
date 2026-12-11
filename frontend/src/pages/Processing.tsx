@@ -1,4 +1,4 @@
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Clapperboard, FileCheck2, Image, X } from 'lucide-react';
 import { useWorkspace } from '../store';
 import { Poster } from '../components/Poster';
@@ -6,9 +6,11 @@ import { getProjectLabel } from '../data';
 import { formatTime } from '../lib';
 import { describeProject } from '../project-presentation';
 export function Processing() {
-  const { id } = useParams(); const { projects, updateProject, notify, videos } = useWorkspace();
+  const { id } = useParams(); const { projects, updateProject, notify, videos, serverAuth, user } = useWorkspace();
   const navigate = useNavigate(); const project = projects.find(p => p.id === id);
   if (!project) return <div className="empty-state"><h1>프로젝트를 찾을 수 없어요</h1><Link className="btn primary" to="/projects">목록으로</Link></div>;
+  // 이 화면의 진행률은 데모용이다. 서버 프로젝트의 실제 진행 상태(업로드·전사·추천)는 프로젝트 화면 상단에서 보여 준다.
+  if (serverAuth && user && !user.guest && project.source !== 'sample') return <Navigate to={'/projects/' + encodeURIComponent(project.id)} replace />;
   const view = describeProject(project, project.edit, !!videos[project.id]);
   const ready = project.status === 'ready' || project.status === 'completed';
   const running = project.status === 'processing'; const failed = project.status === 'failed';

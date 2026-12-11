@@ -1,8 +1,13 @@
-/** Local unstyled SRT captions with the same top, center and bottom anchors as the preview. */
+/**
+ * 로컬 FFmpeg 자막. 클라우드 출력(ai-server media_render_captions.build_ass)과 같은 기하를 쓴다:
+ * 288 높이 기준 크기, 위·아래 여백 40, 좌우 여백 10/384, 외곽선 1, 그림자 없음, Noto Sans CJK KR.
+ * 미리보기(frontend caption-style.ts)도 같은 값으로 그린다.
+ */
 export function localCaptionAss(srt: string, width: number, height: number, size: number, color: string, bold: boolean, position: string) {
   const playY = 288;
   const playX = Math.round(playY * width / height);
-  const [alignment, y] = position === 'top' ? [8, 23] : position === 'center' ? [5, 144] : [2, 259];
+  const [alignment, y] = position === 'top' ? [8, 40] : position === 'center' ? [5, 144] : [2, 248];
+  const marginH = Math.round(10 * playX / 384);
   const anchor = '{\\an' + alignment + '\\pos(' + Math.round(playX / 2) + ',' + y + ')}';
   const escapes: Record<string, string> = { '\\': '\\\u2060', '{': '\\{{}', '}': '\\}', '\n': '\\N' };
   function time(value: string, start: boolean) {
@@ -27,8 +32,8 @@ export function localCaptionAss(srt: string, width: number, height: number, size
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: ' + playX, 'PlayResY: ' + playY, 'ScaledBorderAndShadow: yes',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    ['Style: Default', 'Arial', size, color, '&H00FFFFFF', '&H00000000', '&H00000000', bold ? -1 : 0,
-      '0,0,0,100,100,0,0,1,2,1', alignment, '10,10,0,1'].join(','),
+    ['Style: Default', 'Noto Sans CJK KR', size, color, '&H00FFFFFF', '&H00000000', '&H00000000', bold ? -1 : 0,
+      '0,0,0,100,100,0,0,1,1,0', alignment, marginH, marginH, '0,1'].join(','),
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     ...events, '',
   ].join('\n');

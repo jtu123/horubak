@@ -20,7 +20,7 @@ export function SubtitleText({ edit, words, time }: { edit: EditState; words?: T
         data-current-word={word.active ? 'true' : undefined}>{edit.subtitle.slice(start, end)}</span> : null;
     });
     return keywords.some(keyword => part.toLowerCase() === keyword.toLowerCase())
-      ? <mark key={index} style={{ color: edit.subtitleHighlightColor, fontWeight: 800, background: 'transparent' }}>{content}</mark>
+      ? <mark key={index} style={{ color: edit.subtitleHighlightColor, fontWeight: 700, background: 'transparent' }}>{content}</mark>
       : <span key={index}>{content}</span>;
   })}</>;
 }

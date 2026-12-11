@@ -1,0 +1,19 @@
+.project-progress{margin:0 0 18px}
+.project-progress ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;list-style:none;margin:0;padding:0}
+.project-progress li{display:flex;flex-direction:column;gap:6px;min-width:0;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface,#fff)}
+.project-progress li.is-done{border-color:color-mix(in srgb,var(--accent) 35%,var(--border))}
+.project-progress li.is-active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.project-progress li.is-blocked{border-color:color-mix(in srgb,#d14343 45%,var(--border))}
+.project-progress-mark{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:700;background:var(--soft);color:var(--muted)}
+.is-done .project-progress-mark{background:var(--accent);color:#fff}
+.is-active .project-progress-mark{background:var(--accent-soft);color:var(--accent-strong)}
+.is-blocked .project-progress-mark{background:#fdecec;color:#c23030}
+.project-progress-text{display:flex;flex-direction:column;min-width:0}
+.project-progress-text b{font-size:12px;line-height:18px}
+.project-progress-text small{font-size:11px;line-height:17px;color:var(--muted);overflow-wrap:anywhere}
+.project-progress-action{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin-top:auto}
+.project-progress-action .text-link{font-size:12px}
+.project-progress .spin{animation:project-progress-spin 1s linear infinite}
+@keyframes project-progress-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.project-progress .spin{animation:none}}
+@media (max-width:900px){.project-progress ol{grid-template-columns:repeat(2,minmax(0,1fr))}}

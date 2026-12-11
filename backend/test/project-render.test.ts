@@ -140,8 +140,8 @@ test('자막 기본 스타일과 중앙 채움은 안전한 FFmpeg 필터에 반
   const filter = f.calls[0].args[f.calls[0].args.indexOf('-vf') + 1];
   assert.match(filter, /force_original_aspect_ratio=increase/); assert.match(filter, /crop=1080:1920/);
   assert.match(filter, /subtitles=filename=captions\.ass/);
-  assert.match(f.calls[0].captions, /Style: Default,Arial,30,&H0034ab12,[^,]+,[^,]+,[^,]+,-1,/);
-  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,23\)/);
+  assert.match(f.calls[0].captions, /Style: Default,Noto Sans CJK KR,30,&H0034ab12,[^,]+,[^,]+,[^,]+,-1,0,0,0,100,100,0,0,1,1,0,8,/);
+  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,40\)/);
   await eventually(async () => (await readdir(join(f.directory, 'rendered'))).length === 0);
 });
 
@@ -241,7 +241,7 @@ test('local crop and output history preserve the saved clip, MP4 and project ver
   assert.equal(output.status, 200); assert.equal(await output.text(), 'synthetic-mp4');
   const filter = f.calls[0].args[f.calls[0].args.indexOf('-vf') + 1];
   assert.match(filter, /crop=1080:1920:\(iw-ow\)\*0:\(ih-oh\)\*0.65/);
-  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,23\)/);
+  assert.match(f.calls[0].captions, /\\an8\\pos\(\d+,40\)/);
   const projectBase = f.url.slice(0, -'/render'.length);
   const read = (url: string) => fetch(url, { headers: f.headers });
   const results = (await (await read(projectBase + '/render-results')).json()).results;
