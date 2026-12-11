@@ -76,6 +76,16 @@ const MIGRATIONS: Array<{ id: string; run: (db: Database) => void }> = [
       for (const table of ['project_transcripts', 'project_tracking', 'generated_clips']) db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
     },
   },
+  {
+    // 프로젝트마다 저장 번호를 두어, 다른 창이 다른 프로젝트를 저장해도 충돌하지 않게 한다.
+    id: '2026-12-11-project-revision',
+    run(db) {
+      if (!tableExists(db, 'projects')) return;
+      // 실패하는 SQL로 확인하면 Durable Object 트랜잭션이 깨질 수 있어 테이블 정의를 읽는다.
+      const definition = String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").get()?.sql ?? '');
+      if (!/\brevision\b/.test(definition)) db.prepare('ALTER TABLE projects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0').run();
+    },
+  },
 ];
 
 /** DATABASE_SCHEMA보다 먼저 실행한다. 아직 적용하지 않은 단계만 순서대로 실행한다. */
@@ -145,7 +155,7 @@ export const DATABASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS projects (
     owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
-    archived_at TEXT, PRIMARY KEY(owner_id,id)
+    archived_at TEXT, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id,id)
   );
   CREATE TABLE IF NOT EXISTS project_sources (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, filename TEXT NOT NULL,
@@ -243,6 +253,11 @@ export const DATABASE_SCHEMA = `
     job_id TEXT NOT NULL REFERENCES tracking_full_jobs(id) ON DELETE CASCADE,
     scene_id TEXT NOT NULL, track_id TEXT NOT NULL, updated_at TEXT NOT NULL,
     PRIMARY KEY(job_id,scene_id)
+  );
+  CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, key TEXT NOT NULL,
+    value TEXT NOT NULL CHECK(json_valid(value)), updated_at TEXT NOT NULL,
+    PRIMARY KEY(user_id, key)
   );
   CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY, actor_id TEXT REFERENCES users(id), action TEXT NOT NULL,

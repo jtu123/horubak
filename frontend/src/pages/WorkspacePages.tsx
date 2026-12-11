@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Clapperboard, Download, FolderOpen, Grid2X2, Layers3, Link2, List, Palette, Plus, Search, ShieldCheck, Star, Users } from 'lucide-react';
@@ -11,7 +11,7 @@ import { PillTabs } from '../components/lucian/PillTabs';
 import { SourcePoster } from '../components/SourcePoster';
 import { Modal } from '../components/Modal';
 import { outputAvailability } from '../output-availability';
-import { MP4_RENDER_ENABLED } from '../services/api';
+import { MP4_RENDER_ENABLED, preferencesApi } from '../services/api';
 import { useMediaConfig } from '../services/useMediaConfig';
 import { recommendationSourceIssue } from '../recommendation-model';
 import type { Project } from '../types';
@@ -53,21 +53,56 @@ function calendarWeeks(current: CalendarMonth): Date[][] {
 }
 interface BrandPreset { name: string; color: string; caption: string }
 const DEFAULT_BRAND: BrandPreset = { name: '나의 브랜드', color: '#3182f6', caption: 'clean' };
-function loadBrand(key: string): BrandPreset {
-  try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-    return saved && typeof saved.name === 'string' && /^#[\da-f]{6}$/i.test(saved.color) && ['clean', 'bold', 'minimal'].includes(saved.caption) ? saved : DEFAULT_BRAND;
-  } catch { return DEFAULT_BRAND; }
+const validBrand = (value: unknown): value is BrandPreset => {
+  const brand = value as BrandPreset | null;
+  return !!brand && typeof brand.name === 'string' && !!brand.name.trim() && brand.name.trim().length <= 40
+    && typeof brand.color === 'string' && /^#[\da-f]{6}$/i.test(brand.color) && ['clean', 'bold', 'minimal'].includes(brand.caption);
+};
+function loadLocalBrand(key: string): BrandPreset | null {
+  try { const saved = JSON.parse(localStorage.getItem(key) ?? 'null'); return validBrand(saved) ? saved : null; } catch { return null; }
+}
+
+/** 로그인 계정은 서버에 저장한다. 예전에 이 브라우저에만 저장한 키트는 처음 열 때 계정으로 옮긴다. 데모는 브라우저에 저장한다. */
+function useBrandPreset(key: string, onServer: boolean) {
+  const [brand, setBrand] = useState<BrandPreset>(() => onServer ? DEFAULT_BRAND : loadLocalBrand(key) ?? DEFAULT_BRAND);
+  const [loading, setLoading] = useState(onServer);
+  useEffect(() => {
+    if (!onServer) return;
+    let active = true;
+    (async () => {
+      try {
+        const { brand: stored } = await preferencesApi.brand();
+        const local = loadLocalBrand(key);
+        let value = validBrand(stored) ? stored : null;
+        if (!value && local) {
+          value = (await preferencesApi.saveBrand({ ...local, name: local.name.trim() })).brand;
+          try { localStorage.removeItem(key); } catch { /* 옮긴 뒤 남아도 서버 값이 우선한다. */ }
+        }
+        if (active && value) setBrand(value);
+      } catch { /* 불러오지 못하면 기본값으로 편집하고, 저장할 때 오류를 보여 준다. */ }
+      finally { if (active) setLoading(false); }
+    })();
+    return () => { active = false; };
+  }, [key, onServer]);
+  const save = async (value: BrandPreset) => {
+    const next = { ...value, name: value.name.trim() };
+    if (onServer) return (await preferencesApi.saveBrand(next)).brand;
+    localStorage.setItem(key, JSON.stringify(next));
+    return next;
+  };
+  return { brand, setBrand, loading, save };
 }
 
 export function LibraryPage() {
-  const { projects, user, notify } = useWorkspace();
+  const { projects, user, notify, serverAuth } = useWorkspace();
   const [tab, setTab] = useState('assets');
   const [query, setQuery] = useState('');
   const [collection, setCollection] = useState('all');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const key = 'horubak.brand.' + user!.id + '.v1';
-  const [brand, setBrand] = useState<BrandPreset>(() => loadBrand(key));
+  const brandOnServer = serverAuth && !user!.guest;
+  const { brand, setBrand, loading: brandLoading, save: saveBrand } = useBrandPreset(key, brandOnServer);
+  const [savingBrand, setSavingBrand] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const change = (patch: Partial<BrandPreset>) => { setBrand(value => ({ ...value, ...patch })); setSaved(false); setError(''); };
@@ -78,7 +113,7 @@ export function LibraryPage() {
     .filter(({ project, clip }) => `${project.title} ${clip.title}`.toLocaleLowerCase().includes(search));
   const count = tab === 'assets' ? sources.length : clips.length;
   return <div className="workspace-page utility-page library-page library-reference">
-    <Heading title="라이브러리" actions={<><Link className={'btn ' + (tab === 'brand' ? 'secondary' : 'primary')} to="/projects/new"><Plus size={15} />영상 추가</Link>{tab === 'brand' && <button className="btn primary" type="submit" form="library-brand-form">{saved ? <><Check size={15} />저장됨</> : '변경 사항 저장'}</button>}</>} />
+    <Heading title="라이브러리" actions={<><Link className={'btn ' + (tab === 'brand' ? 'secondary' : 'primary')} to="/projects/new"><Plus size={15} />영상 추가</Link>{tab === 'brand' && <button className="btn primary" type="submit" form="library-brand-form" disabled={savingBrand || brandLoading}>{saved ? <><Check size={15} />저장됨</> : savingBrand ? '저장 중…' : '변경 사항 저장'}</button>}</>} />
     <PillTabs label="라이브러리 보기" value={tab} onChange={setTab} options={[{ value: 'assets', label: '미디어' }, { value: 'clips', label: '클립 컬렉션' }, { value: 'brand', label: '브랜드 키트' }]} />
     {tab !== 'brand' ? <>
       <div className="utility-library-toolbar">
@@ -96,11 +131,11 @@ export function LibraryPage() {
             : clips.map(({ project, clip }) => <tr key={project.id + ':' + clip.id}><td><Link className="utility-media-cell" to={projectPath(project) + '/editor?clip=' + encodeURIComponent(clip.id)}><span className="utility-media-thumb"><SourcePoster project={project} candidateId={clip.edit.candidateId} start={clip.edit.start} blockedReason={recommendationSourceIssue(clip, null)} /></span><b>{clip.title}</b></Link></td><td>{project.title}</td><td className="utility-numeric">{formatTime(Math.max(0, clip.edit.end - clip.edit.start))}</td><td>{updatedDate(clip.updatedAt)}</td><td><Link className="icon-button" aria-label={clip.title + ' 편집'} to={projectPath(project) + '/editor?clip=' + encodeURIComponent(clip.id)}><ArrowRight size={16} /></Link></td></tr>)}
         </tbody></table></div>}
       <p className="utility-footnote">{tab === 'assets' ? '로컬 원본은 브라우저를 닫은 뒤 다시 연결해야 할 수 있어요.' : '즐겨찾기는 프로젝트 기준입니다.'}</p>
-    </> : <div className="utility-brand-layout"><form id="library-brand-form" className="library-brand-form" onSubmit={event => { event.preventDefault(); if (!brand.name.trim()) return; try { localStorage.setItem(key, JSON.stringify({ ...brand, name: brand.name.trim() })); setSaved(true); notify('브랜드 프리셋을 저장했어요', '현재 브라우저에 저장됩니다.'); } catch { setError('브라우저에 저장하지 못했어요.'); } }}>
-      <section className="library-brand-section"><div className="utility-panel-heading"><h2>브랜드 설정</h2><span className="tiny-tag">이 브라우저</span></div><label className="field-label" htmlFor="brand-name">키트 이름</label><input className="text-input" id="brand-name" maxLength={40} required value={brand.name} onChange={event => change({ name: event.target.value })} /></section>
+    </> : <div className="utility-brand-layout"><form id="library-brand-form" className="library-brand-form" onSubmit={async event => { event.preventDefault(); if (!brand.name.trim() || savingBrand || brandLoading) return; setSavingBrand(true); try { setBrand(await saveBrand(brand)); setSaved(true); notify('브랜드 프리셋을 저장했어요', brandOnServer ? '계정에 저장돼 다른 브라우저에서도 같아요.' : '현재 브라우저에 저장됩니다.'); } catch (failure) { setError(brandOnServer ? (failure instanceof Error && failure.message ? failure.message : '서버에 저장하지 못했어요.') : '브라우저에 저장하지 못했어요.'); } finally { setSavingBrand(false); } }}>
+      <section className="library-brand-section"><div className="utility-panel-heading"><h2>브랜드 설정</h2><span className="tiny-tag">{brandOnServer ? '내 계정' : '이 브라우저'}</span></div><label className="field-label" htmlFor="brand-name">키트 이름</label><input className="text-input" id="brand-name" maxLength={40} required value={brand.name} onChange={event => change({ name: event.target.value })} /></section>
       <fieldset className="library-brand-section brand-colors"><legend className="field-label">포인트 색상</legend><div>{['#3182f6', '#1d6b53', '#a34961', '#555e71', '#177e95'].map(color => <button type="button" className={brand.color === color ? 'selected' : ''} key={color} aria-label={color + ' 색상'} aria-pressed={brand.color === color} style={{ backgroundColor: color }} onClick={() => change({ color })}>{brand.color === color && <Check size={15} />}</button>)}</div></fieldset>
       <fieldset className="library-brand-section utility-caption-field"><legend className="field-label">자막 스타일</legend><div className="brand-template-picker">{[{ value: 'clean', label: '기본' }, { value: 'bold', label: '강조' }, { value: 'minimal', label: '미니멀' }].map(item => <button type="button" key={item.value} aria-pressed={brand.caption === item.value} onClick={() => change({ caption: item.value })}>{item.label}</button>)}</div></fieldset>
-      <div className="utility-brand-save"><p className="utility-footnote">이 브라우저에 저장됩니다. 클립 적용·영상 합성은 연결 전입니다.</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
+      <div className="utility-brand-save"><p className="utility-footnote">{brandOnServer ? '계정에 저장됩니다.' : '이 브라우저에 저장됩니다.'} 클립 적용·영상 합성은 연결 전입니다.</p>{error && <p className="field-error" role="alert">{error}</p>}</div>
     </form><section className="library-brand-section utility-brand-preview" aria-label="브랜드 스타일 미리보기"><div className="utility-panel-heading"><h2>미리보기</h2><span className="tiny-tag">9:16</span></div><div className={'utility-brand-canvas ' + brand.caption} style={{ '--brand-color': brand.color } as CSSProperties}><span className="utility-preview-brand">{brand.name || '나의 브랜드'}</span><Palette size={35} className="utility-preview-icon" aria-hidden="true" /><div className="utility-preview-caption">기억하고 싶은<br /><b>바로 그 순간.</b></div><small>자막 스타일 예시</small></div></section></div>}
   </div>;
 }

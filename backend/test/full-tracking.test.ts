@@ -144,11 +144,11 @@ test('기존 장시간 원본의 편집정보는 보존하되 새등록·원본�
   const app=await createApp(db,{origin,secureCookies:false});const server=app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));
   const address=server.address();assert.ok(address&&typeof address!=='string');
   t.after(async()=>{await new Promise<void>(resolve=>server.close(()=>resolve()));db.close();});
-  const save=(version:number,projects:unknown[])=>fetch('http://127.0.0.1:'+address.port+'/api/workspace/session',{method:'PUT',
-    headers:{Cookie:'horubak_session='+token,Origin:origin,'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify({ownerId:owner,version,projects})});
-  assert.equal((await save(0,[{...legacy,title:'편집 제목 변경'}])).status,200);
-  assert.equal((await save(1,[{...legacy,sourceName:'replacement.mp4'}])).status,400);
-  assert.equal((await save(1,[{...legacy,id:randomUUID()}])).status,400);
+  const save=(revision:number|null,project:unknown)=>fetch('http://127.0.0.1:'+address.port+'/api/workspace/projects',{method:'PUT',
+    headers:{Cookie:'horubak_session='+token,Origin:origin,'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify({ownerId:owner,changes:[{project,revision}],deletes:[]})});
+  assert.equal((await save(0,{...legacy,title:'편집 제목 변경'})).status,200);
+  assert.equal((await save(1,{...legacy,sourceName:'replacement.mp4'})).status,400);
+  assert.equal((await save(null,{...legacy,id:randomUUID()})).status,400);
   assert.equal(JSON.parse(String(db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(owner,legacy.id)?.document)).clips[0].edit.start,43100);
 });
 
@@ -242,9 +242,9 @@ test('전체 영상 원본·작업·창·선택·취소·재개를 실제 인증
   sourceDuration = 600;
   const completed: any = await (await send('/source/'+upload.uploadId+'/complete','POST',{})).json(); assert.equal(completed.source.size,metadata.fileSize);
   assert.equal(JSON.parse(String(db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(owner,projectId)?.document)).sourceUploaded,true);
-  const saved=await fetch(serverOrigin+'/api/workspace/session',{method:'PUT',headers:headers(),body:JSON.stringify({ownerId:owner,version:0,projects:[{
+  const saved=await fetch(serverOrigin+'/api/workspace/projects',{method:'PUT',headers:headers(),body:JSON.stringify({ownerId:owner,deletes:[],changes:[{revision:0,project:{
     ...metadata,id:projectId,title:'서버 원본',genre:'general',status:'ready',progress:100,favorite:false,createdAt:now(),updatedAt:now(),sourceUploaded:false,
-  }]})});
+  }}]})});
   assert.equal(saved.status,200);
   assert.equal(JSON.parse(String(db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(owner,projectId)?.document)).sourceUploaded,true);
   const playback = await fetch(serverOrigin+'/api/projects/'+projectId+'/source',{ headers:headers(),redirect:'manual' });

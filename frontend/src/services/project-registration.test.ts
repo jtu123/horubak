@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { publishRegisteredProjects, registerResumableSource } from './project-registration';
 import { createWorkspaceSaveQueue } from '../store';
 import { ApiError } from './api';
+import type { WorkspaceSaveResult } from './api';
 import { normalizeProject } from '../workspace-model';
 import { FULL_UPLOAD_CHUNK_BYTES } from '../full-tracking-model';
 
@@ -58,21 +59,22 @@ describe('registration persists originals without analysis', () => {
 
 describe('registration with the real workspace save queue', () => {
   it('never reads source/transcript endpoints before the project PUT response', async () => {
-    const s = setup(); let commit!: (r: { version: number }) => void;
-    const save = vi.fn().mockReturnValueOnce(new Promise(resolve => { commit = resolve; })).mockResolvedValue({ version: 2 });
-    const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [] }, save);
+    const s = setup(); let commit!: (r: WorkspaceSaveResult) => void;
+    const save = vi.fn().mockReturnValueOnce(new Promise(resolve => { commit = resolve; })).mockResolvedValue({ version: 2, revisions: { [project.id]: 1 }, conflicts: [] });
+    const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [], revisions: {} }, save);
     s.options.persist.mockImplementation(async value => { if (!await queue.enqueue([value])) throw new Error('session closed'); return value; });
     const run = registerResumableSource(project, file, s.options, s.api, s.upload);
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(save).toHaveBeenCalledTimes(1); expect(s.api.source).not.toHaveBeenCalled();
-    commit({ version: 1 }); await run;
-    expect(save.mock.calls[1][1]).toBe(1); expect(queue.needsSave([{ ...project, sourceUploaded: true }])).toBe(false);
+    commit({ version: 1, revisions: { [project.id]: 0 }, conflicts: [] }); await run;
+    expect(save.mock.calls[0][0].changes[0].revision).toBeNull();
+    expect(save.mock.calls[1][0].changes[0].revision).toBe(0); expect(queue.needsSave([{ ...project, sourceUploaded: true }])).toBe(false);
   });
   it('does not continue after a 409 or a save queue closed by an account switch', async () => {
     for (const close of [false, true]) {
       const s = setup(); const error = new ApiError(409, 'WORKSPACE_ACCOUNT_CHANGED', 'account changed');
-      const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [] }, async () => {
-        if (close) { queue.close(); return { version: 1 }; } throw error;
+      const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [], revisions: {} }, async () => {
+        if (close) { queue.close(); return { version: 1, revisions: {}, conflicts: [] }; } throw error;
       });
       s.options.persist.mockImplementation(async value => { if (!await queue.enqueue([value])) throw error; return value; });
       await expect(registerResumableSource(project, file, s.options, s.api, s.upload)).rejects.toBe(error);
@@ -93,12 +95,12 @@ describe('registration with the real workspace save queue', () => {
 
 describe('registration visibility barrier', () => {
   it('does not expose a new project to list/Hub navigation before the server ACK', async () => {
-    let commit!: (r: { version: number }) => void; let visible: typeof project[] = [];
-    const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [] }, () => new Promise(resolve => { commit = resolve; }));
+    let commit!: (r: WorkspaceSaveResult) => void; let visible: typeof project[] = [];
+    const queue = createWorkspaceSaveQueue({ ownerId: 'owner', version: 0, projects: [], revisions: {} }, () => new Promise(resolve => { commit = resolve; }));
     const publish = vi.fn((projects: typeof visible) => { visible = projects; });
     const run = publishRegisteredProjects([project], projects => queue.enqueue(projects), publish, () => true);
     await Promise.resolve(); expect(visible).toEqual([]); expect(publish).not.toHaveBeenCalled();
-    commit({ version: 1 }); await run; expect(visible[0].id).toBe(project.id);
+    commit({ version: 1, revisions: { [project.id]: 0 }, conflicts: [] }); await run; expect(visible[0].id).toBe(project.id);
   });
   it('adopts an acknowledged project even after transfer cancellation, but never into a replaced account', async () => {
     const s = setup(); const publish = vi.fn();

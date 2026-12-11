@@ -73,8 +73,9 @@ pnpm dev
 | POST /api/auth/username/login | `{ username, password }` → `{ user, csrfToken }`, 세션·CSRF 교체 |
 | GET /api/auth/me | 서버에서 확인한 `{ user, csrfToken }` |
 | POST /api/auth/session/logout | `{ ownerId }`와 세션을 대조한 후 해당 세션 폐기·쿠키 삭제 |
-| GET /api/workspace | 현재 세션의 `{ ownerId, projects, version }`, 보관 프로젝트 제외 |
-| PUT /api/workspace/session | `{ ownerId, projects, version }` 저장 → `{ version }`, 계정 또는 버전이 바뀌면 409 |
+| GET /api/workspace | 현재 세션의 `{ ownerId, projects, version, revisions }`, 보관 프로젝트 제외 |
+| PUT /api/workspace/projects | `{ ownerId, changes: [{ project, revision }], deletes: [{ id, revision }] }` → `{ version, revisions, conflicts }`. 바뀐 프로젝트만 보내고 프로젝트별 revision으로 충돌을 판단한다(충돌한 프로젝트만 건너뜀). 계정이 바뀌면 409 |
+| GET·PUT /api/preferences/brand | 계정별 브랜드 키트 `{ name, color, caption }` |
 | GET /api/projects/:id | 소유자만 프로젝트 조회, 다른 소유자의 ID는 404 |
 | GET /api/admin/overview | 실제 DB의 회원·프로젝트 수와 연결 상태 |
 | GET /api/admin/users | q·status·page·size 검색, 비밀번호/세션 정보 제외 |

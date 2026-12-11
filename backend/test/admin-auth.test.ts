@@ -118,23 +118,29 @@ test('실제 인증과 관리자 API의 권한·저장·복구', async t => {
     await t.test('사용자별 프로젝트 격리·저장 버전·요청 검증', async () => {
       const sourceUrl = 'https://example.com/video.mp4?key=' + 'x'.repeat(2800);
       const draft = { ...project, sourceName: sourceUrl, sourceUrl, clips: [{ id: 'draft', title: '초안', edit: { start: 95, end: 40, subtitle: '' } }] };
-      const request = { ownerId: memberId, version: 0, projects: [draft] };
-      const switchedAccount = await admin.send('/api/workspace/session', 'PUT', request);
+      const request = { ownerId: memberId, changes: [{ project: draft, revision: null }], deletes: [] };
+      const switchedAccount = await admin.send('/api/workspace/projects', 'PUT', request);
       assert.equal(switchedAccount.response.status, 409);
       assert.equal(switchedAccount.data.code, 'WORKSPACE_ACCOUNT_CHANGED');
-      assert.deepEqual((await admin.send('/api/workspace')).data, { ownerId: adminId, version: 0, projects: [] });
-      const oldClient = await member.send('/api/workspace', 'PUT', { version: 0, projects: [] });
-      assert.equal(oldClient.response.status, 409);
-      assert.equal(oldClient.data.code, 'WORKSPACE_CLIENT_OUTDATED');
-      assert.equal((await member.send('/api/workspace/session', 'PUT', request)).response.status, 200);
+      assert.deepEqual((await admin.send('/api/workspace')).data, { ownerId: adminId, version: 0, projects: [], revisions: {} });
+      for (const retired of ['/api/workspace', '/api/workspace/session']) {
+        const oldClient = await member.send(retired, 'PUT', { ownerId: memberId, version: 0, projects: [] });
+        assert.equal(oldClient.response.status, 409);
+        assert.equal(oldClient.data.code, 'WORKSPACE_CLIENT_OUTDATED');
+      }
+      const first = await member.send('/api/workspace/projects', 'PUT', request);
+      assert.deepEqual(first.data, { version: 1, revisions: { [project.id]: 0 }, conflicts: [] });
       const saved = await member.send('/api/workspace');
-      assert.deepEqual(saved.data, { ownerId: memberId, version: 1, projects: [draft] });
+      assert.deepEqual(saved.data, { ownerId: memberId, version: 1, projects: [draft], revisions: { [project.id]: 0 } });
       assert.equal((await admin.send('/api/projects/' + project.id)).response.status, 404);
       assert.equal((await member.send('/api/projects/' + project.id)).response.status, 200);
       assert.deepEqual((await admin.send('/api/workspace')).data.projects, []);
-      assert.equal((await member.send('/api/workspace/session', 'PUT', { ownerId: memberId, version: 0, projects: [] })).response.status, 409);
-      assert.equal((await member.send('/api/workspace/session', 'PUT', { ownerId: memberId, version: 1, projects: [{ ...project, status: 'made-up' }] })).response.status, 400);
-      assert.equal((await member.send('/api/workspace/session', 'PUT', { ownerId: memberId, version: 1, projects: [{ ...project, sourceUrl: 'javascript:alert(1)' }] })).response.status, 400);
+      // 같은 ID를 새 프로젝트로 다시 만들려는 오래된 창은 충돌로 알려 준다.
+      assert.deepEqual((await member.send('/api/workspace/projects', 'PUT', request)).data.conflicts, [{ id: project.id, reason: 'exists' }]);
+      const change = (value: unknown) => ({ ownerId: memberId, changes: [{ project: value, revision: 0 }], deletes: [] });
+      assert.equal((await member.send('/api/workspace/projects', 'PUT', change({ ...project, status: 'made-up' }))).response.status, 400);
+      assert.equal((await member.send('/api/workspace/projects', 'PUT', change({ ...project, sourceUrl: 'javascript:alert(1)' }))).response.status, 400);
+      assert.equal((await member.send('/api/workspace/projects', 'PUT', { ownerId: memberId, changes: [], deletes: [{ id: project.id, revision: -1 }] })).response.status, 400);
       assert.equal((await member.send('/api/admin/users/' + adminId, 'PATCH', { role: 'user', reason: '권한 위조 시도' })).response.status, 403);
     });
     await t.test('관리자 회원 검색·페이지·비밀정보 제외·자기 보호', async () => {
@@ -152,8 +158,10 @@ test('실제 인증과 관리자 API의 권한·저장·복구', async t => {
       assert.equal((await admin.send(path, 'PATCH', { archived: true, reason: '운영 검증을 위한 보관' })).response.status, 200);
       assert.equal((await member.send('/api/workspace')).data.projects.length, 0);
       assert.equal((await member.send('/api/projects/' + project.id)).response.status, 404);
-      assert.equal((await member.send('/api/workspace/session', 'PUT', { ownerId: memberId, version: 1, projects: [project] })).response.status, 409);
-      assert.equal((await member.send('/api/workspace/session', 'PUT', { ownerId: memberId, version: 2, projects: [project] })).response.status, 409);
+      // 보관 전에 열어 둔 창의 저장이 프로젝트를 되살리지 못한다.
+      const stale = await member.send('/api/workspace/projects', 'PUT', { ownerId: memberId, changes: [{ project, revision: 0 }], deletes: [] });
+      assert.deepEqual(stale.data.conflicts, [{ id: project.id, reason: 'deleted' }]);
+      assert.equal((await member.send('/api/workspace')).data.projects.length, 0);
       assert.equal((await admin.send('/api/admin/projects?archived=true')).data.total, 1);
       assert.equal((await admin.send(path, 'PATCH', { archived: false, reason: '운영 검증 후 원상 복원' })).response.status, 200);
       assert.equal((await member.send('/api/workspace')).data.projects.length, 1);

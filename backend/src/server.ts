@@ -141,54 +141,110 @@ export async function createApp(db: Database, options: ServerOptions) {
   });
   app.get('/api/workspace', (req, res) => {
     const owner = security.user(req);
-    const rows = db.prepare("SELECT document FROM projects WHERE owner_id=? AND archived_at IS NULL ORDER BY json_extract(document,'$.updatedAt') DESC").all(owner.id) as { document: string }[];
-    res.json({ ownerId: owner.id, version: owner.workspace_version, projects: rows.map(row => JSON.parse(row.document)) });
+    const rows = db.prepare("SELECT document, revision FROM projects WHERE owner_id=? AND archived_at IS NULL ORDER BY json_extract(document,'$.updatedAt') DESC").all(owner.id) as { document: string; revision: number }[];
+    const projects = rows.map(row => JSON.parse(row.document));
+    res.json({ ownerId: owner.id, version: owner.workspace_version, projects,
+      revisions: Object.fromEntries(projects.map((project, index) => [project.id, Number(rows[index].revision)])) });
   });
-  app.put('/api/workspace', () => {
+  const retiredWorkspaceSave = () => {
     throw new HttpError(409, 'WORKSPACE_CLIENT_OUTDATED', '이 화면의 버전이 바뀌었어요. 편집 정보를 백업한 뒤 새로고침해 주세요.');
-  });
-  app.put('/api/workspace/session', (req, res) => {
+  };
+  app.put('/api/workspace', retiredWorkspaceSave);
+  // 목록 전체를 덮어쓰던 저장 방식. 다른 창의 저장과 무관한 프로젝트까지 충돌시키고 빠진 프로젝트를 삭제해 폐기했다.
+  app.put('/api/workspace/session', retiredWorkspaceSave);
+  /**
+   * 바뀐 프로젝트만 저장한다. 프로젝트마다 revision을 비교하므로 다른 창이 다른 프로젝트를 저장해도 충돌하지 않는다.
+   * 삭제는 deletes에 적은 프로젝트만 처리한다(목록에서 빠졌다고 삭제하지 않는다).
+   * 충돌한 프로젝트는 건너뛰고 conflicts로 알려 주며, 나머지는 그대로 저장한다.
+   */
+  app.put('/api/workspace/projects', (req, res) => {
     const owner = security.user(req); const body = validate.object(req.body);
-    if (typeof body.ownerId !== 'string' || !Number.isSafeInteger(body.version) || !Array.isArray(body.projects) || body.projects.length > 100) throw new HttpError(400, 'INVALID_WORKSPACE', '저장 형식을 확인해 주세요.');
+    if (typeof body.ownerId !== 'string' || !Array.isArray(body.changes) || !Array.isArray(body.deletes) || body.changes.length + body.deletes.length > 100) {
+      throw new HttpError(400, 'INVALID_WORKSPACE', '저장 형식을 확인해 주세요.');
+    }
     if (body.ownerId !== owner.id) throw new HttpError(409, 'WORKSPACE_ACCOUNT_CHANGED', '다른 계정으로 로그인했어요. 편집 정보를 백업하고 서버 내용을 다시 불러와 주세요.');
-    const documents = body.projects.map(value => {
+    const baseRevision = (value: unknown, allowNew: boolean) => {
+      if (value === null && allowNew) return null;
+      if (!Number.isSafeInteger(value) || (value as number) < 0) throw new HttpError(400, 'INVALID_WORKSPACE', '저장 형식을 확인해 주세요.');
+      return value as number;
+    };
+    const stored = (id: string) => db.prepare('SELECT document, revision, archived_at FROM projects WHERE owner_id=? AND id=?').get(owner.id, id) as { document: string; revision: number; archived_at: string | null } | undefined;
+    const changes = body.changes.map(value => {
       const input = validate.object(value);
-      const existing = typeof input.id === 'string' ? db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=? AND archived_at IS NULL').get(owner.id, input.id) as { document: string } | undefined : undefined;
-      const document = validate.project(value, existing ? JSON.parse(existing.document) : undefined);
+      const base = baseRevision(input.revision, true);
+      const existing = typeof (input.project as { id?: unknown } | null)?.id === 'string' ? stored(String((input.project as { id: string }).id)) : undefined;
+      const live = existing && !existing.archived_at ? JSON.parse(existing.document) : undefined;
+      const document = validate.project(input.project, live);
       validateRecommendationClips(db, owner.id, document.id as string, document);
-      if (existing && revision(JSON.parse(existing.document)) !== revision(document as unknown as import('./analysis.js').ProjectSource)) {
-        recommendations.assertNoReservedSourceChange(owner.id, document.id as string, revision(JSON.parse(existing.document)));
-        informationJobs.assertNoReservedSourceChange(owner.id, document.id as string, revision(JSON.parse(existing.document)));
-      }
-      return document;
-    }); const ids = documents.map(doc => doc.id as string);
-    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'DUPLICATE_PROJECT', '중복된 프로젝트가 있습니다.');
-    const version = db.transaction(() => {
-      const current = db.prepare('SELECT workspace_version FROM users WHERE id=?').get(owner.id) as { workspace_version: number };
-      if (current.workspace_version !== body.version) throw new HttpError(409, 'VERSION_CONFLICT', '다른 창 또는 관리자가 변경했습니다. 서버 내용을 다시 불러와 주세요.');
-      for (const doc of documents) {
-        const existing = db.prepare(`SELECT p.archived_at, p.document, s.filename FROM projects p
-          LEFT JOIN project_sources s ON s.owner_id=p.owner_id AND s.project_id=p.id
-          WHERE p.owner_id=? AND p.id=?`).get(owner.id, doc.id as string) as { archived_at: string | null; document: string; filename: string | null } | undefined;
-        if (existing?.archived_at) throw new HttpError(409, 'VERSION_CONFLICT', '보관된 프로젝트가 있습니다. 서버 내용을 다시 불러와 주세요.');
-        if (existing?.filename) {
-          const source = JSON.parse(existing.document);
-          Object.assign(doc, { source: 'file', sourceUrl: undefined, sourceName: source.sourceName, fileSize: source.fileSize, duration: source.duration, sourceUploaded: true });
-        }
-        const cloud = db.prepare('SELECT source_revision FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(owner.id, doc.id as string);
-        if (cloud?.source_revision === revision(doc as unknown as import('./analysis.js').ProjectSource)) doc.sourceUploaded = true;
-        db.prepare('INSERT INTO projects(owner_id,id,document) VALUES(?,?,?) ON CONFLICT(owner_id,id) DO UPDATE SET document=excluded.document').run(owner.id, doc.id as string, JSON.stringify(doc));
-      }
-      const active = db.prepare('SELECT id FROM projects WHERE owner_id=? AND archived_at IS NULL').all(owner.id) as { id: string }[];
-      for (const row of active) if (!ids.includes(row.id)) {
-        const previous = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(owner.id, row.id)!;
-        informationJobs.assertNoReservedSourceChange(owner.id, row.id, revision(JSON.parse(String(previous.document))));
-        db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(new Date().toISOString(), owner.id, row.id);
-      }
-      db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(owner.id);
-      return current.workspace_version + 1;
+      return { document, base };
     });
-    res.json({ version });
+    const deletes = body.deletes.map(value => {
+      const input = validate.object(value);
+      if (typeof input.id !== 'string' || !input.id) throw new HttpError(400, 'INVALID_WORKSPACE', '저장 형식을 확인해 주세요.');
+      return { id: input.id, base: baseRevision(input.revision, false)! };
+    });
+    const ids = [...changes.map(change => change.document.id as string), ...deletes.map(item => item.id)];
+    if (new Set(ids).size !== ids.length) throw new HttpError(400, 'DUPLICATE_PROJECT', '중복된 프로젝트가 있습니다.');
+    const result = db.transaction(() => {
+      const revisions: Record<string, number> = {};
+      const conflicts: Array<{ id: string; reason: 'changed' | 'deleted' | 'exists' }> = [];
+      let changed = false;
+      for (const { document: doc, base } of changes) {
+        const id = doc.id as string;
+        const existing = stored(id);
+        if (base === null && existing) { conflicts.push({ id, reason: 'exists' }); continue; }
+        if (base !== null && (!existing || existing.archived_at)) { conflicts.push({ id, reason: 'deleted' }); continue; }
+        if (existing && existing.revision !== base) { conflicts.push({ id, reason: 'changed' }); continue; }
+        if (!existing && Number(db.prepare('SELECT count(*) AS count FROM projects WHERE owner_id=? AND archived_at IS NULL').get(owner.id)?.count) >= 100) {
+          throw new HttpError(400, 'PROJECT_LIMIT', '프로젝트는 최대 100개까지 만들 수 있어요.');
+        }
+        if (existing) {
+          const previous = JSON.parse(existing.document);
+          if (revision(previous) !== revision(doc as unknown as import('./analysis.js').ProjectSource)) {
+            recommendations.assertNoReservedSourceChange(owner.id, id, revision(previous));
+            informationJobs.assertNoReservedSourceChange(owner.id, id, revision(previous));
+          }
+          const local = db.prepare('SELECT filename FROM project_sources WHERE owner_id=? AND project_id=?').get(owner.id, id);
+          if (local) Object.assign(doc, { source: 'file', sourceUrl: undefined, sourceName: previous.sourceName, fileSize: previous.fileSize, duration: previous.duration, sourceUploaded: true });
+        }
+        const cloud = db.prepare('SELECT source_revision FROM project_source_uploads WHERE owner_id=? AND project_id=? AND source_json IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1').get(owner.id, id);
+        if (cloud?.source_revision === revision(doc as unknown as import('./analysis.js').ProjectSource)) doc.sourceUploaded = true;
+        if (existing) db.prepare('UPDATE projects SET document=?, revision=revision+1 WHERE owner_id=? AND id=?').run(JSON.stringify(doc), owner.id, id);
+        else db.prepare('INSERT INTO projects(owner_id,id,document,revision) VALUES(?,?,?,0)').run(owner.id, id, JSON.stringify(doc));
+        revisions[id] = existing ? existing.revision + 1 : 0;
+        changed = true;
+      }
+      for (const { id, base } of deletes) {
+        const existing = stored(id);
+        if (!existing || existing.archived_at) continue; // 이미 삭제됐다.
+        if (existing.revision !== base) { conflicts.push({ id, reason: 'changed' }); continue; }
+        informationJobs.assertNoReservedSourceChange(owner.id, id, revision(JSON.parse(existing.document)));
+        db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(new Date().toISOString(), owner.id, id);
+        changed = true;
+      }
+      if (changed) db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(owner.id);
+      const version = Number(db.prepare('SELECT workspace_version FROM users WHERE id=?').get(owner.id)?.workspace_version);
+      return { version, revisions, conflicts };
+    });
+    res.json(result);
+  });
+  // 브랜드 키트는 계정에 저장해 다른 브라우저·기기에서도 같은 설정을 쓴다.
+  const BRAND_CAPTIONS = ['clean', 'bold', 'minimal'];
+  app.get('/api/preferences/brand', (req, res) => {
+    const owner = security.user(req);
+    const row = db.prepare("SELECT value FROM user_preferences WHERE user_id=? AND key='brand'").get(owner.id);
+    res.json({ brand: row ? JSON.parse(String(row.value)) : null });
+  });
+  app.put('/api/preferences/brand', (req, res) => {
+    const owner = security.user(req); const body = validate.object(req.body);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || name.length > 40 || typeof body.color !== 'string' || !/^#[\da-f]{6}$/i.test(body.color) || typeof body.caption !== 'string' || !BRAND_CAPTIONS.includes(body.caption)) {
+      throw new HttpError(400, 'INVALID_BRAND', '브랜드 이름(40자 이하), 색상, 자막 스타일을 확인해 주세요.');
+    }
+    const brand = { name, color: body.color.toLowerCase(), caption: body.caption };
+    db.prepare(`INSERT INTO user_preferences(user_id,key,value,updated_at) VALUES(?,'brand',?,?)
+      ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`).run(owner.id, JSON.stringify(brand), new Date().toISOString());
+    res.json({ brand });
   });
   app.get('/api/projects/:id', (req, res) => {
     const owner = security.user(req);

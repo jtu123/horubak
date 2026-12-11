@@ -177,7 +177,7 @@ test('실행 서버에 등록한 원본은 소유자의 작업공간과 범위 �
   assert.equal(project.sourceUploaded, true);
   assert.equal(version, 1);
   const workspace = await fetch(base + '/api/workspace', { headers: { Cookie: owner.cookie } });
-  assert.deepEqual(await workspace.json(), { ownerId: owner.user.id, version, projects: [project] });
+  assert.deepEqual(await workspace.json(), { ownerId: owner.user.id, version, projects: [project], revisions: { [projectId]: 0 } });
 
   const playback = base + `/api/projects/${projectId}/source`;
   assert.equal((await fetch(playback, { headers: { Cookie: other.cookie } })).status, 404);
@@ -187,14 +187,14 @@ test('실행 서버에 등록한 원본은 소유자의 작업공간과 범위 �
   assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), original.subarray(0, 32));
 
   const forged = { ...project, sourceName: 'changed.mov', duration: 100, sourceUploaded: false };
-  const save = (version: number, projects: unknown[]) => fetch(base + '/api/workspace/session', {
-    method: 'PUT', body: JSON.stringify({ ownerId: owner.user.id, version, projects }), headers: { ...headers, 'Content-Type': 'application/json' },
+  const save = (body: { changes: unknown[]; deletes: unknown[] }) => fetch(base + '/api/workspace/projects', {
+    method: 'PUT', body: JSON.stringify({ ownerId: owner.user.id, ...body }), headers: { ...headers, 'Content-Type': 'application/json' },
   });
-  assert.equal((await save(version, [forged])).status, 200);
+  assert.equal((await save({ changes: [{ project: forged, revision: 0 }], deletes: [] })).status, 200);
   const reloaded = (await (await fetch(base + '/api/workspace', { headers: { Cookie: owner.cookie } })).json()).projects[0];
   assert.equal(reloaded.sourceName, project.sourceName);
   assert.equal(reloaded.duration, project.duration);
   assert.equal(reloaded.sourceUploaded, true);
-  assert.equal((await save(version + 1, [])).status, 200);
+  assert.equal((await save({ changes: [], deletes: [{ id: projectId, revision: 1 }] })).status, 200);
   assert.equal((await fetch(playback, { headers: { Cookie: owner.cookie } })).status, 404);
 });

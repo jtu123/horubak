@@ -92,7 +92,10 @@ export async function requestBlob(path: string, options: RequestInit = {}, timeo
   } catch (error) { await reader.cancel().catch(() => {}); throw error; }
   finally { signal.removeEventListener('abort', stopReading); reader.releaseLock(); }
 }
-export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number }
+export interface ServerWorkspace { ownerId: string; projects: Project[]; version: number; revisions: Record<string, number> }
+export interface WorkspaceChanges { changes: Array<{ project: Project; revision: number | null }>; deletes: Array<{ id: string; revision: number }> }
+export interface WorkspaceSaveResult { version: number; revisions: Record<string, number>; conflicts: Array<{ id: string; reason: 'changed' | 'deleted' | 'exists' }> }
+export interface BrandPreset { name: string; color: string; caption: string }
 export type SocialProvider = 'naver' | 'google' | 'apple';
 export const authApi = {
   me: () => request<{ user: DemoUser }>('/api/auth/me'),
@@ -123,14 +126,14 @@ export const workspaceApi = {
   },
   load: async () => {
     const workspace = await request<ServerWorkspace>('/api/workspace');
-    if (typeof workspace?.ownerId !== 'string' || !workspace.ownerId) {
+    if (typeof workspace?.ownerId !== 'string' || !workspace.ownerId || !workspace.revisions || typeof workspace.revisions !== 'object') {
       throw new ApiError(503, 'WORKSPACE_SERVER_OUTDATED', '작업공간 서버를 업데이트 중이에요. 잠시 후 다시 불러와 주세요.');
     }
     return workspace;
   },
-  save: async (projects: Project[], version: number, ownerId: string) => {
+  save: async ({ changes, deletes }: WorkspaceChanges, ownerId: string) => {
     try {
-      return await request<{ version: number }>('/api/workspace/session', { method: 'PUT', body: JSON.stringify({ projects, version, ownerId }) });
+      return await request<WorkspaceSaveResult>('/api/workspace/projects', { method: 'PUT', body: JSON.stringify({ ownerId, changes, deletes }) });
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         throw new ApiError(503, 'WORKSPACE_SERVER_OUTDATED', '작업공간 서버를 업데이트 중이에요. 편집 정보를 백업하거나 잠시 후 다시 시도해 주세요.');
@@ -138,6 +141,10 @@ export const workspaceApi = {
       throw error;
     }
   },
+};
+export const preferencesApi = {
+  brand: () => request<{ brand: BrandPreset | null }>('/api/preferences/brand'),
+  saveBrand: (brand: BrandPreset) => request<{ brand: BrandPreset }>('/api/preferences/brand', { method: 'PUT', body: JSON.stringify(brand) }),
 };
 export interface AdminOverview {
   users: number; activeUsers: number; admins: number; projects: number; archivedProjects: number;

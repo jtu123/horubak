@@ -50,9 +50,9 @@ test('EXT-002 실제 로컬 API: 두 클립 이름·순서·편집·추천 참�
       duration: 120, progress: 100, favorite: false, source: 'file', sourceName: 'local-scenes.mp4',
       createdAt: timestamp, updatedAt: timestamp, clips: [first, second], activeClipId: secondId, edit: second.edit };
     await t.test('같은 원본의 두 클립을 서로 다른 ID와 편집값으로 저장한다', async () => {
-      assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 0, projects: [] });
-      const saved = await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 0, projects: [project] });
-      assert.deepEqual(saved, { status: 200, data: { version: 1 } });
+      assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 0, projects: [], revisions: {} });
+      const saved = await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project, revision: null }], deletes: [] });
+      assert.deepEqual(saved, { status: 200, data: { version: 1, revisions: { [projectId]: 0 }, conflicts: [] } });
       assert.deepEqual((await owner.send('/api/workspace')).data.projects, [project]);
     });
 
@@ -72,13 +72,13 @@ test('EXT-002 실제 로컬 API: 두 클립 이름·순서·편집·추천 참�
       recommendationRef: { jobId, resultVersion: 1, candidateId: snapshot.id, inputHash, sourceUploadId: uploadId, sourceSha256 } };
     const changed = { ...project, clips: [adopted, { ...first, title: '개념 설명' }], updatedAt: '2026-12-04T01:00:00Z' };
     await t.test('이름·순서를 바꾼 뒤 새 HTTP 클라이언트의 실제 로그인으로 복원한다', async () => {
-      const saved = await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 1, projects: [changed] });
-      assert.deepEqual(saved, { status: 200, data: { version: 2 } });
+      const saved = await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: changed, revision: 0 }], deletes: [] });
+      assert.deepEqual(saved, { status: 200, data: { version: 2, revisions: { [projectId]: 1 }, conflicts: [] } });
       const reconnected = new Client();
       await reconnected.send('/api/auth/csrf');
       assert.equal((await reconnected.send('/api/auth/username/login', 'POST', { username: 'clipowner', password })).status, 200);
       const restored = await reconnected.send('/api/workspace');
-      assert.deepEqual(restored.data, { ownerId, version: 2, projects: [changed] });
+      assert.deepEqual(restored.data, { ownerId, version: 2, projects: [changed], revisions: { [projectId]: 1 } });
       assert.deepEqual(restored.data.projects[0].clips.map((item: { id: string }) => item.id), [secondId, firstId]);
       assert.deepEqual(restored.data.projects[0].clips[0].edit, second.edit);
       assert.deepEqual(restored.data.projects[0].clips[1].edit, first.edit);
@@ -88,13 +88,16 @@ test('EXT-002 실제 로컬 API: 두 클립 이름·순서·편집·추천 참�
       assert.deepEqual(restored.data.projects[0].clips[0].recommendationCandidate, snapshot);
     });
     await t.test('다른 소유자·이전 버전의 저장이 두 클립을 덮어쓰지 못한다', async () => {
-      const wrongOwner = await stranger.send('/api/workspace/session', 'PUT', { ownerId, version: 2, projects: [changed] });
+      const wrongOwner = await stranger.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: changed, revision: 1 }], deletes: [] });
       assert.equal(wrongOwner.status, 409); assert.equal(wrongOwner.data.code, 'WORKSPACE_ACCOUNT_CHANGED');
-      const outdated = await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 1, projects: [] });
-      assert.equal(outdated.status, 409); assert.equal(outdated.data.code, 'VERSION_CONFLICT');
+      // 이전 revision을 가진 창은 프로젝트를 덮어쓰거나 삭제하지 못하고 충돌만 받는다.
+      const outdated = await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project, revision: 0 }], deletes: [] });
+      assert.deepEqual(outdated.data, { version: 2, revisions: {}, conflicts: [{ id: projectId, reason: 'changed' }] });
+      const outdatedDelete = await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [], deletes: [{ id: projectId, revision: 0 }] });
+      assert.deepEqual(outdatedDelete.data.conflicts, [{ id: projectId, reason: 'changed' }]);
       assert.deepEqual((await stranger.send('/api/workspace')).data.projects, []);
       assert.equal((await stranger.send('/api/projects/' + projectId)).status, 404);
-      assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 2, projects: [changed] });
+      assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 2, projects: [changed], revisions: { [projectId]: 1 } });
     });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));

@@ -27,7 +27,7 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  const id=randomUUID(),uploadId=randomUUID(),stamp=new Date().toISOString();
  const edit={candidateId:'manual',start:10,end:40,subtitle:'',subtitleVisible:false,subtitleSize:26,subtitleColor:'#ffffff',subtitleBold:true,subtitlePosition:'bottom',subtitleHighlightKeywords:[],subtitleHighlightColor:'#ffe18b',cropX:50,cropY:50,scale:1,layout:'full',aspectRatio:'9:16'};
  const project={id,title:'자료',genre:'general',source:'file',sourceName:'local.mp4',fileSize:5000,duration:60,status:'ready',progress:100,favorite:false,createdAt:stamp,updatedAt:stamp,clips:[{id:'A',title:'장면',edit,createdAt:stamp,updatedAt:stamp}]};
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:0,projects:[project]})).status,200);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project,revision:null}],deletes:[]})).status,200);
  const source={uploadId,filename:'local.mp4',size:5000,duration:60,width:1920,height:1080,objectKey:`originals/${ownerId}/${id}/${uploadId}`,generation:'1',checksum:'local-checksum'};
  db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,id,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
  const path='/api/information/projects/'+id;
@@ -40,7 +40,7 @@ test('information HTTP binds owner, persisted clip/source, stale responses and c
  assert.deepEqual((await owner.send(path+'?clipId=A')).data.analysis,analysis);
  assert.equal((await owner.send(path+'/analyze','POST',{clipId:'A'})).data.analysis.id,analysis.id);assert.equal(calls,1);
  const changed={...project,clips:[{...project.clips[0]!,edit:{...edit,layout:'material',informationAnalysisId:analysis.id}}]};
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[changed]})).status,200);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project:changed,revision:0}],deletes:[]})).status,200);
  const render=await fetch(base+'/api/projects/'+id+'/render',{method:'POST',headers:{Cookie:owner.cookie,Origin:origin,'X-CSRF-Token':owner.csrf,'Content-Type':'application/json'},body:JSON.stringify({clipId:'A',sourceUploadId:uploadId,sourceGeneration:'1',workspaceVersion:2,transcript:null,edit:{...changed.clips[0]!.edit,informationAnalysis:{regions:'untrusted'}}})});
  assert.equal(render.status,200);await render.arrayBuffer();assert.ok(rendered);assert.equal(Object.hasOwn(rendered!,'informationAnalysis'),false);const payload=rendered!.edit as Record<string,unknown>;
  assert.deepEqual(payload.informationAnalysis,analysis);assert.equal(Object.hasOwn(payload,'informationAnalysisId'),false);

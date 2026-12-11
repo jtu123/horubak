@@ -91,16 +91,16 @@ test('source reference is not permission: saved selection keeps owner/version bo
     assert.equal((await stranger.signup('sceneother')).status, 201);
     const ownerId = signup.data.user.id;
     const saved = { ...project(), sceneSelection: selection() };
-    assert.deepEqual(await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 0, projects: [saved] }), { status: 200, data: { version: 1 } });
+    assert.deepEqual(await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: saved, revision: null }], deletes: [] }), { status: 200, data: { version: 1, revisions: { [saved.id]: 0 }, conflicts: [] } });
     const reconnected = new Client(); await reconnected.send('/api/auth/csrf');
     assert.equal((await reconnected.send('/api/auth/username/login', 'POST', { username: 'sceneowner', password })).status, 200);
-    assert.deepEqual((await reconnected.send('/api/workspace')).data, { ownerId, version: 1, projects: [saved] });
+    assert.deepEqual((await reconnected.send('/api/workspace')).data, { ownerId, version: 1, projects: [saved], revisions: { [saved.id]: 0 } });
     assert.equal((await stranger.send('/api/projects/' + saved.id + '/source')).status, 404);
     const replacement = { ...saved, sceneSelection: { ...selection(), clipIds: ['A', 'B'] } };
-    assert.equal((await stranger.send('/api/workspace/session', 'PUT', { ownerId, version: 1, projects: [replacement] })).status, 409);
-    assert.equal((await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 0, projects: [replacement] })).status, 409);
-    assert.equal((await owner.send('/api/workspace/session', 'PUT', { ownerId, version: 1, projects: [{ ...saved, sceneSelection: { ...selection(), clipIds: ['missing'] } }] })).status, 400);
-    assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 1, projects: [saved] });
+    assert.equal((await stranger.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: replacement, revision: 0 }], deletes: [] })).status, 409);
+    assert.deepEqual((await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: replacement, revision: null }], deletes: [] })).data.conflicts, [{ id: saved.id, reason: 'exists' }]);
+    assert.equal((await owner.send('/api/workspace/projects', 'PUT', { ownerId, changes: [{ project: { ...saved, sceneSelection: { ...selection(), clipIds: ['missing'] } }, revision: 0 }], deletes: [] })).status, 400);
+    assert.deepEqual((await owner.send('/api/workspace')).data, { ownerId, version: 1, projects: [saved], revisions: { [saved.id]: 0 } });
   } finally {
     await new Promise<void>(resolve => server.close(() => resolve()));
     db.close();

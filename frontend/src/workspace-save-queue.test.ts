@@ -1,21 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './services/api';
+import type { WorkspaceSaveResult } from './services/api';
 import { createWorkspaceSaveQueue } from './store';
 import { normalizeProject } from './workspace-model';
 
 const original = [normalizeProject({ id: 'project', title: 'Original' })!];
 const edited = [{ ...original[0], title: 'Edited' }];
-const initial = { ownerId: 'owner-a', projects: original, version: 4 };
+const initial = { ownerId: 'owner-a', projects: original, version: 4, revisions: { project: 2 } };
+const ok = (version: number, revisions: Record<string, number> = {}): WorkspaceSaveResult => ({ version, revisions, conflicts: [] });
+const change = (project: typeof original[number], revision: number | null) => ({ changes: [{ project, revision }], deletes: [] });
 
 function pendingSave() {
-  let resolve!: (result: { version: number }) => void;
-  const promise = new Promise<{ version: number }>(complete => { resolve = complete; });
+  let resolve!: (result: WorkspaceSaveResult) => void;
+  const promise = new Promise<WorkspaceSaveResult>(complete => { resolve = complete; });
   return { promise, resolve };
 }
 
 describe('workspace save queue', () => {
   it('pins render snapshots to the acknowledged owner and version without exposing mutable state', async () => {
-    const queue = createWorkspaceSaveQueue(initial, vi.fn().mockResolvedValue({ version: 5 }));
+    const queue = createWorkspaceSaveQueue(initial, vi.fn().mockResolvedValue(ok(5, { project: 3 })));
     const snapshot = queue.savedWorkspace(original)!;
     expect(snapshot).toEqual(initial);
     snapshot.projects[0].title = 'Unstored render input';
@@ -23,7 +26,7 @@ describe('workspace save queue', () => {
     expect(queue.savedWorkspace(original)).toEqual(initial);
     expect(queue.savedWorkspace(edited)).toBeNull();
     await queue.enqueue(edited);
-    expect(queue.savedWorkspace(edited)).toEqual({ ...initial, version: 5, projects: edited });
+    expect(queue.savedWorkspace(edited)).toEqual({ ...initial, version: 5, projects: edited, revisions: { project: 3 } });
     expect(queue.savedWorkspace(original)).toBeNull();
   });
 
@@ -33,7 +36,7 @@ describe('workspace save queue', () => {
     const operation = queue.enqueue(edited);
     expect(queue.savedWorkspace(original)).toBeNull();
     expect(queue.savedWorkspace(edited)).toBeNull();
-    await Promise.resolve(); queue.close(); pending.resolve({ version: 5 }); await operation;
+    await Promise.resolve(); queue.close(); pending.resolve(ok(5, { project: 3 })); await operation;
     expect(queue.savedWorkspace(edited)).toBeNull();
     const failed = createWorkspaceSaveQueue(initial, vi.fn().mockRejectedValue(new Error('Conflict')));
     await expect(failed.enqueue(edited)).rejects.toThrow('Conflict');
@@ -42,7 +45,7 @@ describe('workspace save queue', () => {
   });
 
   it('returns only the exact acknowledged snapshot and does not expose mutable queue state', async () => {
-    const queue = createWorkspaceSaveQueue(initial, vi.fn().mockResolvedValue({ version: 5 }));
+    const queue = createWorkspaceSaveQueue(initial, vi.fn().mockResolvedValue(ok(5, { project: 3 })));
     const snapshot = queue.savedProjects(original)!;
     expect(snapshot).toEqual(original);
     snapshot[0].title = 'Mutated export copy';
@@ -55,13 +58,13 @@ describe('workspace save queue', () => {
 
   it('blocks snapshot export while a write is pending, including an in-flight revert', async () => {
     const pending = pendingSave();
-    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ version: 6 });
+    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce(ok(6, { project: 4 }));
     const queue = createWorkspaceSaveQueue(initial, save);
     const edit = queue.enqueue(edited);
     const revert = queue.enqueue(original);
     expect(queue.savedProjects(original)).toBeNull();
     expect(queue.savedProjects(edited)).toBeNull();
-    pending.resolve({ version: 5 });
+    pending.resolve(ok(5, { project: 3 }));
     await Promise.all([edit, revert]);
     expect(queue.savedProjects(original)).toEqual(original);
     expect(queue.savedProjects(edited)).toBeNull();
@@ -78,29 +81,65 @@ describe('workspace save queue', () => {
     const operation = closed.enqueue(edited);
     await Promise.resolve();
     closed.close();
-    pending.resolve({ version: 5 });
+    pending.resolve(ok(5, { project: 3 }));
     await operation;
     expect(closed.savedProjects(edited)).toBeNull();
     expect(closed.savedProjects(original)).toBeNull();
   });
 
-  it('queues the revert of an in-flight edit against the new version', async () => {
+  it('queues the revert of an in-flight edit against the next project revision', async () => {
     const first = pendingSave();
-    const save = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ version: 6 });
+    const save = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(ok(6, { project: 4 }));
     const queue = createWorkspaceSaveQueue(initial, save);
 
     expect(queue.needsSave(original)).toBe(false);
     const edit = queue.enqueue(edited);
     await Promise.resolve();
-    expect(save).toHaveBeenCalledWith(edited, 4, 'owner-a');
+    expect(save).toHaveBeenCalledWith(change(edited[0], 2), 'owner-a');
     expect(queue.needsSave(original)).toBe(true);
     const revert = queue.enqueue(original);
     expect(save).toHaveBeenCalledTimes(1);
 
-    first.resolve({ version: 5 });
+    first.resolve(ok(5, { project: 3 }));
     await Promise.all([edit, revert]);
-    expect(save).toHaveBeenLastCalledWith(original, 5, 'owner-a');
+    expect(save).toHaveBeenLastCalledWith(change(original[0], 3), 'owner-a');
     expect(queue.needsSave(original)).toBe(false);
+    expect(queue.isStale()).toBe(false);
+  });
+
+  it('sends only changed projects and explicit deletions', async () => {
+    const other = normalizeProject({ id: 'other', title: 'Other' })!;
+    const fresh = normalizeProject({ id: 'fresh', title: 'Fresh' })!;
+    const save = vi.fn().mockResolvedValueOnce(ok(5, { other: 1 })).mockResolvedValueOnce(ok(6, { fresh: 0 }));
+    const queue = createWorkspaceSaveQueue({ ...initial, projects: [...original, other], revisions: { project: 2, other: 0 } }, save);
+    await queue.enqueue([...original, { ...other, title: 'Other edited' }]);
+    expect(save).toHaveBeenLastCalledWith(change({ ...other, title: 'Other edited' }, 0), 'owner-a');
+    await queue.enqueue([fresh, { ...other, title: 'Other edited' }]);
+    expect(save).toHaveBeenLastCalledWith({ changes: [{ project: fresh, revision: null }], deletes: [{ id: 'project', revision: 2 }] }, 'owner-a');
+    expect(queue.savedWorkspace([fresh, { ...other, title: 'Other edited' }])?.revisions).toEqual({ other: 1, fresh: 0 });
+  });
+
+  it('reports a per-project conflict by title and blocks until the workspace is reloaded', async () => {
+    const save = vi.fn().mockResolvedValue({ version: 4, revisions: {}, conflicts: [{ id: 'project', reason: 'changed' }] });
+    const queue = createWorkspaceSaveQueue(initial, save);
+    const failure = await queue.enqueue(edited).catch(error => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure).toMatchObject({ status: 409, code: 'PROJECT_CONFLICT' });
+    expect(failure.message).toContain("'Edited'");
+    expect(queue.isBlocked()).toBe(true);
+    expect(queue.isStale()).toBe(false);
+  });
+
+  it('marks the snapshot stale when another window saved in between, until it is rebased', async () => {
+    const queue = createWorkspaceSaveQueue(initial, vi.fn().mockResolvedValue(ok(7, { project: 3 })));
+    await queue.enqueue(edited);
+    expect(queue.isStale()).toBe(true);
+    expect(queue.savedWorkspace(edited)).toBeNull();
+    const latest = { ownerId: 'owner-a', version: 7, projects: edited, revisions: { project: 3 } };
+    expect(queue.rebase({ ...latest, ownerId: 'owner-b' })).toBe(false);
+    expect(queue.rebase(latest)).toBe(true);
+    expect(queue.isStale()).toBe(false);
+    expect(queue.savedWorkspace(edited)).toEqual(latest);
   });
 
   it('keeps queued edits blocked after a conflict and skips them after closing the session', async () => {
@@ -112,6 +151,7 @@ describe('workspace save queue', () => {
     expect(results).toEqual([{ status: 'rejected', reason: error }, { status: 'rejected', reason: error }]);
     expect(queue.isBlocked()).toBe(true);
     expect(queue.needsSave(original)).toBe(true);
+    expect(queue.rebase(initial)).toBe(false);
     queue.close();
     await expect(queue.enqueue(edited)).resolves.toBe(false);
     expect(save).toHaveBeenCalledTimes(1);
@@ -125,7 +165,7 @@ describe('workspace save queue', () => {
     const revert = queue.enqueue(original);
     await Promise.resolve();
     queue.close();
-    first.resolve({ version: 5 });
+    first.resolve(ok(5, { project: 3 }));
 
     await expect(Promise.all([edit, revert])).resolves.toEqual([false, false]);
     expect(save).toHaveBeenCalledTimes(1);
@@ -133,7 +173,7 @@ describe('workspace save queue', () => {
 
   it('merges a registered upload into the saved snapshot with the next workspace version', async () => {
     const upload = normalizeProject({ id: 'upload', title: 'Uploaded source', source: 'file', sourceUploaded: true })!;
-    const save = vi.fn().mockResolvedValueOnce({ version: 5 }).mockResolvedValueOnce({ version: 7 });
+    const save = vi.fn().mockResolvedValueOnce(ok(5, { project: 3 })).mockResolvedValueOnce(ok(7, { project: 4 }));
     const register = vi.fn().mockResolvedValueOnce({ project: upload, version: 6 });
     const queue = createWorkspaceSaveQueue(initial, save);
 
@@ -144,7 +184,8 @@ describe('workspace save queue', () => {
     expect(queue.needsSave(registered.projects)).toBe(false);
 
     await queue.enqueue([upload, ...original]);
-    expect(save).toHaveBeenLastCalledWith([upload, ...original], 6, 'owner-a');
+    expect(save).toHaveBeenLastCalledWith(change(original[0], 3), 'owner-a');
+    expect(queue.isStale()).toBe(false);
   });
 
   it('blocks autosave when an upload outcome could already have changed the server', async () => {

@@ -107,5 +107,5 @@ test('아이디 테이블을 추가한 SQLite는 기존 계정·세션·작업�
   assert.deepEqual(await me.json(), { user: { id, name: '기존 회원', email, role: 'admin', guest: false }, csrfToken });
   const workspace = await fetch(base + '/api/workspace', { headers });
   assert.equal(workspace.status, 200);
-  assert.deepEqual(await workspace.json(), { ownerId: id, version: 7, projects: [project] });
+  assert.deepEqual(await workspace.json(), { ownerId: id, version: 7, projects: [project], revisions: { [project.id]: 0 } });
 });

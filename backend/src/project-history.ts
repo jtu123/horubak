@@ -72,7 +72,7 @@ export function mountProjectHistory(app: Express, db: Database, security: Securi
       // 보관 원본은 현재 서버 상태를 따라간다.
       const restored = { ...saved, sourceUploaded: current.sourceUploaded };
       validateRecommendationClips(db, ownerId, projectId, restored);
-      db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=? AND archived_at IS NULL').run(JSON.stringify(restored), ownerId, projectId);
+      db.prepare('UPDATE projects SET document=?, revision=revision+1 WHERE owner_id=? AND id=? AND archived_at IS NULL').run(JSON.stringify(restored), ownerId, projectId);
       db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(ownerId);
       return { project: restored, version: Number(body.version) + 1 };
     });

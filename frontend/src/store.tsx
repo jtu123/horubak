@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { refreshDefaultSamples, seedProjects } from './data';
 import { passwordDigest } from './lib';
 import { ApiError, authApi, SERVER_AUTH, workspaceApi } from './services/api';
-import type { ServerWorkspace } from './services/api';
+import type { ServerWorkspace, WorkspaceChanges } from './services/api';
 import { publishRegisteredProjects, registerResumableSource } from './services/project-registration';
 import type { RegistrationProgress } from './services/project-registration';
 import { sourceUploadKey } from './services/source-upload';
@@ -27,9 +27,24 @@ function loadProjects(id: string): LoadedProjects {
   catch { return { projects: seedProjects().map(p => normalizeProject(p)!), writeAllowed: false, notice: '브라우저 저장소를 사용할 수 없어요. 변경 내용은 이 창에서만 유지됩니다.' }; }
 }
 
-export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVersion }: ServerWorkspace, save = workspaceApi.save) {
+const CONFLICT_MESSAGES = {
+  changed: '다른 창에서 먼저 바꾼 프로젝트예요.',
+  deleted: '다른 창이나 관리자가 삭제한 프로젝트예요.',
+  exists: '다른 창에서 같은 프로젝트를 이미 만들었어요.',
+} as const;
+
+/**
+ * 서버에 확인된 상태(프로젝트별 revision)를 기준으로 바뀐 프로젝트만 저장한다.
+ * 다른 창이 다른 프로젝트를 저장해도 충돌하지 않고, 같은 프로젝트를 먼저 바꾼 경우에만 그 프로젝트가 충돌한다.
+ * version은 출력·버전 복원처럼 "이 창이 서버 전체 상태를 보고 있다"를 확인하는 값이라,
+ * 다른 창의 저장이 끼어든 것을 알게 되면(stale) 다시 불러오기 전까지 스냅샷을 내주지 않는다.
+ */
+export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVersion, revisions: initialRevisions }: ServerWorkspace, save = workspaceApi.save) {
   let version = initialVersion;
   let savedSnapshot: string | undefined = JSON.stringify(projects);
+  let saved = new Map(projects.map(project => [project.id, JSON.stringify(project)]));
+  let revisions = new Map(Object.entries(initialRevisions ?? {}));
+  let stale = false;
   let tail = Promise.resolve();
   let pending = 0;
   let failure: Error | undefined;
@@ -40,18 +55,36 @@ export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVe
     return failure;
   };
   const savedWorkspace = (current: Project[]): ServerWorkspace | null => {
-    if (closed || failure || pending || savedSnapshot === undefined || JSON.stringify(current) !== savedSnapshot) return null;
-    return { ownerId, version, projects: JSON.parse(savedSnapshot) as Project[] };
+    if (closed || failure || pending || stale || savedSnapshot === undefined || JSON.stringify(current) !== savedSnapshot) return null;
+    return { ownerId, version, projects: JSON.parse(savedSnapshot) as Project[], revisions: Object.fromEntries(revisions) };
+  };
+  const diff = (next: Project[]): WorkspaceChanges => {
+    const ids = new Set(next.map(project => project.id));
+    return {
+      changes: next.filter(project => saved.get(project.id) !== JSON.stringify(project))
+        .map(project => ({ project, revision: revisions.get(project.id) ?? null })),
+      deletes: [...saved.keys()].filter(id => !ids.has(id) && revisions.has(id)).map(id => ({ id, revision: revisions.get(id)! })),
+    };
   };
 
   return {
     needsSave: (next: Project[]) => pending > 0 || JSON.stringify(next) !== savedSnapshot,
     isBlocked: () => failure !== undefined,
+    isStale: () => stale,
     retry: () => { failure = undefined; },
     close: () => { closed = true; },
     wait: () => tail,
     savedWorkspace,
     savedProjects: (current: Project[]) => savedWorkspace(current)?.projects ?? null,
+    /** 저장할 것이 없을 때 서버의 최신 상태를 기준으로 다시 맞춘다. */
+    rebase(workspace: ServerWorkspace) {
+      if (closed || failure || pending || workspace.ownerId !== ownerId) return false;
+      version = workspace.version; stale = false;
+      savedSnapshot = JSON.stringify(workspace.projects);
+      saved = new Map(workspace.projects.map(project => [project.id, JSON.stringify(project)]));
+      revisions = new Map(Object.entries(workspace.revisions));
+      return true;
+    },
     enqueue(next: Project[]) {
       const snapshot = JSON.stringify(next);
       pending++;
@@ -59,10 +92,30 @@ export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVe
         if (closed) return false;
         if (failure) throw failure;
         if (snapshot === savedSnapshot) return true;
+        const request = diff(next);
+        if (!request.changes.length && !request.deletes.length) { savedSnapshot = snapshot; return true; }
         try {
-          const result = await save(next, version, ownerId);
+          const result = await save(request, ownerId);
           if (closed) return false;
+          const conflicted = new Set(result.conflicts.map(conflict => conflict.id));
+          let applied = 0;
+          for (const { project } of request.changes) {
+            const revision = result.revisions[project.id];
+            if (revision === undefined) continue;
+            saved.set(project.id, JSON.stringify(project)); revisions.set(project.id, revision); applied++;
+          }
+          for (const { id } of request.deletes) {
+            if (conflicted.has(id)) continue;
+            saved.delete(id); revisions.delete(id); applied++;
+          }
+          // 이 창의 저장 말고도 다른 저장이 있었다면, 다른 프로젝트 내용은 서버와 다를 수 있다.
+          if (result.version !== version + (applied ? 1 : 0)) stale = true;
           version = result.version;
+          if (result.conflicts.length) {
+            const first = result.conflicts[0];
+            const title = next.find(project => project.id === first.id)?.title ?? '프로젝트';
+            throw new ApiError(409, 'PROJECT_CONFLICT', `'${title}': ${CONFLICT_MESSAGES[first.reason] ?? CONFLICT_MESSAGES.changed} 서버 내용을 다시 불러와 주세요.`);
+          }
           savedSnapshot = snapshot;
           return true;
         } catch (error) {
@@ -85,6 +138,7 @@ export function createWorkspaceSaveQueue({ ownerId, projects, version: initialVe
         }
         const projects = [project, ...current];
         version = result.version;
+        saved.set(project.id, JSON.stringify(project)); revisions.set(project.id, 0);
         savedSnapshot = JSON.stringify(projects);
         return { project, projects };
       } catch (error) {
@@ -245,12 +299,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     })();
     return () => { cancelled = true; };
   }, []);
+  /**
+   * 저장할 변경이 없을 때만 서버의 최신 작업공간을 조용히 반영한다(다른 창·기기의 변경).
+   * 불러오는 사이 이 창에서 편집이 생기면 반영하지 않고 다음 기회에 다시 시도한다.
+   */
+  const refreshQuietly = async () => {
+    const queue = saveQueue.current; const owner = user;
+    if (!SERVER_AUTH || !owner || owner.guest || !queue || sessionOperation.current || queue.isBlocked() || queue.needsSave(currentProjects.current)) return;
+    const before = currentProjects.current; const revision = sessionRevision.current;
+    try {
+      const workspace = await workspaceApi.load();
+      if (revision !== sessionRevision.current || saveQueue.current !== queue || sessionOperation.current || currentProjects.current !== before || workspace.ownerId !== owner.id) return;
+      const projects = workspace.projects.map(project => normalizeProject(project));
+      if (projects.some(project => !project)) return;
+      if (!queue.rebase({ ...workspace, projects: projects as Project[] })) return;
+      if (JSON.stringify(projects) !== JSON.stringify(before)) replaceProjects(projects as Project[]);
+      setSyncStatus('saved');
+    } catch { /* 연결이 돌아오면 다음 포커스·저장 때 다시 확인한다. */ }
+  };
   const saveWorkspace = async (queue: SaveQueue, payload: Project[]) => {
     try {
       const saved = await queue.enqueue(payload);
       if (!saved || saveQueue.current !== queue) return false;
       if (!queue.needsSave(currentProjects.current)) setSyncStatus('saved');
       setSyncError('');
+      if (queue.isStale()) void refreshQuietly();
       return true;
     } catch (error) {
       if (saveQueue.current === queue) {
@@ -325,6 +398,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!saveAllowed.current) { setStorageError(true); return; }
     try { localStorage.setItem(`moment.projects.${user.id}.v1`, JSON.stringify(projects)); setStorageError(false); } catch { setStorageError(true); }
   }, [projects, user, saveAttempt]);
+  useEffect(() => {
+    if (!SERVER_AUTH || !user || user.guest) return;
+    // 다른 창·기기에서 바꾼 내용은 이 창으로 돌아올 때 반영한다.
+    const refresh = () => { if (document.visibilityState === 'visible') void refreshQuietly(); };
+    window.addEventListener('focus', refresh); document.addEventListener('visibilitychange', refresh);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); };
+  }, [user]);
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       if (sessionOperation.current === 'upload' || saveQueue.current?.needsSave(currentProjects.current)) { event.preventDefault(); event.returnValue = ''; }

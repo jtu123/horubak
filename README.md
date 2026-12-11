@@ -43,12 +43,12 @@ pnpm dev
 | 데이터 | 저장 위치 |
 |---|---|
 | 계정·세션·감사 기록 | backend SQLite (`users`, `sessions`, `audit_log` 등) |
-| 프로젝트·클립·편집값 | backend SQLite `projects.document` (JSON) |
+| 프로젝트·클립·편집값 | backend SQLite `projects.document` (JSON). 프로젝트별 `revision`으로 저장 충돌을 판단해, 여러 창에서 서로 다른 프로젝트를 동시에 편집할 수 있음 |
 | 원본 영상 | AI 서버 연결 시 AI 저장소(`project_source_uploads`). AI 서버가 없을 때만 로컬 디스크(`project_sources`, `backend/data/originals/files`) |
 | 전사·추적·추천·자료 분석 작업 | backend SQLite의 `*_jobs` 테이블 + AI 서버 |
 | 프로젝트 버전 | backend SQLite `project_versions` |
 | 출력 기록·결과 파일 | `render_results`·`render_metrics` + `backend/data/originals/render-history` (Cloudflare 배포에서는 기록만) |
-| 브랜드 프리셋 | 브라우저 localStorage |
+| 브랜드 프리셋 | backend SQLite `user_preferences` (데모 모드는 브라우저 localStorage) |
 
 삭제한 프로젝트는 목록에서만 숨겨졌다가(`projects.archived_at`) **7일 뒤 영구 정리**됩니다. AI 저장소의 원본·작업 결과, 로컬 원본·출력 파일, 관련 DB 행이 함께 지워지며, 진행 중인 작업이 있거나 AI 저장소 정리에 실패하면 다음 주기(6시간)에 다시 시도합니다. 기간은 `PROJECT_RETENTION_DAYS`로 바꾸고 `0`이면 끕니다. 구현: [project-purge.ts](backend/src/project-purge.ts)
 

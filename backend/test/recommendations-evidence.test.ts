@@ -329,13 +329,13 @@ test('채택 근거의 서버 저장 왕복과 위조 참조 거부', { timeout:
     recommendationCandidate: { id: candidate.id, title: candidate.title, summary: candidate.summary, start: 30, end: 75, reason: candidate.reason,
       evidenceIds: ['frame-42'], evidenceKind: 'scene', score: null, evidence: candidate.evidence, warnings: [] } };
   const document = { ...f.project, clips: [clip] };
-  const saved = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [document] });
+  const saved = await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: document, revision: 0 }], deletes: [] });
   assert.equal(saved.status, 200);
   const restored = await (await f.api('/api/workspace')).json();
   assert.deepEqual(restored.projects[0].clips[0].recommendationRef, clip.recommendationRef);
   assert.deepEqual(restored.projects[0].clips[0].recommendationCandidate, clip.recommendationCandidate);
   const forged = structuredClone(document); forged.clips[0].recommendationRef.jobId = randomUUID();
-  const response = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: restored.version, projects: [forged] });
+  const response = await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: forged, revision: restored.revisions[forged.id] }], deletes: [] });
   assert.ok(response.status >= 400 && response.status < 500, '존재하지 않는 다른 작업의 근거를 저장해서는 안 됩니다.');
   const unchanged = await (await f.api('/api/workspace')).json();
   assert.equal(unchanged.projects[0].clips[0].recommendationRef.jobId, job.id);
@@ -396,7 +396,7 @@ test('실제 프런트 addProjectClip 출력의 근거 스냅샷을 서버 저�
       sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256 } };
   const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
   assert.equal(generated.clips?.length, 1);
-  const saved = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] });
+  const saved = await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: generated, revision: 0 }], deletes: [] });
   assert.equal(saved.status, 200);
   const restored = await (await f.api('/api/workspace')).json();
   assert.deepEqual(restored.projects[0].clips[0].recommendationCandidate, generated.clips![0]!.recommendationCandidate);
@@ -424,7 +424,7 @@ test('v2 평가 조회의 해시를 고정하고 기존 채택 스냅샷으로 �
       sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256 } };
   const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
   assert.equal(generated.clips![0]!.recommendationCandidate!.score, null);
-  const saved = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] });
+  const saved = await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: generated, revision: 0 }], deletes: [] });
   assert.equal(saved.status, 200);
   const restored = await (await f.api('/api/workspace')).json();
   assert.deepEqual(restored.projects[0].clips[0].recommendationCandidate, generated.clips![0]!.recommendationCandidate);
@@ -526,7 +526,7 @@ test('서로 다른 분석 범위의 목적 그룹은 C 진행 중에도 각 v2 
     recommendationRef: { jobId: a.id, resultVersion: 1, candidateId: candidate.id, inputHash: aResult.inputHash,
       sourceUploadId: f.source().uploadId, sourceSha256: aResult.sourceSha256 } };
   const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
-  assert.equal((await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] })).status, 200);
+  assert.equal((await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: generated, revision: 0 }], deletes: [] })).status, 200);
   const { job: b } = await (await f.request('/jobs', 'POST', { ...defaults, purpose: '선방', analysisRange: bRange })).json();
   f.complete(b.id); corruptJob = b.id;
   assert.equal((await f.request(`/jobs/${b.id}/result?version=1`)).status, 502, 'A 근거를 B 범위의 결과에 섞어 게시할 수 없다.');
@@ -568,7 +568,7 @@ test('실패·취소한 새 목적은 저장한 그룹과 채택한 클립을 �
     recommendationRef: { jobId: a.id, resultVersion: 1, candidateId: candidate.id, inputHash: result.inputHash,
       sourceUploadId: f.source().uploadId, sourceSha256: result.sourceSha256 } };
   const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
-  assert.equal((await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] })).status, 200);
+  assert.equal((await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: generated, revision: 0 }], deletes: [] })).status, 200);
   const snapshot = generated.clips![0]!;
   const { job: failed } = await (await f.request('/jobs', 'POST', { ...defaults, purpose: '실패할 선방' })).json();
   Object.assign(f.jobs.get(failed.id), { state: 'failed', error: { code: 'PROVIDER_RETRYABLE', message: '시험 공급자 실패' } });
@@ -785,7 +785,7 @@ test('구간 후보의 원본 시각·근거·편집을 서버 저장 후 복원
     recommendationRef: { jobId: job.id, resultVersion: result.resultVersion, candidateId: candidate.id, inputHash: result.inputHash,
       sourceUploadId: job.source.uploadId, sourceSha256: result.sourceSha256 } };
   const generated = addProjectClip(f.project as any, randomUUID(), mapped as any);
-  const saved = await f.api('/api/workspace/session', 'PUT', { ownerId: f.owner, version: 0, projects: [generated] });
+  const saved = await f.api('/api/workspace/projects', 'PUT', { ownerId: f.owner, changes: [{ project: generated, revision: 0 }], deletes: [] });
   assert.equal(saved.status, 200);
   const restored = (await (await f.api('/api/workspace')).json()).projects[0].clips[0];
   assert.equal(restored.edit.start, 150);

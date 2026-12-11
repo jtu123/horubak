@@ -29,7 +29,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  const projectId=randomUUID(),uploadId=randomUUID(),stamp=new Date().toISOString();
  const edit={candidateId:'manual',start:45,end:90,subtitle:'',subtitleVisible:false,subtitleSize:26,subtitleColor:'#ffffff',subtitleBold:true,subtitlePosition:'bottom',subtitleHighlightKeywords:[],subtitleHighlightColor:'#ffe18b',cropX:50,cropY:50,scale:1,layout:'full',aspectRatio:'9:16'};
  const project={id:projectId,title:'전체 자료',genre:'lecture',source:'file',sourceName:'fixture.mp4',fileSize:5000,duration:125,status:'ready',progress:100,favorite:false,createdAt:stamp,updatedAt:stamp,clips:[{id:'A',title:'교차 창',edit,createdAt:stamp,updatedAt:stamp}]};
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:0,projects:[project]})).status,200);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project,revision:null}],deletes:[]})).status,200);
  const source={uploadId,filename:'fixture.mp4',size:5000,duration:125,width:640,height:360,objectKey:`originals/${ownerId}/${projectId}/${uploadId}`,generation:'1',checksum:'fixture'};
  db.prepare('INSERT INTO project_source_uploads VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(ownerId,projectId,uploadId,revision(project),source.filename,source.size,'video/mp4','{}',JSON.stringify(source),stamp,stamp);
  const root='/api/information/projects/'+projectId,path=root+'/jobs';
@@ -46,7 +46,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  assert.equal((await other.send('/api/admin/projects/'+ownerId+'/'+projectId,'PATCH',{archived:true,reason:'활성 작업 확인'})).status,409);
  const cancel=await owner.send(path+'/'+jobId+'/cancel','POST',{});assert.equal(cancel.value.job.state,'cancelling');
  const mutated={...project,sourceName:'other.mp4'};
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[mutated]})).status,409);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project:mutated,revision:0}],deletes:[]})).status,409);
  createRelease?.();assert.equal((await creation).value.job.state,'cancelled');assert.equal(cancels,1);
  holdCreate=false;
  assert.equal((await owner.send(path+'/'+jobId+'/resume','POST',{})).value.job.state,'queued');
@@ -56,7 +56,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  const staleFailed=owner.send(path+'/'+jobId);await staleFailedReady;holdStatus=false;
  assert.equal((await owner.send(path+'/'+jobId+'/resume','POST',{})).value.job.state,'queued');statusRelease?.();
  assert.equal((await staleFailed).value.job.state,'queued');
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[mutated]})).status,409);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project:mutated,revision:0}],deletes:[]})).status,409);
  holdStatus=true;let oldPrefixEntered!:()=>void;const oldPrefixReady=new Promise<void>(r=>{oldPrefixEntered=r;});statusEntered=oldPrefixEntered;
  const oldPrefix=owner.send(path+'/'+jobId);await oldPrefixReady;holdStatus=false;
  current={...current,state:'running',processedSeconds:120,completedChunks:2,regionCount:2};
@@ -74,7 +74,7 @@ test('full information HTTP owns jobs, coalesces creation, preserves cancellatio
  digest='b'.repeat(64);assert.equal((await owner.send(path+'/'+jobId+'/window?start=124')).status,502);digest='a'.repeat(64);
  // The old clip snapshot survives background progress/cache reads; fractional starts take the existing decoder path.
  const fractional={...project,clips:[{...project.clips[0]!,edit:{...edit,start:14.001,end:74.001}}]};
- assert.equal((await owner.send('/api/workspace/session','PUT',{ownerId,version:1,projects:[fractional]})).status,200);
+ assert.equal((await owner.send('/api/workspace/projects','PUT',{ownerId,changes:[{project:fractional,revision:0}],deletes:[]})).status,200);
  const exact=await owner.send(root+'/analyze','POST',{clipId:'A'});assert.equal(exact.status,200);assert.equal(nativeCalls,1);assert.equal(exact.value.analysis.startSeconds,14.001);
  holdStatus=true;const waiting=new Promise<void>(r=>{statusEntered=r;});const stale=owner.send(path+'/'+jobId);await Promise.race([waiting,stale.then(x=>{throw new Error("Status returned before provider: "+JSON.stringify(x));})]);
  db.prepare('UPDATE project_source_uploads SET source_json=? WHERE upload_id=?').run(JSON.stringify({...source,generation:'2'}),uploadId);statusRelease?.();assert.equal((await stale).status,409);holdStatus=false;
