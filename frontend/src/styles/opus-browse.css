@@ -4,20 +4,15 @@
 .opus-workspace .opus-source-placeholder small{font-size:12px;font-weight:400}
 .opus-workspace .opus-source-poster video{display:block;width:100%;height:100%;object-fit:cover;opacity:0}
 .opus-workspace .opus-source-poster video.is-ready{opacity:1}
-.opus-workspace .opus-create-strip{border:1px solid var(--border);background:var(--card);border-radius:12px;padding:24px;margin:0 0 22px}
-.opus-workspace .opus-create-intro{display:flex;align-items:baseline;gap:15px;margin-bottom:18px}
-.opus-workspace .opus-create-intro h2{font-size:18px;font-weight:600;letter-spacing:-.5px;margin:0}
-.opus-workspace .opus-create-intro p{font-size:13px;color:var(--muted);margin:0}
-.opus-workspace .opus-recipe-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.opus-workspace .opus-recipe-links>a{display:flex;align-items:center;gap:12px;padding:17px 16px;border:1px solid var(--border);border-radius:10px;color:var(--text);background:var(--page);text-decoration:none;transition:border-color 140ms ease,background-color 140ms ease}
-.opus-workspace .opus-recipe-links>a>span:nth-child(2){display:grid;gap:3px;min-width:0}
-.opus-workspace .opus-recipe-links>a b{font-size:14px;font-weight:600}
-.opus-workspace .opus-recipe-links>a small{font-size:12px;color:var(--muted)}
-.opus-workspace .opus-recipe-links>a>svg{margin-left:auto;color:var(--muted);flex-shrink:0}
-.opus-workspace .opus-recipe-icon{width:37px;height:40px;display:grid;place-items:center;flex-shrink:0;color:var(--text)}
-.opus-workspace .opus-import-actions{display:flex;align-items:center;justify-content:center;gap:20px;padding-top:19px}
-.opus-workspace .opus-import-actions a{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);text-decoration:none}
-.opus-workspace .opus-import-actions>span{width:1px;height:14px;background:var(--border)}
+.opus-workspace .opus-create-card{display:flex;align-items:center;gap:18px;margin:0 0 22px;padding:22px 26px;border:1px dashed var(--input-border);border-radius:14px;background:var(--card);color:var(--text);text-decoration:none;transition:border-color 160ms ease,background-color 160ms ease,box-shadow 160ms ease}
+.opus-workspace .opus-create-card-icon{width:48px;height:48px;display:grid;place-items:center;flex-shrink:0;border-radius:12px;background:var(--accent,#1f2560);color:#fff;transition:transform 160ms ease}
+.opus-workspace .opus-create-card-copy{display:grid;gap:5px;min-width:0}
+.opus-workspace .opus-create-card-copy b{font-size:17px;font-weight:600;letter-spacing:-.4px}
+.opus-workspace .opus-create-card-copy small{font-size:13px;color:var(--muted)}
+.opus-workspace .opus-create-card-arrow{margin-left:auto;color:var(--muted);flex-shrink:0;transition:transform 160ms ease,color 160ms ease}
+.opus-workspace .opus-create-card:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media(hover:hover){.opus-workspace .opus-create-card:hover{border-style:solid;border-color:var(--text);background:var(--soft);box-shadow:0 6px 18px rgb(0 0 0/.06)}.opus-workspace .opus-create-card:hover .opus-create-card-icon{transform:scale(1.05)}.opus-workspace .opus-create-card:hover .opus-create-card-arrow{transform:translateX(3px);color:var(--text)}}
+@media(prefers-reduced-motion:reduce){.opus-workspace .opus-create-card,.opus-workspace .opus-create-card-icon,.opus-workspace .opus-create-card-arrow{transition:none}}
 .opus-workspace .reference-dashboard{max-width:1600px}
 .opus-workspace .reference-dashboard .dashboard-heading{margin-bottom:22px}
 .opus-workspace .reference-dashboard .dashboard-heading h1{font-size:27px;font-weight:600;letter-spacing:-.8px}
@@ -205,6 +200,6 @@
 .opus-workspace .processing-step-list b{font-size:14px;font-weight:600}
 .opus-workspace .processing-step-list small{font-size:12px;line-height:20px}
 .opus-workspace .processing-card .notice{font-size:12px;line-height:21px}
-@media(hover:hover){.opus-workspace .opus-recipe-links>a:hover{border-color:var(--input-border);background:var(--soft)}.opus-workspace .opus-import-actions a:hover{color:var(--text)}.opus-workspace .opus-recipe-picker>button:hover:not(:disabled){background:var(--soft)}.opus-workspace .opus-clip-preview:hover .opus-clip-play{opacity:1}.opus-workspace .opus-clip-info h3 button:hover{text-decoration:underline;text-underline-offset:3px}}
-@media(prefers-reduced-motion:reduce){.opus-workspace .opus-recipe-links>a,.opus-workspace .opus-clip-play{transition:none}}
+@media(hover:hover){.opus-workspace .opus-recipe-picker>button:hover:not(:disabled){background:var(--soft)}.opus-workspace .opus-clip-preview:hover .opus-clip-play{opacity:1}.opus-workspace .opus-clip-info h3 button:hover{text-decoration:underline;text-underline-offset:3px}}
+@media(prefers-reduced-motion:reduce){.opus-workspace .opus-clip-play{transition:none}}
 @media(max-width:1180px){.opus-workspace .opus-registration .registration-layout{grid-template-columns:minmax(0,1fr) 270px;gap:18px}.opus-workspace .opus-recipe-picker>button{gap:10px;padding:15px}.opus-workspace .opus-recipe-picker small{font-size:11px}.opus-workspace .v3-hub-heading{gap:15px}.opus-workspace .v3-hub-heading h1{font-size:23px}.opus-workspace .opus-hub-source-mini{width:115px;height:68px}.opus-workspace .v3-hub-heading-actions{flex-direction:column;align-items:flex-end;gap:8px}.opus-workspace .reference-dashboard .dashboard-recent-range{display:none}.opus-workspace .reference-dashboard .dashboard-recent{grid-template-columns:minmax(0,1fr) auto}}

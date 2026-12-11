@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowRight, AudioLines, Clapperboard, Clock3, Grid2X2, Image, Link2, List, Plus, Scissors, Search, SlidersHorizontal, Star, Upload, X } from 'lucide-react';
+import { ArrowRight, AudioLines, Clapperboard, Clock3, Grid2X2, Image, List, Plus, Search, SlidersHorizontal, Star, X } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { SourcePoster } from '../components/SourcePoster';
 import { ProjectMenu } from '../components/lucian/ProjectMenu';
@@ -89,15 +89,11 @@ export function Dashboard() {
         <Link className="btn primary" to="/projects/new"><Plus size={17} />새 영상</Link>
       </div>
     </header>
-    {view === 'all' && !query && <section className="opus-create-strip" aria-labelledby="create-strip-title">
-      <div className="opus-create-intro"><h2 id="create-strip-title">어떤 영상을 만들까요?</h2><p>원본을 가져오고, 원하는 작업을 선택하세요.</p></div>
-      <div className="opus-recipe-links">
-        <Link to="/projects/new?purpose=highlight"><span className="opus-recipe-icon"><Clapperboard size={19} /></span><span><b>하이라이트 클립</b></span><ArrowRight size={16} /></Link>
-        <Link to="/projects/new?purpose=summary"><span className="opus-recipe-icon"><AudioLines size={19} /></span><span><b>핵심 요약</b></span><ArrowRight size={16} /></Link>
-        <Link to="/projects/new?purpose=manual"><span className="opus-recipe-icon"><Scissors size={19} /></span><span><b>직접 편집</b></span><ArrowRight size={16} /></Link>
-      </div>
-      <div className="opus-import-actions"><Link to="/projects/new?method=file"><Upload size={15} />파일 업로드</Link><span /><Link to="/projects/new?method=url"><Link2 size={15} />영상 링크 가져오기</Link></div>
-    </section>}
+    {view === 'all' && !query && <Link className="opus-create-card" to="/projects/new">
+      <span className="opus-create-card-icon" aria-hidden="true"><Plus size={22} /></span>
+      <span className="opus-create-card-copy"><b>새 영상 만들기</b><small>파일을 올리거나 영상 링크로 시작하세요 · MP4 · MOV · 최대 4GB</small></span>
+      <ArrowRight className="opus-create-card-arrow" size={18} aria-hidden="true" />
+    </Link>}
     {recent && !query && signal === 'all' && view === 'all' && <section className="dashboard-recent" aria-label="최근 작업">
       <div className="dashboard-recent-copy">
         <span><Clock3 size={14} aria-hidden="true" />최근 작업</span>

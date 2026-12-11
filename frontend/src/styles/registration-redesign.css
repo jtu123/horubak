@@ -28,15 +28,6 @@
 .registration-redesign .reg-recipe-select select option { color: var(--text); background: var(--card); }
 .registration-redesign .reg-settings-body { margin-top: 28px; }
 .registration-redesign .reg-settings-body h2 { margin: 0 0 28px; font-size: 14px; font-weight: 500; color: var(--muted); }
-.opus-workspace .opus-registration.registration-redesign .content-signals { margin: 0 0 28px; }
-.opus-workspace .opus-registration.registration-redesign .content-signals legend { margin-bottom: 14px; font-size: 14px; font-weight: 500; }
-.opus-workspace .opus-registration.registration-redesign .content-signals legend span { font-size: 13px; font-weight: 400; }
-.opus-workspace .opus-registration.registration-redesign .content-signals > div { gap: 10px; }
-.opus-workspace .opus-registration.registration-redesign .content-signals label { min-height: 42px; padding: 8px 14px; gap: 8px; border-radius: 10px; color: var(--text); font-size: 14px; }
-.opus-workspace .opus-registration.registration-redesign .content-signals label.selected { border-color: var(--text); color: var(--text); background: var(--soft); }
-.registration-redesign .reg-focus-label { margin: 0 0 12px; }
-.registration-redesign .reg-focus-label > span { margin-left: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
-.opus-workspace .opus-registration.registration-redesign textarea.reg-focus { display: block; width: 100%; min-height: 104px; padding: 13px 15px; resize: vertical; border-radius: 12px; font-size: 14px; line-height: 1.7; }
 .registration-redesign .reg-name-section { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--border); }
 .registration-redesign .reg-name-section .field-label { margin-bottom: 12px; }
 .registration-redesign .reg-summary { position: sticky; top: 88px; min-width: 0; padding: 30px 0; }
