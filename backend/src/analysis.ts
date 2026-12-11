@@ -1,18 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import express from 'express';
-import type { Express, Request } from 'express';
+import type { Express } from 'express';
 import type { Database } from './database-contract.js';
 import { createSecurity, HttpError } from './security.js';
 import { naturalEditCommand, naturalEditRequest } from './natural-edit-contract.js';
 
 export interface AnalysisOptions { baseUrl?: string; serviceToken?: string; fullTrackingEnabled?: boolean }
 export interface ProjectSource { source: string; sourceName: string; duration: number; fileSize?: number; sourceUrl?: string; sportsSampleId?: string }
-interface TranscriptSegment { id: string; segmentIndex: number; startSeconds: number; endSeconds: number; text: string }
-interface TranscriptRow { source_revision: string; source_sha256: string; segments: string }
 type Security = ReturnType<typeof createSecurity>;
-const MAX_REQUEST_BYTES = 26 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
-const MAX_STORED_BYTES = 750 * 1024;
 
 export function analysisConfigured(options?: AnalysisOptions) {
   return Boolean(options?.baseUrl && options.serviceToken && options.serviceToken.length >= 32);
@@ -153,65 +149,6 @@ export async function callService(options: AnalysisOptions | undefined, path: st
 
 // The video is streamed to the private service. It is never buffered in the
 // Worker or placed in publicly accessible storage.
-export async function multipartStream(req: Request, filename: string) {
-  const contentType = req.get('content-type') ?? '';
-  const boundary = /multipart\/form-data\s*;\s*boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
-  if (!boundary || (boundary[1] ?? boundary[2]!).length > 200) throw new HttpError(415, 'MULTIPART_REQUIRED', '원본 영상 파일을 선택해 주세요.');
-  const length = Number(req.get('content-length'));
-  if (Number.isFinite(length) && length > MAX_REQUEST_BYTES) throw new HttpError(413, 'FILE_TOO_LARGE', '데모에서는 25MiB 이하 파일을 분석할 수 있습니다.');
-  const iterator = req[Symbol.asyncIterator](); const initial: Uint8Array[] = []; let bytes = 0; let header = Buffer.alloc(0);
-  try {
-    while (!header.includes('\r\n\r\n')) {
-      const part = await iterator.next();
-      if (part.done) throw new HttpError(400, 'INVALID_UPLOAD', '원본 영상 파일이 비어 있습니다.');
-      const chunk = Buffer.isBuffer(part.value) ? part.value : Buffer.from(part.value);
-      bytes += chunk.byteLength;
-      if (bytes > MAX_REQUEST_BYTES) throw new HttpError(413, 'FILE_TOO_LARGE', '데모에서는 25MiB 이하 파일을 분석할 수 있습니다.');
-      initial.push(chunk); header = Buffer.concat([header, chunk]);
-      const headerEnd = header.indexOf('\r\n\r\n');
-      if ((headerEnd < 0 && header.length > 16 * 1024) || headerEnd > 16 * 1024) throw new HttpError(400, 'INVALID_UPLOAD', '파일 요청 형식을 확인해 주세요.');
-    }
-    const prefix = header.subarray(0, header.indexOf('\r\n\r\n')).toString('utf8');
-    const disposition = /content-disposition:\s*form-data;\s*name="file";\s*filename="((?:\\.|[^"\r\n])*)"/i.exec(prefix);
-    const actualFilename = disposition?.[1]?.replace(/\\([\\"])/g, '$1').normalize('NFC');
-    if (!disposition || actualFilename !== filename.normalize('NFC') || !prefix.startsWith(`--${boundary[1] ?? boundary[2]}\r\n`)) {
-      throw new HttpError(409, 'SOURCE_MISMATCH', '이 프로젝트에 등록한 원본 파일을 선택해 주세요.');
-    }
-  } catch (error) { req.resume(); throw error; }
-  let index = 0;
-  let failure: HttpError | undefined;
-  const body = new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        if (index < initial.length) { controller.enqueue(initial[index++]!); return; }
-        const part = await iterator.next();
-        if (part.done) { controller.close(); return; }
-        const chunk = Buffer.isBuffer(part.value) ? part.value : Buffer.from(part.value);
-        bytes += chunk.byteLength;
-        if (bytes > MAX_REQUEST_BYTES) throw new HttpError(413, 'FILE_TOO_LARGE', '데모에서는 25MiB 이하 파일을 분석할 수 있습니다.');
-        controller.enqueue(chunk);
-      } catch (error) { if (error instanceof HttpError) failure = error; controller.error(error); req.resume(); }
-    },
-    cancel() { req.resume(); },
-  });
-  return { body, contentType, failure: () => failure, release: () => req.resume() };
-}
-
-function transcript(payload: Record<string, unknown>, duration: number): TranscriptSegment[] {
-  if (!Array.isArray(payload.segments) || payload.segments.length > 10_000) throw new HttpError(502, 'TRANSCRIPT_INVALID', '전사 결과 형식을 확인하지 못했습니다.');
-  let previousStart = -1;
-  const segments = payload.segments.map((value, segmentIndex) => {
-    const row = dictionary(value);
-    if (!finite(row.start) || !finite(row.end) || row.start < 0 || row.end <= row.start || row.start < previousStart || row.start >= duration || row.end > duration + 0.5 || typeof row.text !== 'string' || !row.text.trim() || row.text.length > 4000) {
-      throw new HttpError(502, 'TRANSCRIPT_INVALID', '전사의 시간 정보가 원본과 맞지 않습니다.');
-    }
-    previousStart = row.start;
-    return { id: randomUUID(), segmentIndex, startSeconds: row.start, endSeconds: Math.min(row.end, duration), text: row.text.trim() };
-  });
-  if (Buffer.byteLength(JSON.stringify(segments), 'utf8') > MAX_STORED_BYTES) throw new HttpError(422, 'TRANSCRIPT_TOO_LARGE', '전사가 데모 저장 한도를 초과했습니다. 더 짧은 영상을 사용해 주세요.');
-  return segments;
-}
-
 export function contextResult(payload: Record<string, unknown>, start: number, end: number, duration: number) {
   const status = payload.status;
   if (typeof status !== 'string' || !['keep', 'expand', 'review'].includes(status) || typeof payload.reason !== 'string' || !payload.reason.trim() || payload.reason.length > 2000 || !finite(payload.originalStartSeconds) || !finite(payload.originalEndSeconds) || Math.abs(payload.originalStartSeconds - start) > 0.000001 || Math.abs(payload.originalEndSeconds - end) > 0.000001) {
@@ -229,9 +166,7 @@ export function contextResult(payload: Record<string, unknown>, start: number, e
   return { status, reason: payload.reason, originalStartSeconds: start, originalEndSeconds: end, suggestion };
 }
 
-export function mountAnalysis(app: Express, db: Database, security: Security, options?: AnalysisOptions) {
-  const inFlight = new Set<string>();
-  const prefix = '/api/transcripts/projects/:id';
+export function mountAnalysis(app: Express, security: Security, options?: AnalysisOptions) {
   app.post('/api/edit/interpret', (req, _res, next) => {
     security.user(req); security.verifyMutation(req);
     if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.');
@@ -244,55 +179,5 @@ export function mountAnalysis(app: Express, db: Database, security: Security, op
     const request = naturalEditRequest(req.body);
     const payload = await callService(options, '/api/edit/interpret', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) }, 120_000, 32 * 1024);
     res.json(naturalEditCommand(payload, request.current.sourceDuration));
-  });
-  app.get(prefix, (req, res) => {
-    const owner = security.user(req); const projectId = String(req.params.id); const source = ownedProject(db, owner.id, projectId);
-    const row = db.prepare('SELECT source_revision,source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as unknown as TranscriptRow | undefined;
-    res.json(row?.source_revision === revision(source) ? JSON.parse(row.segments) : []);
-  });
-  app.post(prefix + '/analyze', async (req, res) => {
-    const owner = security.user(req); security.verifyMutation(req);
-    const projectId = String(req.params.id); const source = ownedProject(db, owner.id, projectId); const sourceRevision = revision(source);
-    service(options);
-    if (source.source !== 'file' || !source.sourceName) throw new HttpError(409, 'FILE_SOURCE_REQUIRED', '파일로 등록한 원본 영상을 선택해 주세요.');
-    if (source.duration > 3600) throw new HttpError(422, 'VIDEO_TOO_LONG', '데모에서는 60분 이하 영상을 분석할 수 있습니다.');
-    const key = `${owner.id}:${projectId}`;
-    if (inFlight.has(key)) throw new HttpError(409, 'ANALYSIS_IN_PROGRESS', '이 영상의 분석이 진행 중입니다.');
-    security.rate(req, `analysis:${owner.id}`); inFlight.add(key);
-    try {
-      const upload = await multipartStream(req, source.sourceName);
-      let payload: Record<string, unknown>;
-      try { payload = await callService(options, '/api/stt/transcribe', { method: 'POST', headers: { 'Content-Type': upload.contentType }, body: upload.body, duplex: 'half' } as RequestInit, 15 * 60_000); }
-      catch (error) { throw upload.failure() ?? error; }
-      finally { upload.release(); }
-      const segments = transcript(payload, source.duration);
-      if (typeof payload.sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(payload.sourceSha256)) throw new HttpError(502, 'SOURCE_DIGEST_INVALID', '분석한 원본의 정보를 확인하지 못했습니다.');
-      if (security.user(req).id !== owner.id || revision(ownedProject(db, owner.id, projectId)) !== sourceRevision) throw new HttpError(409, 'SOURCE_CHANGED', '분석 중 원본이 변경됐습니다. 다시 분석해 주세요.');
-      db.prepare('INSERT INTO project_transcripts(owner_id,project_id,source_revision,source_sha256,segments,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(owner_id,project_id) DO UPDATE SET source_revision=excluded.source_revision,source_sha256=excluded.source_sha256,segments=excluded.segments,updated_at=excluded.updated_at')
-        .run(owner.id, projectId, sourceRevision, payload.sourceSha256, JSON.stringify(segments), new Date().toISOString());
-      res.json(segments);
-    } finally { inFlight.delete(key); }
-  });
-  app.post(prefix + '/context-check', (req, _res, next) => {
-    security.user(req); security.verifyMutation(req);
-    if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.');
-    next();
-  }, express.json({ limit: '1kb' }), async (req, res) => {
-    const owner = security.user(req); security.verifyMutation(req);
-    if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.');
-    const projectId = String(req.params.id); const source = ownedProject(db, owner.id, projectId); const sourceRevision = revision(source);
-    const start = typeof req.query.start === 'string' && req.query.start.trim() ? Number(req.query.start) : NaN;
-    const end = typeof req.query.end === 'string' && req.query.end.trim() ? Number(req.query.end) : NaN;
-    if (!finite(start) || !finite(end) || start < 0 || end > source.duration || end - start < 30 || end - start > 60) throw new HttpError(400, 'INVALID_CLIP_RANGE', '맥락 검토는 원본 안의 30~60초 구간에서 사용할 수 있습니다.');
-    const row = db.prepare('SELECT source_revision,source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as unknown as TranscriptRow | undefined;
-    if (!row || row.source_revision !== sourceRevision) throw new HttpError(409, 'TRANSCRIPT_REQUIRED', '현재 원본의 전사를 먼저 생성해 주세요.');
-    const segments = JSON.parse(row.segments) as TranscriptSegment[];
-    if (!segments.length) throw new HttpError(422, 'TRANSCRIPT_EMPTY', '전사에서 검토할 발화를 찾지 못했습니다.');
-    security.rate(req, `context:${owner.id}`);
-    const payload = await callService(options, '/api/highlights/context-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ startSeconds: start, endSeconds: end, segments: segments.map(({ segmentIndex, startSeconds, endSeconds, text }) => ({ segmentIndex, startSeconds, endSeconds, text })) }) }, 120_000);
-    if (security.user(req).id !== owner.id || revision(ownedProject(db, owner.id, projectId)) !== sourceRevision) throw new HttpError(409, 'SOURCE_CHANGED', '검토 중 원본이 변경됐습니다. 다시 검토해 주세요.');
-    const current = db.prepare('SELECT source_sha256,segments FROM project_transcripts WHERE owner_id=? AND project_id=?').get(owner.id, projectId) as { source_sha256: string; segments: string } | undefined;
-    if (current?.source_sha256 !== row.source_sha256 || current.segments !== row.segments) throw new HttpError(409, 'TRANSCRIPT_CHANGED', '검토 중 전사가 변경됐습니다. 다시 검토해 주세요.');
-    res.json(contextResult(payload, start, end, source.duration));
   });
 }

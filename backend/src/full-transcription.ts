@@ -217,7 +217,7 @@ export function mountFullTranscription(app: Express, db: Database, security: Ret
   });
   // New, split transcripts take precedence; old projects retain their legacy path.
   router.post('/context-check', (req, _res, next) => {
-    const ctx = context(req); if (!latest(ctx)) return next('router');
+    const ctx = context(req); if (!latest(ctx)) throw new HttpError(409, 'TRANSCRIPT_REQUIRED', '현재 원본의 전체 전사를 먼저 생성해 주세요.');
     security.verifyMutation(req); configured(); if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.'); next();
   }, express.json({ limit: '1kb' }), async (req, res) => {
     const ctx = context(req), row = bound(ctx, latest(ctx)!.id);

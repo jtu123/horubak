@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, Utterance } from '../types';
-import { analysisApi } from './analysis';
 import { getProjectTranscript } from '../data';
-import { ApiError } from './api';
 import { fullTrackingApi, uploadResumable } from './full-tracking';
 import { fullTranscriptionApi, requireTranscriptionSource, watchTranscriptionJob } from './full-transcription';
 import { sourceUploadKey, withSourceUpload } from './source-upload';
@@ -16,14 +14,14 @@ import { readVideoDuration } from '../video-metadata';
 type Operation = 'preparing' | 'upload' | 'start' | 'cancel' | 'resume' | null;
 interface Remote {
   key: string; source: FullSource | null; upload: UploadSession | null; job: FullTranscriptionJob | null;
-  legacy: Utterance[]; configured: boolean | null;
+  configured: boolean | null;
 }
 const message = (error: unknown) => error instanceof Error ? error.message : '전사 작업을 확인하지 못했어요.';
 export const transcriptUtterances = (window: NonNullable<FullTranscriptionWindow['window']>): Utterance[] => window.segments.map(segment => ({
   id: `transcript-${window.jobId}-${segment.segmentIndex}`, start: segment.startSeconds, end: segment.endSeconds, text: segment.text, speaker: '발화',
   ...(segment.words ? { words: segment.words.map(word => ({ ...word })) } : {}),
 }));
-const initialRemote = (key: string): Remote => ({ key, source: null, upload: null, job: null, legacy: [], configured: null });
+const initialRemote = (key: string): Remote => ({ key, source: null, upload: null, job: null, configured: null });
 
 function matchesProject(source: FullSource, project: Project) {
   if (source.filename.normalize('NFC') !== project.sourceName.normalize('NFC') || Math.abs(source.duration - project.duration) > .5
@@ -69,11 +67,7 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
       if (configured) [original, latest] = await Promise.all([fullTrackingApi.source(project.id, abort.signal), fullTranscriptionApi.latest(project.id, abort.signal)]);
       if (original.source) { matchesProject(original.source, project); if (latest) requireTranscriptionSource(latest, original.source); }
       else if (latest) throw new Error('전사 작업의 원본을 확인하지 못했어요. 다시 불러와 주세요.');
-      const legacy = latest ? [] : await analysisApi.transcript(project.id, project.duration, abort.signal).catch(reason => {
-        if (reason instanceof ApiError && reason.status === 404) return [];
-        throw reason;
-      });
-      if (!abort.signal.aborted && active.current === requestKey) setRemote({ key: requestKey, ...original, job: latest, legacy, configured });
+      if (!abort.signal.aborted && active.current === requestKey) setRemote({ key: requestKey, ...original, job: latest, configured });
     })().catch(reason => { if (!abort.signal.aborted && active.current === requestKey) setError(message(reason)); })
       .finally(() => { if (!abort.signal.aborted && active.current === requestKey) setLoading(false); });
     return () => { abort.abort(); action.current?.abort(); actionVersion.current += 1; };
@@ -141,11 +135,11 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
         });
         if (!request.current()) return;
         sourceRef.current = original;
-        setRemote(current => current.key === key ? { ...current, source: original, upload: null, job: null, legacy: [] } : current);
+        setRemote(current => current.key === key ? { ...current, source: original, upload: null, job: null } : current);
         setOperation('start');
       }
       const next = await fullTranscriptionApi.create(project.id, request.abort.signal); requireTranscriptionSource(next, original);
-      if (request.current()) { setRemote(current => current.key === key ? { ...current, source: original, job: next, legacy: [] } : current); setNotice('전체 영상 전사를 시작했어요. 이 창을 닫아도 서버 작업은 계속됩니다.'); }
+      if (request.current()) { setRemote(current => current.key === key ? { ...current, source: original, job: next } : current); setNotice('전체 영상 전사를 시작했어요. 이 창을 닫아도 서버 작업은 계속됩니다.'); }
     } catch (reason) { if (request.current()) setError(message(reason)); }
     finally { if (request.current()) setOperation(null); }
   };
@@ -170,13 +164,13 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
   }, []);
   const windowItems = useMemo(() => sample && project ? getProjectTranscript(project)
     : record?.key === windowKey && record.data.window ? transcriptUtterances(record.data.window)
-      : job ? [] : remote.key === key ? remote.legacy : [], [sample, project, record, windowKey, job?.id, remote.key, remote.legacy, key]);
+      : [], [sample, project, record, windowKey]);
   const items = useMemo(() => windowItems.slice(page * TRANSCRIPT_PAGE_SIZE, (page + 1) * TRANSCRIPT_PAGE_SIZE), [windowItems, page]);
-  const identity = `${key}:${job?.id ?? 'legacy'}:${source?.generation ?? ''}:${job?.sourceSha256 ?? ''}`;
+  const identity = `${key}:${job?.id ?? 'none'}:${source?.generation ?? ''}:${job?.sourceSha256 ?? ''}`;
   const identityRef = useRef(identity); identityRef.current = identity;
   const contextItems = async (start: number, end: number, signal: AbortSignal): Promise<Utterance[]> => {
     if (!project) return [];
-    if (!job) return remote.key === key ? remote.legacy : [];
+    if (!job) return [];
     if (job.state !== 'completed' || !source) throw new Error('전체 전사가 완료된 뒤 맥락을 확인해 주세요.');
     const expected = identity;
     const first = trackingWindowStart(Math.max(0, start - 20), job.duration, TRANSCRIPTION_CHUNK_SECONDS);

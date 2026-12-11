@@ -29,7 +29,7 @@ function cloudDatabase(storage: DurableObjectStorage): Database {
     },
     transaction: run => storage.transactionSync(run),
   };
-  db.transaction(() => migrateDatabase(db));
+  migrateDatabase(db);
   storage.sql.exec(DATABASE_SCHEMA);
   return db;
 }

@@ -40,7 +40,9 @@ test('an empty new original table created early still receives the old rows', t 
   const path = join(directory, 'both.sqlite');
   openDatabase(path).close();
   const old = new DatabaseSync(path);
-  old.exec(`CREATE TABLE tracking_source_uploads AS SELECT * FROM project_source_uploads WHERE 0;
+  // 마이그레이션 기록이 생기기 전, 새 스키마만 먼저 적용된 DB를 재현한다.
+  old.exec(`DROP TABLE schema_migrations;
+    CREATE TABLE tracking_source_uploads AS SELECT * FROM project_source_uploads WHERE 0;
     INSERT INTO users(id,name,email,password_hash,created_at) VALUES('u1','QA','qa@example.invalid','x','t');
     INSERT INTO projects(owner_id,id,document) VALUES('u1','p1','{}');
     INSERT INTO tracking_source_uploads VALUES('u1','p1','up1','r','a.mp4',1,'video/mp4','{}',NULL,'t','t');
@@ -51,4 +53,25 @@ test('an empty new original table created early still receives the old rows', t 
   assert.equal(db.prepare("SELECT count(*) AS c FROM sqlite_master WHERE name='tracking_source_uploads'").get()?.c, 0);
   assert.equal(db.prepare('SELECT upload_id FROM project_source_uploads').get()?.upload_id, 'up1');
   db.close();
+});
+
+test('each migration runs once and legacy analysis tables are dropped', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'horubak-migration-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'legacy.sqlite');
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE project_transcripts (owner_id TEXT, project_id TEXT);
+    CREATE TABLE project_tracking (owner_id TEXT, project_id TEXT);
+    CREATE TABLE generated_clips (owner_id TEXT, filename TEXT);`);
+  old.close();
+  const db = openDatabase(path);
+  const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
+  for (const table of ['project_transcripts', 'project_tracking', 'generated_clips']) assert.ok(!names.includes(table), table);
+  const applied = db.prepare('SELECT id FROM schema_migrations ORDER BY id').all().map(row => row.id);
+  assert.deepEqual(applied, ['2026-12-11-drop-legacy-analysis', '2026-12-11-project-source-uploads', '2026-12-11-render-file-names']);
+  db.close();
+  // 다시 열어도 같은 단계가 다시 실행되거나 기록이 늘지 않는다.
+  const again = openDatabase(path);
+  assert.equal(again.prepare('SELECT count(*) AS c FROM schema_migrations').get()?.c, 3);
+  again.close();
 });

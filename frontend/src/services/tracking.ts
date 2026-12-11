@@ -1,6 +1,6 @@
-import { ApiError, request } from './api';
+import { ApiError } from './api';
 import { containTrackingBox, trackingRangeError, updateTrackingSelection } from '../tracking-model';
-import type { TrackingEnvelope, TrackingResult, TrackingSelection } from '../tracking-model';
+import type { TrackingEnvelope } from '../tracking-model';
 
 const invalid = () => new ApiError(502, 'INVALID_TRACKING_RESPONSE', '피사체 분석 결과를 확인하지 못했어요. 다시 불러와 주세요.');
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -60,16 +60,3 @@ export function trackingEnvelope(value: unknown, limits = { maxTracks: 64, maxOb
   }
   return envelope;
 }
-
-const endpoint = (projectId: string) => `/api/tracking/projects/${encodeURIComponent(projectId)}`;
-export const trackingApi = {
-  load: async (projectId: string, signal?: AbortSignal) => trackingEnvelope(await request<unknown>(endpoint(projectId), { signal })),
-  analyze: async (projectId: string, file: File, start: number, end: number, signal?: AbortSignal) => {
-    const form = new FormData(); form.set('file', file);
-    const query = new URLSearchParams({ start: String(start), end: String(end), sampleFps: '2' });
-    return trackingEnvelope(await request<unknown>(`${endpoint(projectId)}/analyze?${query}`, { method: 'POST', body: form, signal }, 180000));
-  },
-  select: async (projectId: string, result: TrackingResult, selections: TrackingSelection[], signal?: AbortSignal) => trackingEnvelope(await request<unknown>(`${endpoint(projectId)}/selection`, {
-    method: 'PUT', signal, body: JSON.stringify({ analysisId: result.analysisId, sourceRevision: result.sourceRevision, sourceSha256: result.sourceSha256, selections }),
-  })),
-};

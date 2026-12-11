@@ -30,27 +30,63 @@ export function publicUser(row: UserRow, username?: string) {
 const tableExists = (db: Database, name: string) =>
   !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
 
-/** Run before DATABASE_SCHEMA. Every step is idempotent so old and new stores converge. */
+/**
+ * DB 변경 규칙
+ * 1. 새 테이블·인덱스는 DATABASE_SCHEMA에 `IF NOT EXISTS`로 추가한다(새 DB와 기존 DB 모두 적용).
+ * 2. 기존 테이블의 이름·컬럼 변경, 데이터 변환, 삭제는 아래 MIGRATIONS 끝에 새 단계를 추가한다.
+ *    - id는 `YYYY-MM-DD-설명` 형식으로 겹치지 않게 짓고, 이미 배포된 단계는 고치지 않는다.
+ *    - 단계는 DATABASE_SCHEMA보다 먼저, 한 번만 실행되며 schema_migrations에 기록된다.
+ *    - 처음 실행 전의 DB(테이블이 아직 없음)에서도 실패하지 않게 존재 여부를 확인한다.
+ * 3. 로컬 SQLite와 Cloudflare Durable Object가 같은 함수를 쓰므로 prepare().run()으로만 작성한다.
+ */
+const MIGRATIONS: Array<{ id: string; run: (db: Database) => void }> = [
+  {
+    // 원본 보관 테이블은 추적 전용이 아니라 전사·추천·정보 분석·출력이 함께 쓰는 단일 원본 저장소다.
+    id: '2026-12-11-project-source-uploads',
+    run(db) {
+      if (tableExists(db, 'tracking_source_uploads')) {
+        if (!tableExists(db, 'project_source_uploads')) db.prepare('ALTER TABLE tracking_source_uploads RENAME TO project_source_uploads').run();
+        else {
+          // 새 스키마가 먼저 빈 테이블을 만든 경우: 기존 행을 옮긴 뒤 옛 테이블을 지운다.
+          db.prepare(`INSERT OR IGNORE INTO project_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at)
+            SELECT owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at FROM tracking_source_uploads t
+            WHERE EXISTS(SELECT 1 FROM projects p WHERE p.owner_id=t.owner_id AND p.id=t.project_id)`).run();
+          db.prepare('DROP TABLE tracking_source_uploads').run();
+        }
+      }
+      db.prepare('DROP INDEX IF EXISTS tracking_sources_project').run();
+    },
+  },
+  {
+    // 출력 결과는 PC마다 다른 절대경로 대신 보관 폴더 안의 파일 이름만 저장한다.
+    id: '2026-12-11-render-file-names',
+    run(db) {
+      if (!tableExists(db, 'render_results')) return;
+      const rows = db.prepare("SELECT id, filename FROM render_results WHERE instr(filename,'/')>0 OR instr(filename,'\\')>0").all();
+      for (const row of rows) {
+        const name = String(row.filename).split(/[\\/]/).pop() ?? '';
+        db.prepare('UPDATE render_results SET filename=? WHERE id=?').run(name, String(row.id));
+      }
+    },
+  },
+  {
+    // 구버전 구간 전사·구간 추적과 옛 클립 파일 표는 전체 전사·전체 추적·출력 이력으로 대체됐다.
+    id: '2026-12-11-drop-legacy-analysis',
+    run(db) {
+      for (const table of ['project_transcripts', 'project_tracking', 'generated_clips']) db.prepare(`DROP TABLE IF EXISTS ${table}`).run();
+    },
+  },
+];
+
+/** DATABASE_SCHEMA보다 먼저 실행한다. 아직 적용하지 않은 단계만 순서대로 실행한다. */
 export function migrateDatabase(db: Database) {
-  // 원본 보관 테이블은 추적 전용이 아니라 전사·추천·정보 분석·출력이 함께 쓰는 단일 원본 저장소다.
-  if (tableExists(db, 'tracking_source_uploads')) {
-    if (!tableExists(db, 'project_source_uploads')) db.prepare('ALTER TABLE tracking_source_uploads RENAME TO project_source_uploads').run();
-    else {
-      // 새 스키마가 먼저 빈 테이블을 만든 경우: 기존 행을 옮긴 뒤 옛 테이블을 지운다.
-      db.prepare(`INSERT OR IGNORE INTO project_source_uploads(owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at)
-        SELECT owner_id,project_id,upload_id,source_revision,filename,size,content_type,session_json,source_json,created_at,updated_at FROM tracking_source_uploads t
-        WHERE EXISTS(SELECT 1 FROM projects p WHERE p.owner_id=t.owner_id AND p.id=t.project_id)`).run();
-      db.prepare('DROP TABLE tracking_source_uploads').run();
-    }
-  }
-  db.prepare('DROP INDEX IF EXISTS tracking_sources_project').run();
-  // 출력 결과는 PC마다 다른 절대경로 대신 보관 폴더 안의 파일 이름만 저장한다.
-  if (tableExists(db, 'render_results')) {
-    const rows = db.prepare("SELECT id, filename FROM render_results WHERE instr(filename,'/')>0 OR instr(filename,'\\')>0").all();
-    for (const row of rows) {
-      const name = String(row.filename).split(/[\\/]/).pop() ?? '';
-      db.prepare('UPDATE render_results SET filename=? WHERE id=?').run(name, String(row.id));
-    }
+  db.prepare('CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL)').run();
+  for (const migration of MIGRATIONS) {
+    if (db.prepare('SELECT 1 FROM schema_migrations WHERE id=?').get(migration.id)) continue;
+    db.transaction(() => {
+      migration.run(db);
+      db.prepare('INSERT INTO schema_migrations(id,applied_at) VALUES(?,?)').run(migration.id, new Date().toISOString());
+    });
   }
 }
 
@@ -113,20 +149,6 @@ export const DATABASE_SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS project_sources (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, filename TEXT NOT NULL,
-    PRIMARY KEY(owner_id, project_id),
-    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
-  );
-  CREATE TABLE IF NOT EXISTS project_transcripts (
-    owner_id TEXT NOT NULL, project_id TEXT NOT NULL, source_revision TEXT NOT NULL,
-    source_sha256 TEXT NOT NULL, segments TEXT NOT NULL CHECK(json_valid(segments)),
-    updated_at TEXT NOT NULL, PRIMARY KEY(owner_id, project_id),
-    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
-  );
-  CREATE TABLE IF NOT EXISTS project_tracking (
-    owner_id TEXT NOT NULL, project_id TEXT NOT NULL, analysis_id TEXT NOT NULL,
-    source_revision TEXT NOT NULL, source_sha256 TEXT NOT NULL,
-    result_json TEXT NOT NULL CHECK(json_valid(result_json)),
-    selections_json TEXT NOT NULL CHECK(json_valid(selections_json)), updated_at TEXT NOT NULL,
     PRIMARY KEY(owner_id, project_id),
     FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
   );

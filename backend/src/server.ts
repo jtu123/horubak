@@ -18,7 +18,6 @@ import type { SocialProviders } from './social-providers.js';
 import { analysisConfigured, mountAnalysis, revision } from './analysis.js';
 import type { AnalysisOptions } from './analysis.js';
 import { mountAnalysisConnectivity } from './analysis-connectivity.js';
-import { mountTracking } from './tracking.js';
 import { fullTrackingConfigured, mountFullTracking } from './full-tracking.js';
 import { mountFullTranscription } from './full-transcription.js';
 import { mountRecommendations, validateRecommendationClips } from './recommendations.js';
@@ -65,8 +64,7 @@ export async function createApp(db: Database, options: ServerOptions) {
   if (!localSources) mountCloudRender(app, db, security, options.analysis, files);
   mountRenderHistory(app, db, security, files);
   mountInformation(app, db, security, options.analysis);
-  mountAnalysis(app, db, security, options.analysis);
-  mountTracking(app, db, security, options.analysis);
+  mountAnalysis(app, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);
   mountProjectHistory(app, db, security);
   app.get('/api/health', (_req, res) => res.json({ success: true, database: 'connected', analysisConfigured: analysisConfigured(options.analysis), fullTrackingConfigured: fullTrackingConfigured(options.analysis), ...(localSources && { sourceUploads: true }), resumableSourceUploads: fullTrackingConfigured(options.analysis) }));
