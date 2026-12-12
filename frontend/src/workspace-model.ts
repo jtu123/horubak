@@ -1,4 +1,4 @@
-import type { Candidate, Clip, ContentProfile, ContentSignal, EditState, Genre, Project, ProjectStatus } from './types';
+import type { Candidate, Clip, ContentProfile, ContextCorrection, ContentSignal, EditState, Genre, Project, ProjectStatus } from './types';
 import { getOutputProfile } from './output-profile';
 
 const EPOCH = '1970-01-01T00:00:00.000Z';
@@ -36,6 +36,16 @@ export function manualEdit(duration: number, title = ''): EditState {
     contextApplied: false,
     layout: 'full',
   };
+}
+
+/** 저장된 보정 기록을 확인한다. 형식이 맞지 않으면 기록을 버리고 편집은 그대로 둔다. */
+export function contextCorrection(value: unknown): ContextCorrection | undefined {
+  if (!object(value) || (value.source !== 'ai' && value.source !== 'sample') || typeof value.reason !== 'string' || typeof value.appliedAt !== 'string') return undefined;
+  const times = [value.beforeStart, value.beforeEnd, value.afterStart, value.afterEnd];
+  if (!times.every(time => typeof time === 'number' && Number.isFinite(time) && time >= 0)) return undefined;
+  const [beforeStart, beforeEnd, afterStart, afterEnd] = times as number[];
+  if (beforeEnd <= beforeStart || afterEnd <= afterStart) return undefined;
+  return { source: value.source, reason: value.reason.slice(0, 2000), beforeStart, beforeEnd, afterStart, afterEnd, appliedAt: value.appliedAt.slice(0, 40) };
 }
 
 function normalizeEdit(value: unknown, duration: number, title: string): EditState {
@@ -80,6 +90,7 @@ cropY: finite(value.cropY, 50),
 scale: finite(value.scale, 1),
 
 contextApplied: value.contextApplied === true,
+...(Object.hasOwn(value, 'contextCorrection') ? { contextCorrection: contextCorrection(value.contextCorrection) } : {}),
 layout: value.layout === 'speaker' || value.layout === 'material' || value.layout === 'split' ? value.layout : 'full',
     ...(Object.hasOwn(value, 'aspectRatio') ? { aspectRatio: getOutputProfile(value.aspectRatio).ratio } : {}),
     ...(Object.hasOwn(value, 'autoCrop') ? { autoCrop: object(value.autoCrop) && value.autoCrop.version === 1 && typeof value.autoCrop.jobId === 'string' && /^[a-f0-9-]{36}$/i.test(value.autoCrop.jobId) ? { version: 1 as const, jobId: value.autoCrop.jobId } : undefined } : {}),

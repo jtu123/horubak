@@ -39,6 +39,11 @@ export interface SceneSelection {
   schemaVersion: 1; source: SceneSelectionSource; clipIds: string[];
 }
 export type SubtitlePosition = 'top' | 'center' | 'bottom';
+/** 맥락 보정을 적용한 근거: 이유와 보정 전후 원본 시간(초), 적용 시각. */
+export interface ContextCorrection {
+  source: 'ai' | 'sample'; reason: string;
+  beforeStart: number; beforeEnd: number; afterStart: number; afterEnd: number; appliedAt: string;
+}
 
 export interface EditState {
   candidateId: string;
@@ -66,6 +71,7 @@ export interface EditState {
   cropY: number;
   scale: number;
   contextApplied: boolean;
+  contextCorrection?: ContextCorrection;
   layout: 'speaker' | 'material' | 'split' | 'full';
   informationAnalysisId?: string;
   aspectRatio?: AspectRatio;

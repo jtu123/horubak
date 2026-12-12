@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CANDIDATES, createVisualSample, getProjectCandidates, getProjectEvidence, getProjectTranscript } from './data';
-import { addProjectClip, getActiveClip, getProjectClips, loadProjectCollection, moveProjectClip, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
+import { addProjectClip, contextCorrection, getActiveClip, getProjectClips, loadProjectCollection, moveProjectClip, normalizeProject, patchProject, selectProjectClip, updateProjectClip } from './workspace-model';
 import { searchClips } from './clip-search';
 import type { ProjectStorage } from './workspace-model';
 import type { Project } from './types';
@@ -216,3 +216,20 @@ describe('multimodal sample boundaries', () => {
   });
 });
 
+
+describe('context correction record', () => {
+  const record = { source: 'ai', reason: '앞 문장의 조건이 빠졌어요.', beforeStart: 40, beforeEnd: 80, afterStart: 32, afterEnd: 80, appliedAt: '2026-12-12T00:00:00.000Z' };
+  it('keeps a valid reason and before/after range through save and reload', () => {
+    expect(contextCorrection(record)).toEqual(record);
+    const project = normalizeProject({ id: 'p', title: 'P', duration: 120, clips: [{ id: 'c', title: 'C', createdAt: '', updatedAt: '',
+      edit: { start: 32, end: 80, contextApplied: true, contextCorrection: record } }] });
+    expect(getProjectClips(project!)[0].edit.contextCorrection).toEqual(record);
+  });
+  it('drops malformed records without discarding the edit', () => {
+    for (const bad of [null, { ...record, source: 'x' }, { ...record, afterEnd: 10 }, { ...record, beforeStart: -1 }, { ...record, reason: 3 }]) expect(contextCorrection(bad)).toBeUndefined();
+    const project = normalizeProject({ id: 'p', title: 'P', duration: 120, clips: [{ id: 'c', title: 'C', createdAt: '', updatedAt: '',
+      edit: { start: 32, end: 80, contextApplied: true, contextCorrection: { ...record, afterEnd: 'x' } } }] });
+    const edit = getProjectClips(project!)[0].edit;
+    expect(edit.contextCorrection).toBeUndefined(); expect([edit.start, edit.end, edit.contextApplied]).toEqual([32, 80, true]);
+  });
+});

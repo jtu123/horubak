@@ -80,7 +80,7 @@ export function Results() {
           {outputHint && <p id="mp4-output-status" className="opus-output-status" data-state={exportStatus.state} role={exportStatus.state === 'failed' ? 'alert' : 'status'}>{outputHint}</p>}
           {rendering && <button type="button" className="btn secondary opus-output-cancel" onClick={cancelRender}>MP4 출력 취소</button>}
         </div>
-        <div className="result-facts"><span>원본 구간<b>{formatTime(edit.start)} — {formatTime(edit.end)}</b></span><span>맥락 보정<b>{edit.contextApplied ? '확인 후 적용' : '미적용'}</b></span><span>저장 위치<b>{storageError ? '저장 실패' : storagePlace}</b></span></div>
+        <div className="result-facts"><span>원본 구간<b>{formatTime(edit.start)} — {formatTime(edit.end)}</b></span><span title={edit.contextApplied && edit.contextCorrection ? edit.contextCorrection.reason : undefined}>맥락 보정<b>{edit.contextApplied ? edit.contextCorrection ? `${formatTime(edit.contextCorrection.beforeStart)}–${formatTime(edit.contextCorrection.beforeEnd)} → ${formatTime(edit.contextCorrection.afterStart)}–${formatTime(edit.contextCorrection.afterEnd)}` : '확인 후 적용' : '미적용'}</b>{edit.contextApplied && edit.contextCorrection && <small className="result-correction-reason">{edit.contextCorrection.reason}</small>}</span><span>저장 위치<b>{storageError ? '저장 실패' : storagePlace}</b></span></div>
         {info.rangeIssue && <p className="field-error" role="alert">{info.rangeIssue} 편집 화면에서 수정해 주세요.</p>}
         <div className="download-list">
           <button onClick={srt} disabled={!subtitles.available}><span className="download-icon"><FileText size={19} /></span><span><b>{subtitles.sample ? '샘플 자막' : '원본 전사 자막'}</b><small>{subtitles.description}</small></span><Download size={17} /></button>

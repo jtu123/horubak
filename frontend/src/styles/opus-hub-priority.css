@@ -56,3 +56,8 @@
 .opus-workspace .priority-project-hub .priority-scene-close{font-size:12px;margin-top:4px}
 @media (max-width:1100px){.opus-workspace .priority-project-hub .candidate-explorer{align-items:flex-start}.opus-workspace .priority-project-hub .candidate-explorer-fields{flex-basis:100%}.opus-workspace .priority-project-hub .v3-hub-heading-actions{flex-direction:column;align-items:flex-end;gap:6px}}
 @media (prefers-reduced-motion:reduce){.opus-workspace .priority-project-hub .priority-candidate-tools button,.opus-workspace .priority-project-hub .priority-scene-bar button{transition:none}}
+
+/* 카드형 후보: 후보별 근거 3줄, 공통 주의 문구는 한 줄 */
+.opus-workspace .v3-hub-candidate-body>p.hub-candidate-reason{grid-column:1/-1;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:0;margin:6px 0 0;color:var(--muted);font-size:12px;line-height:18px}
+.opus-workspace .v3-hub-candidate-body>p.hub-candidate-caution{grid-column:1/-1;min-height:0;margin:6px 0 0;color:var(--muted);font-size:11px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.opus-workspace .v3-hub-candidate-body>p.hub-candidate-caution::before{content:"ⓘ ";}

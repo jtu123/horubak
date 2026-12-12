@@ -7,3 +7,6 @@
 .opus-workspace .opus-results.opus-results-priority .opus-output-cancel{margin-top:10px}
 .opus-workspace .opus-results.opus-results-priority .result-facts{padding:16px 0;margin:16px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);gap:8px}
 .opus-workspace .opus-results.opus-results-priority .result-actions{margin-top:0;padding-top:16px;flex-wrap:wrap}
+/* 맥락 보정 이유: 사실 행 아래 한 줄로 */
+.result-facts>span:has(.result-correction-reason){flex-wrap:wrap}
+.result-correction-reason{flex-basis:100%;color:var(--muted);font-size:11px;line-height:16px;text-align:right;overflow-wrap:anywhere}
