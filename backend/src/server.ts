@@ -22,6 +22,7 @@ import { fullTrackingConfigured, mountFullTracking } from './full-tracking.js';
 import { mountFullTranscription } from './full-transcription.js';
 import { mountRecommendations, validateRecommendationClips } from './recommendations.js';
 import { mountRenderHistory, renderFiles, type RenderFiles } from './render-history.js';
+import { mountRenderJobs, renderJobDownloader } from './render-jobs.js';
 
 export interface ServerOptions extends SecurityOptions {
   staticDirectory?: string;
@@ -61,8 +62,8 @@ export async function createApp(db: Database, options: ServerOptions) {
   const localSources = !!options.mountSources && !cloudOriginals;
   const files = options.renderDirectory ? renderFiles(options.renderDirectory) : undefined;
   options.mountSources?.(app, security, { localWrites: localSources, renderFiles: files });
-  if (!localSources) mountCloudRender(app, db, security, options.analysis, files);
-  mountRenderHistory(app, db, security, files);
+  if (!localSources) { mountCloudRender(app, db, security, options.analysis, files); mountRenderJobs(app, db, security, options.analysis); }
+  mountRenderHistory(app, db, security, files, localSources ? undefined : renderJobDownloader(db, options.analysis));
   mountInformation(app, db, security, options.analysis);
   mountAnalysis(app, security, options.analysis);
   app.use('/api', express.json({ limit: '4mb' }), security.mutation);

@@ -3,7 +3,7 @@ import { createWriteStream, mkdirSync } from 'node:fs';
 import { link, lstat, rename, rm } from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
 import { join, resolve } from 'node:path';
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import type { Database } from './database-contract.js';
 import { MAX_RENDER_BYTES } from './media-render-contract.js';
 import { historyProject, insertProjectVersion } from './project-history.js';
@@ -107,15 +107,20 @@ export function openRenderArchive(db: Database, files: RenderFiles | undefined, 
 }
 export type RenderArchive = NonNullable<ReturnType<typeof openRenderArchive>>;
 
-export function mountRenderHistory(app: Express, db: Database, security: Security, files?: RenderFiles) {
+/** 출력 서버에 보관된 결과를 내려보내는 함수(백그라운드 출력). 해당 결과가 아니면 false. */
+export type RemoteRenderDownload = (ownerId: string, projectId: string, resultId: string, displayName: string, res: Response) => Promise<boolean>;
+
+export function mountRenderHistory(app: Express, db: Database, security: Security, files?: RenderFiles, remote?: RemoteRenderDownload) {
   app.get('/api/projects/:id/render-results', (req, res) => {
     const user = security.user(req);
     const id = String(req.params.id);
     historyProject(db, user.id, id);
-    const results = db.prepare('SELECT id,clip_id AS clipId,version_id AS versionId,display_name AS displayName,status,error_message AS errorMessage,created_at AS createdAt,filename FROM render_results WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50').all(user.id, id);
-    res.json({ results: results.map(({ filename, ...row }) => ({ ...row,
-      // 파일을 보관하지 않은 출력(클라우드 배포, 보관 한도 초과)은 다운로드 주소 없이 기록만 보여준다.
-      downloadUrl: files && row.status === 'completed' && filename ? `/api/projects/${encodeURIComponent(id)}/render-results/${encodeURIComponent(String(row.id))}/download` : null })) });
+    const results = db.prepare(`SELECT id,clip_id AS clipId,version_id AS versionId,display_name AS displayName,status,error_message AS errorMessage,created_at AS createdAt,filename,
+      EXISTS(SELECT 1 FROM render_jobs j WHERE j.owner_id=render_results.owner_id AND j.project_id=render_results.project_id AND j.result_id=render_results.id AND j.output_stored=1) AS stored
+      FROM render_results WHERE owner_id=? AND project_id=? ORDER BY created_at DESC LIMIT 50`).all(user.id, id);
+    res.json({ results: results.map(({ filename, stored, ...row }) => ({ ...row,
+      // 파일을 보관하지 않은 출력(보관 한도 초과, 오래되어 정리된 결과)은 다운로드 주소 없이 기록만 보여준다.
+      downloadUrl: row.status === 'completed' && (files && filename || remote && Number(stored) === 1) ? `/api/projects/${encodeURIComponent(id)}/render-results/${encodeURIComponent(String(row.id))}/download` : null })) });
   });
   app.get('/api/projects/:id/render-results/:resultId/download', async (req, res, next) => {
     const user = security.user(req);
@@ -123,6 +128,7 @@ export function mountRenderHistory(app: Express, db: Database, security: Securit
     historyProject(db, user.id, id);
     const row = db.prepare("SELECT filename,display_name FROM render_results WHERE owner_id=? AND project_id=? AND id=? AND status='completed'").get(user.id, id, String(req.params.resultId));
     const filename = typeof row?.filename === 'string' ? row.filename : '';
+    if (row && !filename && remote && await remote(user.id, id, String(req.params.resultId), String(row.display_name), res)) return;
     const legacy = filename.startsWith(id + '-') && /^\d+\.mp4$/.test(filename.slice(id.length + 1));
     const root = !files ? '' : HISTORY_FILE.test(filename) ? files.history : legacy ? files.legacy : '';
     const file = root ? await lstat(join(root, filename)).catch(() => null) : null;

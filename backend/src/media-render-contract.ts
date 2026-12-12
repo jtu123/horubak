@@ -17,6 +17,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   const assembly = input.assembly;
   if (input.autoCropVersion !== undefined && input.autoCropVersion !== 1
     || input.manualCropVersion !== undefined && input.manualCropVersion !== 1
+    || input.renderJobVersion !== undefined && input.renderJobVersion !== 1
     || input.informationLayoutVersion !== undefined && input.informationLayoutVersion !== 1
     || input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
     || assembly !== undefined && (!assembly || typeof assembly !== 'object' || Array.isArray(assembly)
@@ -27,6 +28,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   return { ...expected, enabled: input.enabled,
     ...(input.autoCropVersion === 1 ? { autoCropVersion: 1 as const } : {}),
     ...(input.manualCropVersion === 1 ? { manualCropVersion: 1 as const } : {}),
+    ...(input.renderJobVersion === 1 ? { renderJobVersion: 1 as const } : {}),
     ...(input.wordHighlightVersion === 1 ? { wordHighlightVersion: 1 as const } : {}),
     ...(input.informationLayoutVersion === 1 ? { informationLayoutVersion: 1 as const } : {}),
     ...(input.assembly !== undefined ? { assembly: assemblyCapability } : {}) };

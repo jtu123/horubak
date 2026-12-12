@@ -194,6 +194,17 @@ export const DATABASE_SCHEMA = `
   CREATE INDEX IF NOT EXISTS render_metrics_project
     ON render_metrics(owner_id, project_id, created_at);
   CREATE INDEX IF NOT EXISTS render_results_project ON render_results(owner_id,project_id,created_at);
+  CREATE TABLE IF NOT EXISTS render_jobs (
+    id TEXT PRIMARY KEY NOT NULL, owner_id TEXT NOT NULL, project_id TEXT NOT NULL, clip_id TEXT,
+    kind TEXT NOT NULL CHECK(kind IN ('single','assembly')), request_key TEXT NOT NULL, display_name TEXT NOT NULL,
+    document TEXT NOT NULL, state TEXT NOT NULL, stage TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0,
+    error_code TEXT, error_message TEXT, output_bytes INTEGER, output_stored INTEGER NOT NULL DEFAULT 0,
+    result_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT,
+    FOREIGN KEY(owner_id, project_id) REFERENCES projects(owner_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX IF NOT EXISTS render_jobs_project ON render_jobs(owner_id,project_id,created_at);
+  CREATE INDEX IF NOT EXISTS render_jobs_request ON render_jobs(owner_id,project_id,request_key);
+  CREATE INDEX IF NOT EXISTS render_jobs_result ON render_jobs(owner_id,project_id,result_id);
   CREATE TABLE IF NOT EXISTS project_source_uploads (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, upload_id TEXT PRIMARY KEY NOT NULL,
     source_revision TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT NOT NULL,
