@@ -102,12 +102,14 @@ def test_project_purge_removes_only_the_named_project_and_jobs(setup):
     store.write_json(f"uploads/{upload}.json", {"uploadId": upload})
     store.write_json(f"stt-jobs/{job}/state.json", {"state": "completed"})
     store.write_json(f"information/{owner}/{project}/{uuid4()}/state.json", {})
+    store.write_json(f"renders/{owner}/{project}/jobs/{uuid4()}/state.json", {"state": "completed"})
     store.write_json(f"stt-jobs/{other}/state.json", {"state": "completed"})
     store.write_json("source-events/shared/state.json", {})
     response = client.post("/api/full-tracking/projects/purge", json={
         "ownerId": owner, "projectId": project, "uploadIds": [upload], "jobs": {"transcript": [job]}})
-    assert response.status_code == 200 and response.json()["deleted"] == 4
+    assert response.status_code == 200 and response.json()["deleted"] == 5
     assert not original.exists() and not store.path(f"originals/{owner}/{project}").exists()
+    assert not store.path(f"renders/{owner}/{project}").exists()
     assert store.read_json(f"uploads/{upload}.json") == (None, None)
     assert store.read_json(f"stt-jobs/{job}/state.json") == (None, None)
     assert not store.path(f"information/{owner}/{project}").exists()

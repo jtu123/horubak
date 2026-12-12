@@ -219,6 +219,27 @@ class LocalStore(SeekableSource):
                 Path(name).unlink(missing_ok=True)
             return version
 
+    def put_file(self, key, source_path):
+        """Copy one finished local file into the store atomically."""
+        path = self.path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix=".write-", dir=path.parent)
+        try:
+            with os.fdopen(handle, "wb") as output, open(source_path, "rb") as source:
+                shutil.copyfileobj(source, output, 1024 * 1024)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+        return path.stat().st_size
+
+    @contextmanager
+    def open_object(self, key):
+        """Yield (binary stream, size) of one stored object."""
+        with self.path(key).open("rb") as stream:
+            yield stream, os.fstat(stream.fileno()).st_size
+
     def delete(self, key):
         """Remove one object or every object below the key; absent keys are fine."""
         path = self.path(key)
@@ -278,6 +299,19 @@ class GCSStore(SeekableSource):
             return str(blob.generation)
         except (PreconditionFailed, GoogleConflict) as error:
             raise Conflict("Object version changed") from error
+
+    def put_file(self, key, source_path):
+        blob = self.bucket.blob(safe_key(key))
+        blob.upload_from_filename(str(source_path), content_type="video/mp4", timeout=300)
+        return Path(source_path).stat().st_size
+
+    @contextmanager
+    def open_object(self, key):
+        blob = self.bucket.get_blob(safe_key(key), timeout=30)
+        if blob is None:
+            raise FileNotFoundError(key)
+        with blob.open("rb", chunk_size=1024 * 1024) as stream:
+            yield stream, blob.size
 
     def delete(self, key):
         from google.api_core.exceptions import NotFound

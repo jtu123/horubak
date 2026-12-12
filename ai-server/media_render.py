@@ -283,6 +283,10 @@ class RenderSession:
         self.output = self.directory / "output.mp4"
         self.closed = False
         self.cleanup_backlog = cleanup_backlog
+        # Background jobs report encoded output seconds; the synchronous route leaves this off.
+        self.on_progress = None
+        self.progress_done = 0.0
+        self._progress_read = 0.0
 
     @property
     def aspect_ratio(self):
@@ -343,6 +347,7 @@ class RenderSession:
                     if self.cancel.is_set() or time.monotonic() >= deadline:
                         fail("MEDIA_RENDER_TIMEOUT")
                     self.check_files()
+                    self.report_progress()
                     if capture and capture_path.stat().st_size > CHUNK_BYTES:
                         fail("MEDIA_RENDER_FAILED")
                     try:
@@ -363,6 +368,21 @@ class RenderSession:
                 fail("MEDIA_RENDER_FAILED")
             return capture_path.read_bytes()
         return b""
+
+    def report_progress(self, force=False):
+        """Read FFmpeg -progress output at most once a second and report the output fraction."""
+        if self.on_progress is None or not force and time.monotonic() - self._progress_read < 1:
+            return
+        self._progress_read = time.monotonic()
+        current = 0.0
+        try:
+            for line in (self.directory / "progress.txt").read_text(encoding="ascii", errors="ignore").splitlines()[-40:]:
+                if line.startswith("out_time_us=") and line[12:].strip().isdigit():
+                    current = int(line[12:]) / 1e6
+        except OSError:
+            pass
+        total = float(self.value.duration) or 1.0
+        self.on_progress(max(0.0, min(.99, (self.progress_done + current) / total)))
 
     def probe(self, path, *, original=False):
         arguments = [os.getenv("FFPROBE_BINARY", "ffprobe"), "-v", "error", "-max_alloc", "67108864", "-threads", "1"]
@@ -510,9 +530,13 @@ class RenderSession:
                           "-r", "30", "-fps_mode", "cfr", "-af", "atrim=start=0,aresample=async=1:first_pts=0"]
         else:
             arguments += ["-vf", filters]
+        if self.on_progress is not None:
+            (self.directory / "progress.txt").unlink(missing_ok=True)
+            arguments += ["-progress", "progress.txt"]
         arguments += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-threads", "1", "-pix_fmt", "yuv420p",
                       "-c:a", "aac", "-movflags", "+faststart", "-fs", str(MAX_OUTPUT_BYTES + 1), filename]
         self.run(arguments)
+        self.progress_done += float(duration)
 
     def encode(self):
         self.prepare_captions()
@@ -611,6 +635,13 @@ class RenderResponse(StreamingResponse):
             self.session.close()
 
 
+def render_jobs_available():
+    """Background jobs need durable storage for state and the finished MP4."""
+    driver = os.getenv("TRACKING_STORAGE_DRIVER", "")
+    return (driver == "local" and bool(os.getenv("TRACKING_LOCAL_DIRECTORY"))
+            or driver == "gcs" and bool(os.getenv("TRACKING_GCS_BUCKET")))
+
+
 def create_media_router(analysis_lock):
     router = APIRouter(prefix="/api/media")
     cleanup_backlog = []
@@ -622,6 +653,7 @@ def create_media_router(analysis_lock):
                 "processingTimeoutSeconds": PROCESSING_TIMEOUT, "totalTimeoutSeconds": TOTAL_TIMEOUT,
                 "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1, "informationLayoutVersion": 1,
                 "manualCropVersion": 1,
+                **({"renderJobVersion": 1} if render_jobs_available() else {}),
                 "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
                              "maxOutputBytes": MAX_OUTPUT_BYTES, "maxTemporaryBytes": MAX_TEMPORARY_BYTES,
                              "processingTimeoutSeconds": ASSEMBLY_PROCESSING_TIMEOUT,

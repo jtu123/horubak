@@ -14,6 +14,7 @@ from recommendation_control import create_recommendation_router
 from information_control import create_information_router
 from information_jobs_control import create_information_jobs_router
 from media_render import create_media_router
+from media_render_jobs import create_render_jobs_router
 from natural_edit import router as natural_edit_router
 
 _analysis_lock = threading.Lock()
@@ -67,6 +68,7 @@ app.include_router(create_full_tracking_router())
 app.include_router(create_full_stt_router())
 app.include_router(create_recommendation_router())
 app.include_router(create_media_router(_analysis_lock))
+app.include_router(create_render_jobs_router())
 app.include_router(create_information_router(_analysis_lock))
 app.include_router(create_information_jobs_router())
 app.include_router(natural_edit_router)

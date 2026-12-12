@@ -96,7 +96,7 @@ def purge_keys(value):
     """Every private key a deleted project owns. Shared caches such as
     source-events/ are keyed by content and may serve other projects."""
     owner, project = str(value.ownerId), str(value.projectId)
-    keys = [f"originals/{owner}/{project}", f"information/{owner}/{project}"]
+    keys = [f"originals/{owner}/{project}", f"information/{owner}/{project}", f"renders/{owner}/{project}"]
     keys += [f"uploads/{upload}.json" for upload in value.uploadIds]
     for kind, prefix in JOB_PREFIXES.items():
         keys += [f"{prefix}/{job}" for job in getattr(value.jobs, kind)]
