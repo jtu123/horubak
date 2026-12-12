@@ -16,6 +16,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   }
   const assembly = input.assembly;
   if (input.autoCropVersion !== undefined && input.autoCropVersion !== 1
+    || input.manualCropVersion !== undefined && input.manualCropVersion !== 1
     || input.informationLayoutVersion !== undefined && input.informationLayoutVersion !== 1
     || input.wordHighlightVersion !== undefined && input.wordHighlightVersion !== 1
     || assembly !== undefined && (!assembly || typeof assembly !== 'object' || Array.isArray(assembly)
@@ -25,6 +26,7 @@ export function checkedMediaConfig(input: Record<string, unknown>) {
   }
   return { ...expected, enabled: input.enabled,
     ...(input.autoCropVersion === 1 ? { autoCropVersion: 1 as const } : {}),
+    ...(input.manualCropVersion === 1 ? { manualCropVersion: 1 as const } : {}),
     ...(input.wordHighlightVersion === 1 ? { wordHighlightVersion: 1 as const } : {}),
     ...(input.informationLayoutVersion === 1 ? { informationLayoutVersion: 1 as const } : {}),
     ...(input.assembly !== undefined ? { assembly: assemblyCapability } : {}) };
@@ -86,12 +88,18 @@ export function renderEdit(input: unknown, sourceDuration: number, extended = fa
   if (autoCrop && information) throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '자료·분할 화면에서는 자동 구도를 끈 뒤 출력해 주세요.');
   if (information && result.subtitleVisible && result.subtitlePosition !== 'bottom') throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '자료 화면의 자막은 아래쪽에 배치해 주세요.');
   if (information && (typeof result.informationAnalysisId !== 'string' || !/^[a-f0-9-]{36}$/.test(result.informationAnalysisId) || result.aspectRatio !== '9:16')) throw invalid();
-  if (!information && !['full', 'speaker'].includes(result.layout) || !autoCrop && (result.cropX !== 50 || result.cropY !== 50 || result.scale !== 1) || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
-    throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·중앙 채움과 기본 자막을 지원합니다. 위치·확대·단어 강조를 기본값으로 바꿔 주세요.');
+  if (!autoCrop && manualCrop(result) && (information || !(result.cropX >= 0 && result.cropX <= 100 && result.cropY >= 0 && result.cropY <= 100 && result.scale >= 1 && result.scale <= 2))) {
+    throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '위치는 0~100%, 확대는 1~2배 안에서 원본 전체·피사체 중심 화면에만 적용할 수 있습니다.');
+  }
+  if (!information && !['full', 'speaker'].includes(result.layout) || !extended && subtitleVisible && (subtitleHighlightKeywords.length || result.subtitleWordHighlight)) {
+    throw new HttpError(422, 'UNSUPPORTED_RENDER_EDIT', '현재 출력은 원본 전체·피사체 중심 화면과 기본 자막을 지원합니다. 단어 강조를 끈 뒤 다시 시도해 주세요.');
   }
   return result;
 }
 export type RenderEdit = ReturnType<typeof renderEdit>;
+/** 미리보기의 수동 위치·확대가 기본값(가운데, 1배)과 다른지. */
+export const manualCrop = (edit: { cropX: number; cropY: number; scale: number; autoCrop?: unknown }) =>
+  !edit.autoCrop && (edit.cropX !== 50 || edit.cropY !== 50 || edit.scale !== 1);
 
 const timestamp = (seconds: number) => {
   const ms = Math.floor(seconds * 1000);

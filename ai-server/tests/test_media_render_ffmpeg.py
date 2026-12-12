@@ -97,3 +97,40 @@ def test_actual_local_output(tmp_path, monkeypatch, tools, layout, subtitles, au
         target.mkdir(parents=True, exist_ok=True)
         (target / output.name).write_bytes(response.content)
         (target / (output.stem + ".json")).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+@pytest.mark.parametrize("layout,crop_x,scale,expected", [
+    ("speaker", 0, 1, "red"), ("speaker", 100, 1, "blue"), ("speaker", 50, 2, "mixed"),
+    ("full", 0, 2, "red"), ("full", 100, 2, "blue")])
+def test_actual_manual_position_and_zoom_follow_preview(tmp_path, monkeypatch, tools, layout, crop_x, scale, expected):
+    """A red-left/blue-right source shows the same side the editor preview shows."""
+    ffmpeg, ffprobe = tools
+    monkeypatch.setenv("MEDIA_RENDER_ENABLED", "1")
+    monkeypatch.setenv("FFMPEG_BINARY", ffmpeg)
+    monkeypatch.setenv("FFPROBE_BINARY", ffprobe)
+    store = LocalStore(tmp_path / "originals")
+    body = payload()
+    original = store.path(body["source"]["objectKey"])
+    original.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "color=c=blue:s=256x144:r=2:d=32,drawbox=x=0:y=0:w=128:h=144:color=red:t=fill",
+                    "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-f", "mp4", str(original)],
+                   check=True, capture_output=True, timeout=30)
+    stat = original.stat()
+    body["source"].update(size=stat.st_size, duration=32, width=256, height=144, generation=str(stat.st_mtime_ns))
+    body["edit"].update(startSeconds=1, endSeconds=31, layout=layout, subtitleVisible=False,
+                        cropX=crop_x, cropY=50, scale=scale)
+    monkeypatch.setattr(media, "create_store", lambda: store)
+    app = FastAPI()
+    app.include_router(media.create_media_router(threading.Lock()))
+    with TestClient(app) as client:
+        response = client.post("/api/media/render", json=body)
+    assert response.status_code == 200, response.text[:500]
+    output = tmp_path / "manual.mp4"
+    output.write_bytes(response.content)
+    pixels = subprocess.check_output([ffmpeg, "-v", "error", "-ss", "5", "-i", str(output), "-vf", "scale=9:16",
+                                      "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], timeout=15)
+    row = [pixels[(8 * 9 + column) * 3:(8 * 9 + column) * 3 + 3] for column in (1, 7)]
+    red = [pixel[0] > 150 and pixel[2] < 100 for pixel in row]
+    blue = [pixel[2] > 150 and pixel[0] < 100 for pixel in row]
+    assert {"red": all(red), "blue": all(blue), "mixed": red[0] and blue[1]}[expected], row

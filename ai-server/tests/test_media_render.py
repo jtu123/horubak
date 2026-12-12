@@ -39,6 +39,7 @@ def test_default_disabled_and_exact_flag(monkeypatch):
                                        "maxClipSeconds": 60, "maxOutputBytes": 134217728,
                                        "processingTimeoutSeconds": 120, "totalTimeoutSeconds": 180,
                                        "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1, "informationLayoutVersion": 1,
+                                       "manualCropVersion": 1,
                                        "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
                                                     "maxOutputBytes": 134217728, "maxTemporaryBytes": 268435456,
                                                     "processingTimeoutSeconds": 900, "totalTimeoutSeconds": 960}}
@@ -63,8 +64,10 @@ def test_valid_decimal_boundaries(start, end):
     ({"startSeconds": -0.001, "endSeconds": 30}, "MEDIA_RENDER_INVALID"),
     ({"startSeconds": True}, "MEDIA_RENDER_INVALID"),
     ({"layout": "material"}, "UNSUPPORTED_RENDER_EDIT"),
-    ({"cropX": 51}, "UNSUPPORTED_RENDER_EDIT"),
-    ({"scale": 1.01}, "UNSUPPORTED_RENDER_EDIT"),
+    ({"cropX": 100.5}, "UNSUPPORTED_RENDER_EDIT"),
+    ({"cropY": -0.5}, "UNSUPPORTED_RENDER_EDIT"),
+    ({"scale": 2.01}, "UNSUPPORTED_RENDER_EDIT"),
+    ({"scale": 0.99}, "UNSUPPORTED_RENDER_EDIT"),
     ({"subtitleVisible": True, "subtitleHighlightKeywords": ["goal"]}, "UNSUPPORTED_RENDER_EDIT"),
     ({"subtitleColor": "white:evil"}, "MEDIA_RENDER_INVALID"),
 ])
@@ -383,3 +386,27 @@ def test_private_router_uses_existing_service_auth(monkeypatch):
         response = client.post("/api/media/render", json=payload(), headers={"Authorization": "Bearer " + "x" * 32})
         assert response.status_code == 503
         assert response.json()["detail"]["code"] == "MEDIA_RENDER_NOT_CONFIGURED"
+
+
+@pytest.mark.parametrize("layout", ["full", "speaker"])
+def test_manual_position_and_zoom_are_accepted_for_plain_layouts(layout):
+    body = payload()
+    body["edit"].update(layout=layout, cropX=0, cropY=100, scale=2)
+    value = media.validate_request(body)
+    assert (value.edit.cropX, value.edit.cropY, value.edit.scale) == (0, 100, 2)
+
+
+def test_manual_frame_filter_matches_preview_geometry():
+    edit = media.Edit.model_validate({**payload()["edit"], "layout": "speaker"})
+    # The former centered output is unchanged by the default position and zoom.
+    assert media.manual_frame_filter(edit, 1080, 1920) == (
+        "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:(iw-ow)*0.5:(ih-oh)*0.5,setsar=1")
+    full = edit.model_copy(update={"layout": "full"})
+    assert media.manual_frame_filter(full, 1080, 1920) == (
+        "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)*0.5:(oh-ih)*0.5:color=black,setsar=1")
+    moved = edit.model_copy(update={"cropX": 25.0, "cropY": 80.0, "scale": 1.5})
+    assert media.manual_frame_filter(moved, 1080, 1920) == (
+        "scale=1080:1920:force_original_aspect_ratio=increase,scale=ceil(iw*1.5/2)*2:ceil(ih*1.5/2)*2,"
+        "crop=1080:1920:(iw-ow)*0.25:(ih-oh)*0.8,setsar=1")
+    automatic = moved.model_copy(update={"autoCrop": {"version": 1}})
+    assert "*0.5" in media.manual_frame_filter(automatic, 1080, 1920)

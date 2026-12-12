@@ -75,6 +75,25 @@ def filter_graph_file_option(binary, graph_name):
     return ["-/filter_complex", graph_name] if major is not None and major >= 7 else ["-filter_complex_script", graph_name]
 
 
+def manual_frame_filter(edit, width, height):
+    """Match VideoPreview: object-fit (cover/contain) at object-position X/Y, then CSS scale about that point.
+
+    Scaling the fitted frame by S around (X%, Y%) equals enlarging it by S and cropping the output
+    size at (enlarged - output) * X%, so the default 50/50/1 reproduces the former centered output.
+    """
+    x, y, zoom = (edit.cropX / 100, edit.cropY / 100, edit.scale) if edit.autoCrop is None else (.5, .5, 1)
+    if edit.layout == "full":
+        frame = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                 f"pad={width}:{height}:(ow-iw)*{x}:(oh-ih)*{y}:color=black")
+    else:
+        frame = f"scale={width}:{height}:force_original_aspect_ratio=increase"
+    if zoom != 1:
+        frame += f",scale=ceil(iw*{zoom}/2)*2:ceil(ih*{zoom}/2)*2"
+    if edit.layout != "full" or zoom != 1:
+        frame += f",crop={width}:{height}:(iw-ow)*{x}:(ih-oh)*{y}"
+    return frame + ",setsar=1"
+
+
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -178,7 +197,12 @@ def validate_request(body):
         edit = value.edit
         if edit.aspectRatio not in RATIOS:
             fail("MEDIA_RENDER_INVALID")
-        if edit.layout not in {"full", "speaker", "material", "split"} or (edit.autoCrop is None and (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1)) or (edit.subtitleVisible and edit.subtitleHighlightKeywords and edit.captionVersion is None):
+        manual = (edit.cropX, edit.cropY, edit.scale) != (50, 50, 1)
+        if edit.layout not in {"full", "speaker", "material", "split"} or (edit.subtitleVisible and edit.subtitleHighlightKeywords and edit.captionVersion is None):
+            fail("UNSUPPORTED_RENDER_EDIT")
+        # Manual position/zoom mirrors the editor preview for the two plain layouts only.
+        if edit.autoCrop is None and manual and (edit.layout not in {"full", "speaker"}
+                                                 or not (0 <= edit.cropX <= 100 and 0 <= edit.cropY <= 100 and 1 <= edit.scale <= 2)):
             fail("UNSUPPORTED_RENDER_EDIT")
         validate_plan(value.cropPlan, value.source, edit)
         if edit.layout in {"material", "split"}:
@@ -432,12 +456,8 @@ class RenderSession:
 
     def encode_clip(self, edit, url, filename, *, normalized=False, audio=False, index=0):
         width, height = RATIOS[self.aspect_ratio if normalized else edit.aspectRatio]
-        filters = "scale=trunc(iw*sar):ih,setsar=1,"
+        filters = "scale=trunc(iw*sar):ih,setsar=1," + manual_frame_filter(edit, width, height)
         information = edit.layout in {"material", "split"}
-        if edit.layout == "full":
-            filters += f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-        else:
-            filters += f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1"
         crop_plan = self.value.cropPlan if isinstance(self.value, RenderInput) else None
         if crop_plan is not None:
             try:
@@ -601,6 +621,7 @@ def create_media_router(analysis_lock):
                 "maxClipSeconds": 60, "maxOutputBytes": MAX_OUTPUT_BYTES,
                 "processingTimeoutSeconds": PROCESSING_TIMEOUT, "totalTimeoutSeconds": TOTAL_TIMEOUT,
                 "layouts": ["full", "speaker"], "wordHighlightVersion": 1, "autoCropVersion": 1, "informationLayoutVersion": 1,
+                "manualCropVersion": 1,
                 "assembly": {"version": 1, "maxClips": 20, "maxSeconds": 1200,
                              "maxOutputBytes": MAX_OUTPUT_BYTES, "maxTemporaryBytes": MAX_TEMPORARY_BYTES,
                              "processingTimeoutSeconds": ASSEMBLY_PROCESSING_TIMEOUT,

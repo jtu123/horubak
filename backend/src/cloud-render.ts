@@ -6,7 +6,7 @@ import { callService, service, type AnalysisOptions } from './analysis.js';
 import type { Database } from './database-contract.js';
 import { fullTrackingConfigured } from './full-tracking.js';
 import { createSecurity, HttpError } from './security.js';
-import { ASSEMBLY_TOTAL_MS, checkedMediaConfig, MAX_RENDER_BYTES, MEDIA_PROTOCOL, record, renderCaptions, RENDER_TOTAL_MS } from './media-render-contract.js';
+import { ASSEMBLY_TOTAL_MS, checkedMediaConfig, manualCrop, MAX_RENDER_BYTES, MEDIA_PROTOCOL, record, renderCaptions, RENDER_TOTAL_MS } from './media-render-contract.js';
 import { renderChanged, renderSnapshot, type RenderMode } from './render-snapshot.js';
 import { MAX_INTERNAL_RENDER_BYTES, prepareRenderCaptions, renderProviderJson } from './render-transcript.js';
 import { ownedProject } from './analysis.js';
@@ -71,6 +71,10 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
       } else {
         const { subtitle: _manual, subtitleHighlightColor: _color, subtitleWordHighlight: _words, ...edit } = expected.clips[0]!.edit;
         payload = { ownerId: expected.ownerId, projectId: expected.projectId, clipId: expected.clips[0]!.clipId, source: expected.source, edit: { ...edit, subtitleSrt } };
+      }
+      if (expected.clips.some(clip => manualCrop(clip.edit))) {
+        const config = checkedMediaConfig(await renderProviderJson(analysis, '/api/media/config', undefined, abort.signal, recheck, 4096)); recheck();
+        if (config.manualCropVersion !== 1) throw new HttpError(422, 'UNSUPPORTED_RENDER_CAPABILITY', '출력 서버가 수동 위치·확대를 지원하지 않습니다. 위치를 가운데, 확대를 1배로 바꾸거나 출력 서버를 업데이트해 주세요.');
       }
       if (expected.clips.some(clip => clip.informationAnalysis)) {
         const config = checkedMediaConfig(await renderProviderJson(analysis, '/api/media/config', undefined, abort.signal, recheck, 4096)); recheck();

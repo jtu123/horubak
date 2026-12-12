@@ -22,6 +22,15 @@ describe('MP4 capability and snapshot contract', () => {
     for (const patch of [{ layout: 'split' as const }, { cropX: 40 }, { scale: 1.1 }, { end: 35 }, { subtitleVisible: true, subtitleHighlightKeywords: ['골'] }]) expect(renderEditIssue({ ...edit, ...patch })).toBeTruthy();
     expect(renderEditIssue({ ...edit, subtitleHighlightKeywords: ['골'] })).toBeNull();
   });
+  it('allows manual position and zoom only when the cloud renderer advertises it', () => {
+    const manual = { ...edit, cropX: 20, cropY: 75, scale: 1.5 };
+    const parsed = parseMediaConfig({ ...config, manualCropVersion: 1 });
+    expect(renderEditIssue(manual, parseMediaConfig(config))).toContain('위치·확대');
+    expect(renderEditIssue(manual, parsed)).toBeNull();
+    expect(renderEditIssue({ ...manual, layout: 'speaker' }, parsed)).toBeNull();
+    expect(renderEditIssue({ ...manual, layout: 'split', informationAnalysisId: 'a', aspectRatio: '9:16' }, { ...parsed, informationLayoutVersion: 1 })).toContain('가운데·1배');
+    expect(() => parseMediaConfig({ ...config, manualCropVersion: 2 })).toThrow();
+  });
   it('cloud requests bind only stored clip/source/edit while local requests retain the raw contract', () => {
     const clip = { id: 'clip-1', title: '클립', edit, createdAt: '', updatedAt: '' };
     const source = { uploadId: 'source-1', generation: '17' };

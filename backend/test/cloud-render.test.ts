@@ -125,6 +125,24 @@ test('subtitle OFF renders the saved clip without any transcript or analysis job
   assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM tracking_full_jobs').get()!.n, 0);
 });
 
+test('manual position and zoom render only on a renderer that advertises them, within preview bounds', async t => {
+  const f = await fixture(t);
+  const use = (changes: Record<string, unknown>) => { Object.assign(f.input.edit, changes); f.save(); };
+  use({ layout: 'speaker', cropX: 20, cropY: 75, scale: 1.5 });
+  const old = await f.send();
+  assert.equal(old.status, 422); assert.equal((await old.json()).code, 'UNSUPPORTED_RENDER_CAPABILITY');
+  assert.equal(f.received.length, 0);
+  f.settings.config = { ...config, manualCropVersion: 1 };
+  const response = await f.send();
+  assert.equal(response.status, 200); await response.arrayBuffer();
+  assert.deepEqual([f.received[0].edit.cropX, f.received[0].edit.cropY, f.received[0].edit.scale, f.received[0].edit.layout], [20, 75, 1.5, 'speaker']);
+  for (const changes of [{ cropX: 101 }, { cropY: -1 }, { scale: 2.5 }, { scale: 0.5 }]) {
+    use({ cropX: 20, cropY: 75, scale: 1.5, ...changes });
+    assert.equal((await f.send()).status, 422);
+  }
+  assert.equal(f.received.length, 1);
+});
+
 test('saved manual caption and timed SRT are validated without executing a model', async t => {
   const f = await fixture(t); f.input.edit.subtitleVisible = true;
   f.db.prepare('UPDATE projects SET document=? WHERE owner_id=? AND id=?').run(JSON.stringify(f.project), f.user.id, f.project.id);
