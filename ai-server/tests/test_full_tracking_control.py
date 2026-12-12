@@ -1,12 +1,15 @@
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import time
 from uuid import uuid4
 import zlib
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import pytest
 
 import full_tracking_control as control
-from full_tracking_store import LocalStore
+from full_tracking_store import Conflict, LocalStore
 
 
 @pytest.fixture
@@ -28,6 +31,84 @@ def body(size=524288):
 
 def path_from_session(value):
     return value["uploadUrl"].removeprefix("http://127.0.0.1:8000")
+
+
+def completed_local_upload(client, store):
+    data = b"0123456789"
+    value = body(len(data))
+    session = client.post("/api/full-tracking/uploads/init", json=value)
+    assert session.status_code == 200
+    key = f"uploads/{value['uploadId']}.json"
+    record, version = store.read_json(key)
+    path = store.path(record["objectKey"])
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    source = {"uploadId": value["uploadId"], "filename": value["filename"], "size": len(data),
+              "objectKey": record["objectKey"], "generation": str(path.stat().st_mtime_ns),
+              "checksum": "fixture", "duration": 60.0, "width": 1920, "height": 1080}
+    record.update(source=source, offset=len(data))
+    store.write_json(key, record, expected=version)
+    return key, source, path_from_session(session.json()).replace("/resumable/", "/tracking-media/")
+
+
+def test_concurrent_local_playback_renews_an_expired_record_once_and_reuses_the_lease(setup):
+    client, store = setup
+    key, source, media = completed_local_upload(client, store)
+    record, version = store.read_json(key)
+    record["expires"] = time.time() - 1
+    expired_version = store.write_json(key, record, expected=version)
+    assert client.get(media, headers={"Range": "bytes=0-1"}).status_code == 404
+
+    start = Barrier(2, timeout=5)
+
+    def playback():
+        start.wait()
+        return client.post("/api/full-tracking/source/playback", json={"source": source})
+
+    with ThreadPoolExecutor(2) as pool:
+        calls = [pool.submit(playback) for _ in range(2)]
+        responses = [call.result(timeout=10) for call in calls]
+    assert [response.status_code for response in responses] == [200, 200]
+    renewed, renewed_version = store.read_json(key)
+    assert renewed_version != expired_version
+    assert responses[0].json() == responses[1].json() == {
+        "url": "http://127.0.0.1:8000" + media, "expiresAt": control.iso(renewed["expires"])}
+
+    repeated = client.post("/api/full-tracking/source/playback", json={"source": source})
+    assert repeated.status_code == 200 and repeated.json() == responses[0].json()
+    assert store.read_json(key) == (renewed, renewed_version)
+    response = client.get(media, headers={"Range": "bytes=3-6", "Origin": record["origin"]})
+    assert (response.status_code, response.headers["Content-Range"], response.content) == (206, "bytes 3-6/10", b"3456")
+
+
+def test_local_playback_keeps_source_token_and_origin_checks(setup):
+    client, store = setup
+    _, source, media = completed_local_upload(client, store)
+    assert client.post("/api/full-tracking/source/playback", json={"source": {**source, "generation": "1"}}).status_code == 404
+    assert client.get(media + "invalid", headers={"Range": "bytes=0-1"}).status_code == 404
+    assert client.get(media, headers={"Range": "bytes=0-1", "Origin": "https://foreign.invalid"}).status_code == 403
+    missing = str(uuid4())
+    assert client.get(media.replace(source["uploadId"], missing)).status_code == 404
+    assert not (store.root / f".upload-{missing}.lock").exists()
+    store.path(source["objectKey"]).unlink()
+    response = client.get(media, headers={"Range": "bytes=0-1"})
+    assert response.status_code == 409 and response.json()["detail"]["code"] == "SOURCE_CHANGED"
+
+
+@pytest.mark.parametrize("error,status,code", [
+    (Conflict("Local metadata lock timeout"), 409, "TRACKING_BUSY"),
+    (PermissionError("Local metadata unavailable"), 503, "FULL_TRACKING_STORAGE_FAILED"),
+])
+def test_local_media_reports_metadata_lock_failure(setup, monkeypatch, error, status, code):
+    client, store = setup
+    _, _, media = completed_local_upload(client, store)
+
+    def fail_lock(_):
+        raise error
+
+    monkeypatch.setattr(control, "file_lock", fail_lock)
+    response = client.get(media, headers={"Range": "bytes=0-1"})
+    assert response.status_code == status and response.json()["detail"]["code"] == code
 
 
 def test_resumable_upload_offset_origin_token_and_completed_bytes(setup):

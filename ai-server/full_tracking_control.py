@@ -1,4 +1,5 @@
 """Small authenticated control requests; originals bypass the API request body."""
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -15,11 +16,15 @@ import zlib
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from full_tracking_store import BLOCK, Conflict, LocalStore, checked_source, create_store, file_lock, source_key
 
 CHUNK_BYTES = 8 * BLOCK
 MAX_SOURCE_BYTES = 4 * 1024 ** 3
+UPLOAD_IDENTITY_FIELDS = ("ownerId", "projectId", "size", "filename", "objectKey")
+PLAYBACK_SECONDS = 12 * 60 * 60
+LOCAL_PLAYBACK_REUSE_SECONDS = 60
 
 
 def iso(value=None):
@@ -92,17 +97,6 @@ class PurgeInput(Input):
 JOB_PREFIXES = {"tracking": "jobs", "transcript": "stt-jobs", "recommendation": "recommendation-jobs", "information": "information-jobs"}
 
 
-def purge_keys(value):
-    """Every private key a deleted project owns. Shared caches such as
-    source-events/ are keyed by content and may serve other projects."""
-    owner, project = str(value.ownerId), str(value.projectId)
-    keys = [f"originals/{owner}/{project}", f"information/{owner}/{project}"]
-    keys += [f"uploads/{upload}.json" for upload in value.uploadIds]
-    for kind, prefix in JOB_PREFIXES.items():
-        keys += [f"{prefix}/{job}" for job in getattr(value.jobs, kind)]
-    return keys
-
-
 class WindowInput(JobInput):
     start: float = Field(ge=0, le=36000)
 
@@ -135,36 +129,49 @@ def local_base():
     return value
 
 
+def upload_record_lock(store, upload_id):
+    # On Windows an open metadata read handle can prevent atomic replacement.
+    # Share the upload lock across readers and writers, before streaming media.
+    if isinstance(store, LocalStore):
+        return file_lock(store.root / f".upload-{upload_id}.lock")
+    return nullcontext()
+
+
 def initialize_upload(store, body):
     allowed_origin(body["origin"])
-    key = f"uploads/{body['uploadId']}.json"
-    existing, _ = store.read_json(key)
-    if existing:
-        if any(existing.get(name) != body[name] for name in ("ownerId", "projectId", "size", "filename", "objectKey")):
-            failure("SOURCE_CHANGED", "업로드 원본 정보가 변경됐습니다.", 409)
-        if existing["expires"] > time.time():
-            return {"uploadUrl": existing["uploadUrl"], "chunkBytes": CHUNK_BYTES, "expiresAt": iso(existing["expires"])}
-        failure("UPLOAD_EXPIRED", "업로드 세션이 만료됐습니다. 새로 업로드해 주세요.", 409)
-    expires = time.time() + 86400
-    token = secrets.token_urlsafe(32)
-    if isinstance(store, LocalStore):
-        url = f"{local_base()}/resumable/{body['uploadId']}/{token}"
-    else:
-        blob = store.bucket.blob(body["objectKey"])
-        url = blob.create_resumable_upload_session(content_type=body["contentType"], size=body["size"], origin=body["origin"], if_generation_match=0, timeout=30)
-        if not url.startswith("https://storage.googleapis.com/"):
-            raise ValueError("Unexpected Google upload session")
-    record = {**body, "expires": expires, "uploadUrl": url, "tokenHash": hashlib.sha256(token.encode()).hexdigest(), "offset": 0, "crc32": 0}
-    store.write_json(key, record, expected="0")
+    upload_id = body["uploadId"]
+    key = f"uploads/{upload_id}.json"
+    with upload_record_lock(store, upload_id):
+        existing, _ = store.read_json(key)
+        if existing:
+            if any(existing.get(name) != body[name] for name in UPLOAD_IDENTITY_FIELDS):
+                failure("SOURCE_CHANGED", "업로드 원본 정보가 변경됐습니다.", 409)
+            if existing["expires"] > time.time():
+                return {"uploadUrl": existing["uploadUrl"], "chunkBytes": CHUNK_BYTES, "expiresAt": iso(existing["expires"])}
+            failure("UPLOAD_EXPIRED", "업로드 세션이 만료됐습니다. 새로 업로드해 주세요.", 409)
+        expires = time.time() + 86400
+        token = secrets.token_urlsafe(32)
+        if isinstance(store, LocalStore):
+            url = f"{local_base()}/resumable/{upload_id}/{token}"
+        else:
+            blob = store.bucket.blob(body["objectKey"])
+            url = blob.create_resumable_upload_session(content_type=body["contentType"], size=body["size"], origin=body["origin"], if_generation_match=0, timeout=30)
+            if not url.startswith("https://storage.googleapis.com/"):
+                raise ValueError("Unexpected Google upload session")
+        record = {**body, "expires": expires, "uploadUrl": url, "tokenHash": hashlib.sha256(token.encode()).hexdigest(), "offset": 0, "crc32": 0}
+        store.write_json(key, record, expected="0")
     return {"uploadUrl": url, "chunkBytes": CHUNK_BYTES, "expiresAt": iso(expires)}
 
 
 def complete_upload(store, body):
-    record, version = store.read_json(f"uploads/{body['uploadId']}.json")
-    if not record or any(record.get(name) != body[name] for name in ("ownerId", "projectId", "size", "filename", "objectKey")):
-        failure("UPLOAD_NOT_FOUND", "업로드 원본을 찾을 수 없습니다.", 404)
-    if record.get("source"):
-        return record["source"]
+    upload_id = body["uploadId"]
+    key = f"uploads/{upload_id}.json"
+    with upload_record_lock(store, upload_id):
+        record, version = store.read_json(key)
+        if not record or any(record.get(name) != body[name] for name in UPLOAD_IDENTITY_FIELDS):
+            failure("UPLOAD_NOT_FOUND", "업로드 원본을 찾을 수 없습니다.", 404)
+        if record.get("source"):
+            return record["source"]
     if isinstance(store, LocalStore):
         path = store.path(body["objectKey"])
         if record["offset"] != body["size"] or not path.is_file() or path.stat().st_size != body["size"]:
@@ -177,7 +184,8 @@ def complete_upload(store, body):
         if blob.size != body["size"]:
             failure("UPLOAD_INCOMPLETE", "원본 크기가 등록 정보와 다릅니다.", 409)
         generation, checksum = str(blob.generation), blob.crc32c
-    source = {"uploadId": body["uploadId"], "filename": body["filename"], "size": body["size"], "objectKey": body["objectKey"], "generation": generation, "checksum": checksum}
+    source = {"uploadId": upload_id, "filename": body["filename"], "size": body["size"],
+              "objectKey": body["objectKey"], "generation": generation, "checksum": checksum}
     from full_tracking_engine_media import probe_full_source
     with store.source_url(source) as (url, _):
         media = probe_full_source(url)
@@ -185,8 +193,28 @@ def complete_upload(store, body):
     Source.model_validate(source)
     job_functions().validate_source(source)
     record["source"] = source
-    store.write_json(f"uploads/{body['uploadId']}.json", record, expected=version)
+    with upload_record_lock(store, upload_id):
+        store.write_json(key, record, expected=version)
     return source
+
+
+def local_playback(store, source):
+    upload_id = source["uploadId"]
+    key = f"uploads/{upload_id}.json"
+    with upload_record_lock(store, upload_id):
+        record, version = store.read_json(key)
+        if not record or record.get("source") != source:
+            failure("SOURCE_NOT_FOUND", "원본 재생 세션을 다시 연결해 주세요.", 404)
+        # A completed source outlives its upload session. Refresh its capability
+        # on authenticated playback and reuse the renewal for nearby requests.
+        target_expiry = time.time() + PLAYBACK_SECONDS
+        reuse_from = target_expiry - LOCAL_PLAYBACK_REUSE_SECONDS
+        if not reuse_from <= record["expires"] <= target_expiry:
+            record["expires"] = target_expiry
+            store.write_json(key, record, expected=version)
+    token = record["uploadUrl"].rsplit("/", 1)[1]
+    url = f"{local_base()}/tracking-media/{upload_id}/{token}"
+    return {"url": url, "expiresAt": iso(record["expires"])}
 
 
 def job_functions():
@@ -371,18 +399,8 @@ def create_full_tracking_router():
             checked_source(source)
             store = configured_store()
             if isinstance(store, LocalStore):
-                record, version = store.read_json(f"uploads/{source['uploadId']}.json")
-                if not record or record.get("source") != source:
-                    failure("SOURCE_NOT_FOUND", "원본 재생 세션을 다시 연결해 주세요.", 404)
-                # A completed local source outlives the upload session. Only an
-                # authenticated private playback request renews this capability.
-                record["expires"] = time.time() + 43200
-                store.write_json(f"uploads/{source['uploadId']}.json", record, expected=version)
-                token = record["uploadUrl"].rsplit("/", 1)[1]
-                url = f"{local_base()}/tracking-media/{source['uploadId']}/{token}"
-            else:
-                url = store.playback(source)
-            return {"url": url, "expiresAt": iso(time.time() + 43200)}
+                return local_playback(store, source)
+            return {"url": store.playback(source), "expiresAt": iso(time.time() + PLAYBACK_SECONDS)}
         except Exception as error:
             return public_error(error)
 
@@ -390,10 +408,20 @@ def create_full_tracking_router():
     def purge(value: PurgeInput):
         try:
             store = configured_store()
-            keys = purge_keys(value)
-            for key in keys:
-                store.delete(key)
-            return {"deleted": len(keys)}
+            # Shared caches such as source-events/ may serve other projects.
+            deleted = 0
+            for prefix in ("originals", "information"):
+                store.delete(f"{prefix}/{value.ownerId}/{value.projectId}")
+                deleted += 1
+            for upload_id in value.uploadIds:
+                with upload_record_lock(store, upload_id):
+                    store.delete(f"uploads/{upload_id}.json")
+                deleted += 1
+            for kind, prefix in JOB_PREFIXES.items():
+                for job_id in getattr(value.jobs, kind):
+                    store.delete(f"{prefix}/{job_id}")
+                    deleted += 1
+            return {"deleted": deleted}
         except Exception as error:
             return public_error(error)
 
@@ -462,60 +490,45 @@ def create_full_tracking_router():
     # Local development storage emulates the GCS resumable wire protocol. These
     # are capability URLs, not app APIs; each binds one upload/size/origin/expiry.
     @router.options("/resumable/{upload_id}/{token}")
-    async def upload_options(upload_id: UUID, token: str, request: Request):
-        store, record, _ = local_upload(upload_id, token)
+    def upload_options(upload_id: UUID, token: str, request: Request):
+        _, record = local_upload(upload_id, token)
         return Response(headers=cors_headers(record, request))
 
     @router.put("/resumable/{upload_id}/{token}")
     async def upload_part(upload_id: UUID, token: str, request: Request):
-        store, record, _ = local_upload(upload_id, token)
+        store, record = await run_in_threadpool(local_upload, upload_id, token)
         headers = cors_headers(record, request)
         specification = request.headers.get("content-range", "")
         size = record["size"]
         if specification == f"bytes */{size}":
-            headers.update(offset_headers(record["offset"]))
-            return Response(status_code=200 if record["offset"] == size else 308, headers=headers)
+            return upload_progress_response(record, headers)
         match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", specification)
         if not match:
             failure("UPLOAD_RANGE_INVALID", "업로드 구간이 올바르지 않습니다.", 422)
         begin, end, total = map(int, match.groups())
-        if total != size or not 0 <= begin <= end < size or end - begin + 1 > CHUNK_BYTES or end + 1 < size and (end - begin + 1) % (256 * 1024):
+        chunk_size = end - begin + 1
+        if (
+            total != size
+            or not 0 <= begin <= end < size
+            or chunk_size > CHUNK_BYTES
+            or (end + 1 < size and chunk_size % (256 * 1024))
+        ):
             failure("UPLOAD_RANGE_INVALID", "업로드 구간이 올바르지 않습니다.", 422)
         announced = request.headers.get("content-length")
-        if announced and (not announced.isdecimal() or int(announced) != end - begin + 1):
+        if announced and (not announced.isdecimal() or int(announced) != chunk_size):
             failure("UPLOAD_RANGE_INVALID", "업로드 크기가 구간과 다릅니다.", 422)
         data = bytearray()
         async for block in request.stream():
             data.extend(block)
-            if len(data) > end - begin + 1:
+            if len(data) > chunk_size:
                 failure("UPLOAD_TOO_LARGE", "업로드 조각 크기를 초과했습니다.", 413)
-        if len(data) != end - begin + 1:
+        if len(data) != chunk_size:
             failure("UPLOAD_INCOMPLETE", "업로드 조각이 완전하지 않습니다.", 422)
-        with file_lock(store.root / f".upload-{upload_id}.lock"):
-            record, version = store.read_json(f"uploads/{upload_id}.json")
-            if record.get("source") or record["offset"] != begin:
-                return Response(status_code=409, headers={**headers, **offset_headers(record["offset"])})
-            path = store.path(record["objectKey"])
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("r+b" if path.exists() else "w+b") as output:
-                output.seek(0, 2)
-                if output.tell() < begin:
-                    failure("UPLOAD_INCOMPLETE", "업로드 파일 위치를 다시 확인해 주세요.", 409)
-                # Only metadata-committed bytes are durable upload progress.
-                # Discard a tail left by an interrupted write, then retry it.
-                output.truncate(begin)
-                output.seek(begin)
-                output.write(data)
-                output.flush()
-                os.fsync(output.fileno())
-            record["offset"] = end + 1
-            record["crc32"] = zlib.crc32(data, record["crc32"])
-            store.write_json(f"uploads/{upload_id}.json", record, expected=version)
-        return Response(status_code=200 if end + 1 == size else 308, headers={**headers, **offset_headers(end + 1)})
+        return await run_in_threadpool(commit_local_upload_part, store, upload_id, begin, data, headers)
 
     @router.get("/tracking-media/{upload_id}/{token}")
-    async def local_media(upload_id: UUID, token: str, request: Request):
-        store, record, _ = local_upload(upload_id, token)
+    def local_media(upload_id: UUID, token: str, request: Request):
+        store, record = local_upload(upload_id, token)
         source = record.get("source")
         if not source:
             failure("SOURCE_NOT_FOUND", "원본 업로드를 완료해 주세요.", 404)
@@ -532,10 +545,50 @@ def local_upload(upload_id, token):
     store = configured_store()
     if not isinstance(store, LocalStore) or len(token) > 100:
         failure("NOT_FOUND", "업로드 세션을 찾을 수 없습니다.", 404)
-    record, version = store.read_json(f"uploads/{upload_id}.json")
-    if not record or record["expires"] <= time.time() or not secrets.compare_digest(record["tokenHash"], hashlib.sha256(token.encode()).hexdigest()):
+    key = f"uploads/{upload_id}.json"
+    record = None
+    try:
+        if store.path(key).is_file():
+            with upload_record_lock(store, upload_id):
+                record, _ = store.read_json(key)
+    except (Conflict, OSError) as error:
+        public_error(error)
+    if (
+        not record
+        or record["expires"] <= time.time()
+        or not secrets.compare_digest(record["tokenHash"], hashlib.sha256(token.encode()).hexdigest())
+    ):
         failure("UPLOAD_EXPIRED", "업로드 세션을 찾을 수 없거나 만료됐습니다.", 404)
-    return store, record, version
+    return store, record
+
+
+def commit_local_upload_part(store, upload_id, begin, data, headers):
+    key = f"uploads/{upload_id}.json"
+    try:
+        with upload_record_lock(store, upload_id):
+            record, version = store.read_json(key)
+            if not record:
+                failure("UPLOAD_EXPIRED", "업로드 세션을 찾을 수 없거나 만료됐습니다.", 404)
+            if record.get("source") or record["offset"] != begin:
+                return upload_progress_response(record, headers, status=409)
+            path = store.path(record["objectKey"])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("r+b" if path.exists() else "w+b") as output:
+                if output.seek(0, os.SEEK_END) < begin:
+                    failure("UPLOAD_INCOMPLETE", "업로드 파일 위치를 다시 확인해 주세요.", 409)
+                # Only metadata-committed bytes are durable upload progress.
+                # Discard a tail left by an interrupted write, then retry it.
+                output.truncate(begin)
+                output.seek(begin)
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            record["offset"] = begin + len(data)
+            record["crc32"] = zlib.crc32(data, record["crc32"])
+            store.write_json(key, record, expected=version)
+    except (Conflict, OSError) as error:
+        public_error(error)
+    return upload_progress_response(record, headers)
 
 
 def cors_headers(record, request):
@@ -546,5 +599,10 @@ def cors_headers(record, request):
             "Access-Control-Allow-Headers": "content-type,content-range", "Access-Control-Expose-Headers": "Range,Content-Range", "Vary": "Origin"}
 
 
-def offset_headers(offset):
-    return {"Range": f"bytes=0-{offset - 1}"} if offset else {}
+def upload_progress_response(record, headers, *, status=None):
+    offset = record["offset"]
+    if status is None:
+        status = 200 if offset == record["size"] else 308
+    if offset:
+        headers = {**headers, "Range": f"bytes=0-{offset - 1}"}
+    return Response(status_code=status, headers=headers)
