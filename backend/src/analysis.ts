@@ -95,6 +95,12 @@ async function responseJson(response: globalThis.Response, maximumBytes = MAX_RE
       UNSUPPORTED_TIMELINE: [422, '원본의 영상·음성 시간 정보를 지원하지 않습니다.'],
       INVALID_SOURCE: [422, '지원되는 MP4 또는 MOV 원본을 선택해 주세요.'],
       UPLOAD_ORIGIN_INVALID: [422, '원본 업로드 출처 설정을 확인해 주세요.'],
+      PURPOSE_PROVIDER_BUSY: [503, 'AI 모델 사용량이 많아 목적 제안을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.'],
+      PURPOSE_PROVIDER_FAILED: [502, 'AI 목적 제안 요청이 실패했습니다. 잠시 후 다시 시도해 주세요.'],
+      PURPOSE_PROVIDER_TIMEOUT: [504, 'AI 목적 제안 응답 시간이 초과됐습니다. 잠시 후 다시 시도해 주세요.'],
+      PURPOSE_RESPONSE_INVALID: [502, 'AI 목적 제안 결과 형식이 올바르지 않습니다. 다시 시도해 주세요.'],
+      PURPOSE_BUSY: [503, '다른 목적 제안을 만드는 중입니다. 잠시 후 다시 시도해 주세요.'],
+      PURPOSE_REFRESH_LIMIT: [429, '오늘은 이 영상의 목적 제안을 더 받을 수 없습니다. 내일 다시 시도해 주세요.'],
     };
     const known = detailCode ? providerFailures[detailCode] : undefined;
     if (known && response.status === known[0]) throw new HttpError(known[0], detailCode!, known[1], retryAfter);

@@ -23,6 +23,24 @@ const changed = () => new HttpError(409, 'SOURCE_CHANGED', '원본이 변경됐�
 const missing = () => new HttpError(404, 'NOT_FOUND', '프로젝트 또는 전사 작업을 찾지 못했습니다.');
 const busy = () => new HttpError(409, 'TRANSCRIPTION_IN_PROGRESS', '실행 중인 전사를 중단한 뒤 원본을 변경해 주세요.');
 
+export function purposeSuggestionsResult(payload: Record<string, unknown>) {
+  const invalid = () => new HttpError(502, 'PURPOSE_RESPONSE_INVALID', '목적 제안 결과 형식을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+  const list = payload.suggestions, reason = payload.reason ?? null, left = payload.refreshesLeft;
+  if (!Array.isArray(list) || (list.length !== 0 && list.length !== 3)) throw invalid();
+  if (reason !== null && reason !== 'LOW_SPEECH') throw invalid();
+  if ((reason === 'LOW_SPEECH') !== (list.length === 0)) throw invalid();
+  if (typeof payload.generatedAt !== 'string' || payload.generatedAt.length > 64) throw invalid();
+  if (typeof left !== 'number' || !Number.isInteger(left) || left < 0 || left > 3) throw invalid();
+  const suggestions = list.map((item) => {
+    const value = dictionary(item);
+    const label = typeof value.label === 'string' ? value.label.trim() : '', purpose = typeof value.purpose === 'string' ? value.purpose.trim() : '';
+    if (label.length < 2 || label.length > 30 || purpose.length < 10 || purpose.length > 200) throw invalid();
+    return { label, purpose };
+  });
+  if (new Set(suggestions.map((item) => item.purpose)).size !== suggestions.length) throw invalid();
+  return { suggestions, reason, generatedAt: payload.generatedAt, refreshesLeft: left };
+}
+
 export function mountFullTranscription(app: Express, db: Database, security: ReturnType<typeof createSecurity>, options: { analysis?: AnalysisOptions; origin: string }) {
   const router = express.Router({ mergeParams: true });
   const context = (req: Request) => {
@@ -244,6 +262,33 @@ export function mountFullTranscription(app: Express, db: Database, security: Ret
     recheck(req, ctx, row);
     assertExpected(latest(ctx));
     res.json(contextResult(value, start, end, duration));
+  });
+  // 전사를 바탕으로 이 영상에 맞는 제작 목적 3개를 제안받는다. 결과는 AI 저장소에 캐시된다.
+  router.post('/purpose-suggestions', (req, _res, next) => {
+    const ctx = context(req); if (!latest(ctx)) throw new HttpError(409, 'TRANSCRIPT_REQUIRED', '현재 원본의 전체 전사를 먼저 생성해 주세요.');
+    security.verifyMutation(req); configured(); if (!req.is('application/json')) throw new HttpError(415, 'JSON_REQUIRED', 'JSON 요청이 필요합니다.'); next();
+  }, express.json({ limit: '1kb' }), async (req, res) => {
+    const ctx = context(req), row = bound(ctx, latest(ctx)!.id);
+    const input = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
+    const assertExpected = (value: JobRow | undefined, allowUnobserved = false) => {
+      const storedSha = value ? cachedJob(value).sourceSha256 : null;
+      if (!value || input.expectedJobId !== value.id || typeof input.expectedSourceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(input.expectedSourceSha256)
+        || storedSha !== input.expectedSourceSha256 && !(allowUnobserved && storedSha === null)) {
+        throw new HttpError(409, 'TRANSCRIPT_CHANGED', '화면의 전사와 현재 전사가 다릅니다. 전사를 다시 불러온 뒤 목적 제안을 받아 주세요.');
+      }
+    };
+    if (input.refresh !== undefined && typeof input.refresh !== 'boolean') throw new HttpError(400, 'INVALID_REQUEST', '다시 제안 여부(refresh)는 true 또는 false여야 합니다.');
+    assertExpected(row, true);
+    const job = await refresh(req, ctx, row);
+    if (job.state !== 'completed') throw new HttpError(409, 'TRANSCRIPT_NOT_READY', '현재 원본의 전체 전사가 완료된 뒤 목적 제안을 받을 수 있습니다.');
+    assertExpected(latest(ctx));
+    // 자동 요청은 AI 서버에 저장된 제안을 다시 읽을 뿐이라 횟수 제한에 넣지 않는다.
+    // Gemini를 새로 부르는 "다른 제안 받기"만 제한한다(AI 서버도 영상당 하루 3번으로 막는다).
+    if (input.refresh === true) security.rate(req, 'purposes:' + ctx.ownerId);
+    const value = await provider('purposes', { jobId: row.id, refresh: input.refresh === true }, 32 * 1024, 120000);
+    recheck(req, ctx, row);
+    assertExpected(latest(ctx));
+    res.json(purposeSuggestionsResult(value));
   });
   app.use('/api/transcripts/projects/:id', router);
   return {

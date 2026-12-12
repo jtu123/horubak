@@ -7,6 +7,9 @@ import { openDatabase } from '../src/database.js';
 import { createApp } from '../src/server.js';
 import { revision } from '../src/analysis.js';
 import { transcriptionJob, transcriptionWindow } from '../src/full-transcription-contract.js';
+import { purposeSuggestionsResult } from '../src/full-transcription.js';
+
+let purposeReply: Record<string, unknown> | undefined;
 
 const origin = 'http://127.0.0.1:5173';
 const token = 'test-provider-' + 'a'.repeat(40);
@@ -64,7 +67,11 @@ async function fixture(t: TestContext, duration = 36000, size = 4 * 1024 ** 3) {
           startSeconds: start + index * .5, endSeconds: start + index * .5 + .4, text: '가'.repeat(140) }))
           : [{ segmentIndex: start / 300, startSeconds: start + .1, endSeconds: Math.min(end, start + 2), text: '한국어 전사' }] } };
       if (mutateWindow) value = mutateWindow(value);
-    } else if (action === 'context') value = { status: 'keep', reason: '맥락이 유지됩니다.', originalStartSeconds: input.start, originalEndSeconds: input.end, suggestion: null };
+    } else if (action === 'purposes') value = purposeReply ?? { suggestions: [
+      { label: '핵심 개념', purpose: '2차 미분의 정의와 그래프 예시를 설명하는 장면' },
+      { label: '예제 풀이', purpose: '변곡점을 찾는 예제를 처음부터 끝까지 푸는 장면' },
+      { label: '비유', purpose: '미분을 속도에 비유해 설명하는 장면' }], reason: null, generatedAt: '2026-12-13T00:00:00Z', refreshesLeft: 3 };
+    else if (action === 'context') value = { status: 'keep', reason: '맥락이 유지됩니다.', originalStartSeconds: input.start, originalEndSeconds: input.end, suggestion: null };
     else if (req.url === '/api/full-tracking/uploads/init') value = { uploadUrl: providerOrigin + '/resumable/test', chunkBytes: 8 * 1024 * 1024, expiresAt: new Date(Date.now() + 600000).toISOString() };
     else { res.writeHead(500).end(); return; }
     await after?.(action, input);
@@ -324,4 +331,37 @@ test('취소 완료 작업 조회는 cancel을 재전송하지 않으며 지연�
   f.before();
   assert.equal((await f.request(`/jobs/${job.id}/resume`, 'POST', {})).status, 202);
   assert.equal(f.jobs.get(job.id).state, 'running');
+});
+
+test('목적 제안은 완료된 전사 job과 SHA를 고정해 AI 제안을 그대로 돌려준다', async t => {
+  const f = await fixture(t); const { job } = await (await f.request('/jobs', 'POST', {})).json();
+  const pin = { expectedJobId: job.id, expectedSourceSha256: 'a'.repeat(64) };
+  const notReady = await f.request('/purpose-suggestions', 'POST', pin); assert.equal(notReady.status, 409); assert.equal((await notReady.json()).code, 'TRANSCRIPT_NOT_READY');
+  f.complete(job.id);
+  assert.equal((await f.request('/purpose-suggestions', 'POST', {})).status, 409, '화면의 전사 정보 없이 요청하면 거부');
+  assert.equal((await f.request('/purpose-suggestions', 'POST', { ...pin, refresh: 'yes' })).status, 400);
+  const response = await f.request('/purpose-suggestions', 'POST', { ...pin, refresh: true }); assert.equal(response.status, 200);
+  const body = await response.json(); assert.equal(body.suggestions.length, 3); assert.equal(body.refreshesLeft, 3); assert.equal(body.reason, null);
+  assert.deepEqual(f.calls.find(item => item.action === 'purposes')!.input, { jobId: job.id, refresh: true });
+  f.after(action => { if (action === 'purposes') f.replaceSource(); });
+  assert.equal((await f.request('/purpose-suggestions', 'POST', pin)).status, 409, '요청 중 원본이 바뀌면 결과를 버림');
+});
+
+test('목적 제안 응답은 형식이 맞지 않으면 502로 거부한다', () => {
+  const ok = { suggestions: [1, 2, 3].map(i => ({ label: '제안' + i, purpose: '이 영상의 장면 번호 ' + i + ' 을 담는 목적' })), reason: null, generatedAt: 'x', refreshesLeft: 2 };
+  assert.equal(purposeSuggestionsResult(ok).suggestions.length, 3);
+  assert.deepEqual(purposeSuggestionsResult({ suggestions: [], reason: 'LOW_SPEECH', generatedAt: 'x', refreshesLeft: 0 }).suggestions, []);
+  for (const bad of [{ ...ok, suggestions: ok.suggestions.slice(0, 2) }, { ...ok, reason: 'OTHER' }, { ...ok, reason: 'LOW_SPEECH' },
+    { ...ok, refreshesLeft: 4 }, { ...ok, refreshesLeft: 1.5 }, { ...ok, generatedAt: 1 },
+    { ...ok, suggestions: [ok.suggestions[0], ok.suggestions[0], ok.suggestions[1]] },
+    { ...ok, suggestions: [{ label: '가', purpose: '너무 짧은 라벨을 가진 제안 문장' }, ok.suggestions[1], ok.suggestions[2]] },
+    { ...ok, suggestions: [{ label: '짧음', purpose: '짧다' }, ok.suggestions[1], ok.suggestions[2]] }]) {
+    assert.throws(() => purposeSuggestionsResult(bad as Record<string, unknown>), { code: 'PURPOSE_RESPONSE_INVALID' });
+  }
+});
+
+test('저장된 목적 제안을 다시 읽는 자동 요청은 횟수 제한에 걸리지 않는다', async t => {
+  const f = await fixture(t); const { job } = await (await f.request('/jobs', 'POST', {})).json(); f.complete(job.id);
+  const pin = { expectedJobId: job.id, expectedSourceSha256: 'a'.repeat(64) };
+  for (let index = 0; index < 15; index += 1) assert.equal((await f.request('/purpose-suggestions', 'POST', pin)).status, 200);
 });

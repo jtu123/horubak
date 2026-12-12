@@ -8,6 +8,7 @@
 !auto_crop_render.py
 !media_render_*.py
 !highlight.py
+!purpose_suggestions.py
 !settings.py
 !subtitles.py
 !stt_worker.py

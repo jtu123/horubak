@@ -142,6 +142,10 @@ def public_error(error):
     failure('FULL_TRANSCRIPTION_STORAGE_FAILED','전체 전사 저장소 또는 작업 서버에 연결하지 못했습니다.')
 
 
+class PurposeInput(JobInput):
+    refresh:bool=False
+
+
 class ContextInput(JobInput):
     start:float=Field(ge=0,le=36000,allow_inf_nan=False)
     end:float=Field(gt=0,le=36000,allow_inf_nan=False)
@@ -181,5 +185,10 @@ def create_full_stt_router():
     @router.post('/context')
     def context(value:ContextInput):
         try: return context_result(configured_store(),str(value.jobId),value.start,value.end)
+        except Exception as error: return public_error(error)
+    @router.post('/purposes')
+    def purposes(value:PurposeInput):
+        from purpose_suggestions import purpose_suggestions
+        try: return purpose_suggestions(configured_store(),str(value.jobId),value.refresh)
         except Exception as error: return public_error(error)
     return router
