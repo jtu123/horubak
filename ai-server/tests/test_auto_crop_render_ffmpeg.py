@@ -47,7 +47,7 @@ def pixels(ffmpeg, output, seconds, size='180:320'):
 
 def indexed_pixels(ffmpeg, output, index, size='180:320'):
     return native([ffmpeg, '-v', 'error', '-i', str(output), '-vf', f"select='eq(n,{index})',scale={size}",
-                   '-vsync', '0', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+                   '-fps_mode', 'passthrough', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
 
 
 def red_center(data, width=180):

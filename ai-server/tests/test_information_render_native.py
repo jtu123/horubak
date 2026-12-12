@@ -16,7 +16,8 @@ from test_media_render import payload
 
 @pytest.mark.parametrize('size',[(180,320),(1080,1920)])
 def test_actual_two_scene_information_output(tmp_path,monkeypatch,size):
-    ffmpeg=os.environ['TEST_FFMPEG_BINARY'];ffprobe=os.environ['TEST_FFPROBE_BINARY']
+    ffmpeg=os.getenv('TEST_FFMPEG_BINARY');ffprobe=os.getenv('TEST_FFPROBE_BINARY')
+    if not ffmpeg or not ffprobe: pytest.skip('Set TEST_FFMPEG_BINARY and TEST_FFPROBE_BINARY for actual local output verification')
     store=LocalStore(tmp_path/'store');body=payload();source=store.path(body['source']['objectKey']);source.parent.mkdir(parents=True)
     frames=[]
     for name,color,x in [('first',(0,0,255),20),('second',(0,255,0),60)]:
@@ -92,7 +93,8 @@ def test_many_information_cells_use_session_graph_file_and_cleanup(tmp_path, mon
     calls=[]
     def capture(args):
         assert '-filter_complex' not in args
-        name=args[args.index('-filter_complex_script')+1]
+        option=next(item for item in ('-/filter_complex','-filter_complex_script') if item in args)
+        name=args[args.index(option)+1]
         assert Path(name).name==name
         graph=(directory/name).read_text(encoding='utf-8')
         assert len(graph)>32767 and '[information_output]' in graph

@@ -16,7 +16,7 @@ def scene_cuts(url, start, end, heartbeat=lambda: None):
     command=[os.getenv('FFMPEG_BINARY','ffmpeg'),'-nostdin','-nostats','-v','info','-max_alloc','67108864',
              '-threads','1','-protocol_whitelist','http,tcp','-f','mov','-enable_drefs','0','-use_absolute_path','0',
              '-ss',native_time(start),'-t',native_time(end-start),'-i',url,'-map','0:v:0','-an','-sn','-dn',
-             '-vf',f"trim=duration={native_time(end-start)},select='gt(scene,0.3)',showinfo",'-vsync','0','-frames:v','121','-threads','1','-f','null','-']
+             '-vf',f"trim=duration={native_time(end-start)},select='gt(scene,0.3)',showinfo",'-fps_mode','passthrough','-frames:v','121','-threads','1','-f','null','-']
     try:
         process=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,**process_options())
     except OSError as error:

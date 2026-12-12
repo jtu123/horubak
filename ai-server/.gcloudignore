@@ -23,6 +23,7 @@
 !full_stt*.py
 !media_time.py
 !recommendation*.py
+!information*.py
 !LICENSE-NANODET.txt
 !NOTICE-NANODET.txt
 !.dockerignore

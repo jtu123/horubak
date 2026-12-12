@@ -1,6 +1,7 @@
 """Bounded, non-model MP4 export of one immutable, user-owned original."""
 import asyncio
 from decimal import Decimal
+import functools
 import json
 import logging
 import math
@@ -54,6 +55,24 @@ def fail(code):
     status, message = MESSAGES[code]
     raise HTTPException(status, {"code": code, "message": message},
                         headers={"Retry-After": "5"} if code == "MEDIA_RENDER_BUSY" else None)
+
+
+@functools.lru_cache(maxsize=8)
+def _ffmpeg_major(binary):
+    """FFmpeg 7 added -/filter_complex <file>; FFmpeg 8 removed -filter_complex_script."""
+    try:
+        output = subprocess.run([binary, "-hide_banner", "-version"], capture_output=True, text=True,
+                                timeout=10, **process_options()).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.match(r"ffmpeg version n?(\d+)\.", output)
+    # Unnumbered git builds ("N-...") are newer than any release without the file syntax.
+    return int(match.group(1)) if match else (99 if output.startswith("ffmpeg version") else None)
+
+
+def filter_graph_file_option(binary, graph_name):
+    major = _ffmpeg_major(binary)
+    return ["-/filter_complex", graph_name] if major is not None and major >= 7 else ["-filter_complex_script", graph_name]
 
 
 class Input(BaseModel):
@@ -465,7 +484,7 @@ class RenderSession:
             # This server-generated file stays in the session's cleaned directory.
             graph_name = f"information-{index:03}.ffgraph"
             (self.directory / graph_name).write_text(layout_graph(edit, width, height) + ";[information_video]" + filters + "[information_output]", encoding="utf-8")
-            arguments += ["-filter_complex_threads", "1", "-filter_complex_script", graph_name]
+            arguments += ["-filter_complex_threads", "1", *filter_graph_file_option(arguments[0], graph_name)]
         elif crop_plan is not None:
             arguments += ["-filter_complex_threads", "1", "-filter_complex", filters,
                           "-r", "30", "-fps_mode", "cfr", "-af", "atrim=start=0,aresample=async=1:first_pts=0"]

@@ -7,13 +7,15 @@ from uuid import uuid4
 
 import cv2
 import numpy as np
+import pytest
 
 import information_job as jobs
 from full_tracking_store import LocalStore
 
 
 def test_actual_local_source_is_analyzed_through_all_three_windows(tmp_path,monkeypatch):
-    ffmpeg=os.environ['TEST_FFMPEG_BINARY'];ffprobe=os.environ['TEST_FFPROBE_BINARY']
+    ffmpeg=os.getenv('TEST_FFMPEG_BINARY');ffprobe=os.getenv('TEST_FFPROBE_BINARY')
+    if not ffmpeg or not ffprobe: pytest.skip('Set TEST_FFMPEG_BINARY and TEST_FFPROBE_BINARY for actual local output verification')
     monkeypatch.setenv('FFMPEG_BINARY',ffmpeg);monkeypatch.setenv('FFPROBE_BINARY',ffprobe)
     store=LocalStore(tmp_path/'store');owner,project,upload,identity=map(str,(uuid4(),uuid4(),uuid4(),uuid4()))
     source={'uploadId':upload,'filename':'generated-material-125.5s.mp4','size':1,'duration':125.5,'width':640,'height':360,
