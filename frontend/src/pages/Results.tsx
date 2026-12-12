@@ -8,6 +8,7 @@ import { VideoPreview } from '../components/VideoPreview';
 import { AutoCropStatus } from '../components/AutoCropControls';
 import { useInformationAnalysis } from '../services/information';
 import { projectHistoryApi } from '../services/project-history';
+import { RenderJobList } from '../components/RenderJobList';
 import { transcriptPreview } from '../transcript-words';
 import { useClipExports } from '../services/useClipExports';
 import { useProjectTranscript } from '../services/useProjectTranscript';
@@ -36,6 +37,8 @@ export function Results() {
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof projectHistoryApi.versions>>['versions']>([]);
   const [renderResults, setRenderResults] = useState<Awaited<ReturnType<typeof projectHistoryApi.results>>['results']>([]);
   const [historyBusy, setHistoryBusy] = useState(false);
+  const [historyTick, setHistoryTick] = useState(0);
+  const reloadResults = useCallback(() => setHistoryTick(value => value + 1), []);
   const [time, setTime] = useState(clip?.edit.start ?? 0);
   const [playing, setPlaying] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
@@ -59,7 +62,7 @@ export function Results() {
       if (!abort.signal.aborted) setRenderResults(value.results);
     }).catch(() => undefined);
     return () => abort.abort();
-  }, [historyKey, serverUser, renderedPreview]);
+  }, [historyKey, serverUser, renderedPreview, historyTick]);
   if (!project) return <div className="empty-state"><h1>프로젝트를 찾을 수 없어요</h1><Link className="btn primary" to="/projects">프로젝트 목록</Link></div>;
   if (!clip || !info) return <div className="v3-hub-empty"><Layers3 size={32} /><h1>확인할 클립이 없어요</h1><p>프로젝트에서 클립을 먼저 만들어주세요.</p><Link className="btn primary" to={'/projects/' + project.id}>프로젝트로<ArrowRight size={15} /></Link></div>;
   const edit = clip.edit;
@@ -105,7 +108,10 @@ export function Results() {
             catch (error) { if (currentHistory.current === expectedHistory) notify('버전 복원 실패', error instanceof Error ? error.message : '버전을 복원하지 못했어요.', 'error'); }
             finally { if (currentHistory.current === expectedHistory) setHistoryBusy(false); }
           }}>복원</button></div>)}</div>}
-          {<><div className="control-title"><h3>렌더링 결과 이력</h3></div>
+          {<><div className="control-title"><h3>진행 중인 출력</h3></div>
+          <RenderJobList projectId={project.id} enabled={serverUser && !!renderConfig.config?.renderJobVersion} onSettled={reloadResults}
+            empty={<p className="v3-tool-footnote">진행 중인 출력이 없습니다.</p>} />
+          <div className="control-title"><h3>렌더링 결과 이력</h3></div>
           {renderResults.length === 0 ? <p className="v3-tool-footnote">아직 생성된 결과가 없습니다.</p> : <div className="history-list">{renderResults.map(result => <div className="history-row" key={result.id}><span>{new Date(result.createdAt).toLocaleString('ko-KR')} · {result.displayName} · {result.status === 'completed' ? '완료' : '실패'}{result.status === 'failed' && result.errorMessage ? ` (${result.errorMessage})` : ''}</span>{result.downloadUrl ? <a className="text-link" href={result.downloadUrl}>다운로드</a> : result.status === 'completed' && <small className="v3-tool-footnote">파일 미보관 · 다시 출력해 주세요</small>}</div>)}</div>}</>}
         </div>}
         {subtitleError && <div className="opus-transcript-error" role="alert"><p>{subtitleError}</p><button type="button" className="text-link" onClick={transcript.reload}>전사 다시 불러오기</button></div>}

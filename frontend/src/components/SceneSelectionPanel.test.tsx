@@ -18,7 +18,7 @@ const render = (props: Partial<Parameters<typeof SceneSelectionPanel>[0]> = {}) 
   project={project} source={source} pendingSave={false} saveError="" onChange={() => true} onClear={() => true} onEdit={() => {}} onExport={() => {}} {...props} />);
 const planButton = (html: string) => html.match(/<button[^>]*data-scene-export="plan"[^>]*>/)?.[0];
 const mp4Button = (html: string) => html.match(/<button[^>]*data-scene-export="mp4"[^>]*>/)?.[0];
-const assembly = { aspectRatio: '16:9' as const, setAspectRatio: () => {}, rendering: false, issue: null,
+const assembly = { aspectRatio: '16:9' as const, setAspectRatio: () => {}, rendering: false, issue: null, progress: '', background: false,
   render: async () => {}, cancel: () => {} };
 
 describe('source-bound scene selection panel', () => {

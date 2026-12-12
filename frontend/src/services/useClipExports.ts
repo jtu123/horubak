@@ -13,7 +13,7 @@ import { sourceUploadKey } from './source-upload';
 import { recommendationSourceIssue } from '../recommendation-model';
 import type { ProjectTranscriptState } from './useProjectTranscript';
 import { MP4_RENDER_ENABLED } from './api';
-import { renderEditIssue, renderSubtitle, renderVideo, styledRender } from './media-render';
+import { renderEditIssue, renderJobMessage, renderSubtitle, renderVideo, styledRender, supportsRenderJobs, USER_CANCEL } from './media-render';
 import { sameRenderSnapshot, transcriptExpectation } from './useAssemblyRender';
 import type { AutoCropState } from './useAutoCrop';
 import type { useMediaConfig } from './useMediaConfig';
@@ -21,6 +21,8 @@ import type { useMediaConfig } from './useMediaConfig';
 export interface ClipExportStatus {
   state: 'idle' | 'rendering' | 'completed' | 'failed' | 'cancelled';
   message: string;
+  /** 백그라운드 출력의 인코딩 진행률(0~1). 없으면 진행 막대를 단계 표시 없이 보여준다. */
+  progress?: number;
 }
 const IDLE_EXPORT: ClipExportStatus = { state: 'idle', message: '' };
 
@@ -80,6 +82,7 @@ export function useClipExports(
     clip?.edit.subtitleVisible ? transcript.identity : null, clip?.edit.subtitleVisible ? clipTranscript.items : null]);
   const currentRender = useRef(renderKey); currentRender.current = renderKey;
   const renderAbort = useRef<AbortController | null>(null);
+  const backgroundRender = useRef(false);
   const [rendering, setRendering] = useState(false);
   const [rendered, setRendered] = useState<{ key: string; url: string }>();
   const previewKey = JSON.stringify([user?.id, project?.id, clip?.id, clip?.edit]);
@@ -91,8 +94,14 @@ export function useClipExports(
   useEffect(() => {
     if (renderAbort.current && !renderAbort.current.signal.aborted) {
       renderAbort.current.abort();
-      setStatus({ key: renderKey, value: { state: 'cancelled', message: '저장 내용이 바뀌어 MP4 출력을 중단했어요' } });
-      notify('저장 내용이 바뀌어 MP4 출력을 중단했어요', '저장 후 다시 시도해 주세요.');
+      if (backgroundRender.current) {
+        // 백그라운드 출력은 요청한 순간의 저장본으로 계속 진행된다. 이 화면의 진행 표시만 멈춘다.
+        setStatus({ key: renderKey, value: { state: 'cancelled', message: '편집이 바뀌어 진행 표시를 멈췄어요. 출력은 요청 시점 내용으로 계속돼요.' } });
+        notify('편집이 바뀌어 진행 표시를 멈췄어요', '출력은 계속되며, 결과 화면의 출력 기록에서 받을 수 있어요.');
+      } else {
+        setStatus({ key: renderKey, value: { state: 'cancelled', message: '저장 내용이 바뀌어 MP4 출력을 중단했어요' } });
+        notify('저장 내용이 바뀌어 MP4 출력을 중단했어요', '저장 후 다시 시도해 주세요.');
+      }
     }
   }, [renderKey]);
   useEffect(() => () => renderAbort.current?.abort(), []);
@@ -144,12 +153,13 @@ export function useClipExports(
       || (edit.subtitleVisible && edit.subtitleWordHighlight === true && !wordTimingAvailable ? '말하는 어절 강조는 현재 클립의 서버 어절 시간이 필요해요.' : null)
       || (config.mode === 'cloud' && !renderSource ? '서버에 보관된 원본을 확인해 주세요.' : null) || mp4Subtitles.issue;
   })();
-  const outputHint = rendering ? '영상 렌더링·다운로드 중…' : !MP4_RENDER_ENABLED || config?.enabled === false
+  const outputHint = rendering ? exportStatus.message || '영상 렌더링·다운로드 중…' : !MP4_RENDER_ENABLED || config?.enabled === false
     ? 'MP4 출력은 아직 연결되지 않았어요. 자막과 편집 정보는 내려받을 수 있어요.' : renderIssue || exportStatus.message || null;
   const renderMp4 = async () => {
     if (!project || !clip || !edit || renderIssue || rendering || renderAbort.current || !config) return;
     const expected = renderKey; const abort = new AbortController(); renderAbort.current = abort; setRendering(true);
-    setStatus({ key: expected, value: { state: 'rendering', message: '영상 렌더링·다운로드 중…' } });
+    const background = supportsRenderJobs(config); backgroundRender.current = background;
+    setStatus({ key: expected, value: { state: 'rendering', message: background ? '출력 작업을 만드는 중…' : '영상 렌더링·다운로드 중…' } });
     const storedClip = acknowledged ? getProjectClips(acknowledged.project).find(item => item.id === clip.id) : null;
     const savedRender = styledRender(edit) || config.mode === 'local';
     if (savedRender && (!acknowledged || acknowledged.ownerId !== user?.id || !storedClip)) {
@@ -161,7 +171,12 @@ export function useClipExports(
     const expectation = savedRender && acknowledged ? { workspaceVersion: acknowledged.version, transcript: transcriptExpectation(transcript.job),
       ...(edit.autoCrop ? { cropPlanFingerprint: automaticCrop.result?.fingerprint } : {}) } : undefined;
     try {
-      const blob = await renderVideo(project.id, config, snapshot, renderSource ? { ...renderSource } : null, mp4Subtitles.content, abort.signal, expectation);
+      const blob = await renderVideo(project.id, config, snapshot, renderSource ? { ...renderSource } : null, mp4Subtitles.content, abort.signal, expectation, job => {
+        if (abort.signal.aborted || currentRender.current !== expected) return;
+        const done = job.state === 'completed';
+        setStatus({ key: expected, value: { state: 'rendering', message: done ? '완성된 영상을 내려받는 중…' : renderJobMessage(job),
+          ...(job.state === 'running' && job.stage === 'encoding' ? { progress: job.progress } : {}) } });
+      });
       if (abort.signal.aborted || currentRender.current !== expected) return;
       if (savedRender && acknowledged && !sameRenderSnapshot(acknowledged, snapshotReader.current(project.id))) {
         setStatus({ key: expected, value: { state: 'failed', message: '저장 내용을 다시 확인해 주세요' } });
@@ -169,7 +184,7 @@ export function useClipExports(
       }
       const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = snapshot.title + '.mp4'; anchor.click();
       setRendered({ key: previewKey, url });
-      setStatus({ key: expected, value: { state: 'completed', message: 'MP4 영상을 만들고 내려받았어요' } });
+      setStatus({ key: expected, value: { state: 'completed', message: background ? 'MP4 영상을 만들고 내려받았어요. 결과 화면의 출력 기록에서도 다시 받을 수 있어요.' : 'MP4 영상을 만들고 내려받았어요' } });
       notify('MP4 영상을 만들고 내려받았어요');
     } catch (error) {
       if (!abort.signal.aborted && currentRender.current === expected) {
@@ -181,11 +196,19 @@ export function useClipExports(
   };
   const cancelRender = () => {
     if (!renderAbort.current || renderAbort.current.signal.aborted) return;
-    renderAbort.current.abort();
+    renderAbort.current.abort(USER_CANCEL);
     setStatus({ key: renderKey, value: { state: 'cancelled', message: 'MP4 출력을 취소했어요' } });
     notify('MP4 출력을 취소했어요', '편집 내용과 원본은 유지됩니다.');
   };
-  return { config, automaticCrop, renderedPreview, profile, info, renderSource, previewIssue, subtitleItems, hasTranscript, subtitles, subtitleError, subtitleLoading,
+  /** 진행 창을 닫는다: 서버 출력은 계속되고, 이 화면은 더 이상 기다리거나 자동으로 내려받지 않는다. */
+  const detachRender = () => {
+    if (!backgroundRender.current || !renderAbort.current || renderAbort.current.signal.aborted) return;
+    renderAbort.current.abort();
+    setStatus({ key: renderKey, value: IDLE_EXPORT });
+    notify('출력은 계속 진행돼요', '완료되면 결과 화면의 출력 기록에서 받을 수 있어요.');
+  };
+  const background = supportsRenderJobs(config);
+  return { config, automaticCrop, renderedPreview, background, detachRender, profile, info, renderSource, previewIssue, subtitleItems, hasTranscript, subtitles, subtitleError, subtitleLoading,
     wordTimingAvailable, storagePlace, storageError, renderIssue, outputHint, rendering, exportStatus, transcript,
     renderMp4, cancelRender, json, srt, downloadWordTiming };
 }

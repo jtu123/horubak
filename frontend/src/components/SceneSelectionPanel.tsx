@@ -97,8 +97,10 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
         onClick={() => void assembly?.render()}><Film size={15} />{assembly?.rendering ? '합본 MP4 출력 중…' : '합본 MP4 받기'}</button>
       {assembly?.rendering && <button type="button" className="btn secondary" onClick={assembly.cancel}>합본 출력 취소</button>}
     </div>
-    <p className="muted scene-selection-note" role="status">{assembly?.rendering ? '영상 생성과 전송이 끝나면 MP4를 내려받아요.' : assembly?.issue ?? (!assembly ? '합본 출력 서버 연결 준비 중' : '모든 장면에 적용 · 개별 편집값은 유지')}</p>
-    {assembly?.rendering && <p className="muted scene-selection-note">다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단합니다. 저장 후 다시 시도해 주세요.</p>}
+    <p className="muted scene-selection-note" role="status">{assembly?.rendering ? assembly.progress || '영상 생성과 전송이 끝나면 MP4를 내려받아요.' : assembly?.issue ?? (!assembly ? '합본 출력 서버 연결 준비 중' : '모든 장면에 적용 · 개별 편집값은 유지')}</p>
+    {assembly?.rendering && <p className="muted scene-selection-note">{assembly.background
+      ? '이 화면을 떠나도 출력은 계속되며, 결과 화면의 출력 기록에서 받을 수 있어요.'
+      : '다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단합니다. 저장 후 다시 시도해 주세요.'}</p>}
     <p className="muted scene-selection-note">계획 받기는 JSON 파일입니다. MP4는 위 합본 출력으로 받을 수 있어요.</p>
     {preview && <Modal title="선택 장면 살펴보기" onClose={() => { setPreviewId(null); setPlaying(false); }}>
       {issue ? <p className="field-error" role="alert">{issue}</p> : <VideoPreview project={project}

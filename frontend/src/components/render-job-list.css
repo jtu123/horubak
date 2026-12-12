@@ -1,0 +1,9 @@
+/* 진행 중인 MP4 출력 작업 목록 (결과 화면, 작업·출력 탭) */
+.render-job-list { display: grid; gap: 8px; margin: 6px 0 10px; }
+.render-job-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(80px, 140px) auto; align-items: center; gap: 10px; font-size: 13px; }
+.render-job-row > span { min-width: 0; overflow-wrap: anywhere; }
+.render-job-row progress { width: 100%; height: 8px; }
+@media (max-width: 560px) {
+  .render-job-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .render-job-row progress { grid-column: 1 / -1; grid-row: 2; }
+}

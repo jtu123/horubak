@@ -44,7 +44,7 @@ function ExportSession({ project, clip, time, transcript, renderConfig, automati
     setShowProgress(true);
     void output.renderMp4();
   };
-  const closeProgress = () => { setShowProgress(false); onClose(true); };
+  const closeProgress = () => { if (output.rendering && output.background) output.detachRender(); setShowProgress(false); onClose(true); };
   return <>
     <div ref={panel} id={panelId} className="editor-export-popover" role="dialog" aria-modal="false" aria-labelledby={titleId} hidden={!open}>
       <div className="editor-export-popover-heading"><h2 id={titleId}><Link to={'/projects/' + project.id + '/results?clip=' + encodeURIComponent(clip.id)} aria-label="내보내기 화면 열기">내보내기<ArrowUpRight size={13} /></Link></h2></div>
@@ -70,7 +70,7 @@ function ExportSession({ project, clip, time, transcript, renderConfig, automati
       {output.subtitleError && <p className="field-error" role="alert">{output.subtitleError}<button type="button" className="text-link" onClick={output.transcript.reload}>전사 다시 불러오기</button></p>}
     </div>
     <ExportProgressDialog open={progressOpen} status={output.exportStatus} preview={preview}
-      onClose={closeProgress} onCancel={() => { output.cancelRender(); setShowProgress(false); onClose(true); }}
+      onClose={closeProgress} onCancel={() => { output.cancelRender(); setShowProgress(false); onClose(true); }} background={output.background}
       returnFocusRef={trigger} resultPath={resultPath} />
   </>;
 }

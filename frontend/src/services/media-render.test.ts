@@ -67,3 +67,73 @@ it('keeps exact decimal 30/60 second clip endpoints renderable and refuses actua
   expect(renderEditIssue({ ...edit, start: 14.001, end: 44.00099999999999 })).toBeTruthy();
   expect(renderEditIssue({ ...edit, start: 14.001, end: 74.00100000000002 })).toBeTruthy();
 });
+
+describe('background render jobs', () => {
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
+  const job = (changes: Record<string, unknown>) => ({ id: 'job-1', kind: 'single', clipId: 'saved-clip', displayName: '제목.mp4', state: 'queued', stage: 'queued', progress: 0,
+    error: null, resultId: null, downloadUrl: null, createdAt: '', updatedAt: '', finishedAt: null, ...changes });
+  /** URL별 응답 순서를 정해 두는 가짜 서버. */
+  function server(statuses: Record<string, unknown>[]) {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, init });
+      if (url === '/api/auth/csrf') return json({ csrfToken: 'test' });
+      if (url === '/api/projects/project/render-jobs') return json({ job: job({}), reused: false }, 202);
+      if (url === '/api/projects/project/render-jobs/job-1') return json({ job: job(statuses.shift() ?? {}) });
+      if (url === '/api/projects/project/render-jobs/job-1/cancel') return json({ job: job({ state: 'cancelled', stage: 'cancelled' }) });
+      if (url === '/api/projects/project/render-results/result-1/download') return new Response('mp4', { headers: { 'content-type': 'video/mp4' } });
+      return json({ code: 'UNEXPECTED', message: url }, 500);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    return calls;
+  }
+  const clip = { id: 'saved-clip', title: '제목', edit, createdAt: '', updatedAt: '' };
+  const cloud = { ...config, renderJobVersion: 1 as const };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('creates a job, reports each stage, and downloads the stored result', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules(); vi.useFakeTimers();
+    const calls = server([{ state: 'running', stage: 'encoding', progress: 0.5 },
+      { state: 'completed', stage: 'completed', progress: 1, resultId: 'result-1', downloadUrl: '/api/projects/project/render-results/result-1/download' }]);
+    const media = await import('./media-render');
+    const seen: string[] = [];
+    const pending = media.renderVideo('project', media.parseMediaConfig(cloud), clip, { uploadId: 'upload-2', generation: '91' }, '', new AbortController().signal, undefined,
+      value => seen.push(media.renderJobMessage(value)));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect((await pending).size).toBe(3);
+    expect(seen).toEqual(['출력 대기 중… 앞선 출력이 끝나면 시작해요', '영상 인코딩 중… 50%', '출력 완료']);
+    const create = calls.find(call => call.url === '/api/projects/project/render-jobs')!;
+    expect(JSON.parse(String(create.init.body))).toEqual({ kind: 'single', clipId: clip.id, sourceUploadId: 'upload-2', sourceGeneration: '91', edit });
+    expect(calls.some(call => call.url.endsWith('/render'))).toBe(false);
+  });
+
+  it('shows the server failure reason and only cancels the server job on an explicit user cancel', async () => {
+    vi.stubEnv('VITE_MP4_RENDER_ENABLED', 'true'); vi.resetModules(); vi.useFakeTimers();
+    let calls = server([{ state: 'failed', stage: 'failed', error: { code: 'SOURCE_NOT_FOUND', message: '원본 영상을 찾을 수 없습니다.' } }]);
+    let media = await import('./media-render');
+    const failed = expect(media.renderVideo('project', media.parseMediaConfig(cloud), clip, { uploadId: 'u', generation: '1' }, '', new AbortController().signal))
+      .rejects.toMatchObject({ code: 'SOURCE_NOT_FOUND', message: '원본 영상을 찾을 수 없습니다.' });
+    await vi.advanceTimersByTimeAsync(2000); await failed;
+
+    calls = server([{ state: 'running', stage: 'encoding', progress: 0.1 }]);
+    const detached = new AbortController();
+    const leaving = media.renderVideo('project', media.parseMediaConfig(cloud), clip, { uploadId: 'u', generation: '1' }, '', detached.signal).catch(() => 'stopped');
+    await vi.advanceTimersByTimeAsync(10); detached.abort();
+    expect(await leaving).toBe('stopped');
+    expect(calls.some(call => call.url.endsWith('/cancel'))).toBe(false);
+
+    vi.resetModules(); media = await import('./media-render');
+    calls = server([{ state: 'running', stage: 'encoding', progress: 0.1 }]);
+    const user = new AbortController();
+    const cancelled = media.renderVideo('project', media.parseMediaConfig(cloud), clip, { uploadId: 'u', generation: '1' }, '', user.signal).catch(() => 'stopped');
+    await vi.advanceTimersByTimeAsync(10); user.abort(media.USER_CANCEL);
+    expect(await cancelled).toBe('stopped');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(calls.some(call => call.url === '/api/projects/project/render-jobs/job-1/cancel')).toBe(true);
+  });
+
+  it('accepts the background capability only as version 1', () => {
+    expect(parseMediaConfig({ ...config, renderJobVersion: 1 }).renderJobVersion).toBe(1);
+    expect(() => parseMediaConfig({ ...config, renderJobVersion: 2 })).toThrow();
+  });
+});

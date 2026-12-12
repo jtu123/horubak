@@ -4,9 +4,11 @@ import { Link } from 'react-router-dom';
 import { Check, CircleAlert } from 'lucide-react';
 import type { ClipExportStatus } from '../services/useClipExports';
 
-export function ExportProgressDialog({ open, status, preview, onClose, onCancel, returnFocusRef, resultPath }: {
+export function ExportProgressDialog({ open, status, preview, onClose, onCancel, returnFocusRef, resultPath, background = false }: {
   open: boolean; status: ClipExportStatus; preview: ReactNode; onClose: () => void; onCancel: () => void;
   returnFocusRef: RefObject<HTMLButtonElement | null>; resultPath: string;
+  /** 서버가 출력을 이어 가는 백그라운드 출력이면 창을 닫아도 출력은 계속된다. */
+  background?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
@@ -26,10 +28,15 @@ export function ExportProgressDialog({ open, status, preview, onClose, onCancel,
       {status.state === 'completed' ? <Check size={30} aria-hidden="true" /> : status.state === 'failed' ? <CircleAlert size={28} aria-hidden="true" /> : null}
       <h2 id={title}>{heading}</h2>
       {status.message && status.message !== heading && <p role={status.state === 'failed' ? 'alert' : 'status'}>{status.message}</p>}
-      {busy && <progress aria-label="MP4 출력 진행" />}
+      {busy && (status.progress === undefined ? <progress aria-label="MP4 출력 진행" />
+        : <progress aria-label="MP4 출력 진행" value={status.progress} max={1} />)}
+      {busy && background && <p className="muted">창을 닫아도 출력은 계속되며, 완료되면 결과 화면의 출력 기록에서 받을 수 있어요. 이 창이 열려 있으면 완료 즉시 내려받아요.</p>}
     </div>
     <div className="clip-export-progress-actions">
-      {busy ? <button type="button" className="btn secondary" autoFocus onClick={onCancel}>MP4 출력 취소</button> : <>
+      {busy ? <>
+        <button type="button" className="btn secondary" autoFocus onClick={onCancel}>MP4 출력 취소</button>
+        {background && <button type="button" className="btn secondary" onClick={onClose}>창 닫기 (출력은 계속)</button>}
+      </> : <>
         <button type="button" className="btn secondary" autoFocus onClick={onClose}>편집으로 돌아가기</button>
         {status.state === 'completed' && <Link className="btn primary" to={resultPath}>클립 목록</Link>}
       </>}
