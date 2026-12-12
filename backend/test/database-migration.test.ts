@@ -68,10 +68,11 @@ test('each migration runs once and legacy analysis tables are dropped', t => {
   const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
   for (const table of ['project_transcripts', 'project_tracking', 'generated_clips']) assert.ok(!names.includes(table), table);
   const applied = db.prepare('SELECT id FROM schema_migrations ORDER BY id').all().map(row => row.id);
-  assert.deepEqual(applied, ['2026-12-11-drop-legacy-analysis', '2026-12-11-project-revision', '2026-12-11-project-source-uploads', '2026-12-11-render-file-names']);
+  assert.deepEqual(applied, ['2026-12-11-drop-legacy-analysis', '2026-12-11-project-revision', '2026-12-11-project-source-uploads', '2026-12-11-render-file-names', '2026-12-12-project-purge-claim']);
   db.close();
   // 다시 열어도 같은 단계가 다시 실행되거나 기록이 늘지 않는다.
   const again = openDatabase(path);
-  assert.equal(again.prepare('SELECT count(*) AS c FROM schema_migrations').get()?.c, 4);
+  assert.equal(again.prepare('SELECT count(*) AS c FROM schema_migrations').get()?.c, 5);
+  assert.ok(again.prepare('PRAGMA table_info(projects)').all().some(column => column.name === 'purge_started_at'));
   again.close();
 });

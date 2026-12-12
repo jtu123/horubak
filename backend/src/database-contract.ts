@@ -86,6 +86,14 @@ const MIGRATIONS: Array<{ id: string; run: (db: Database) => void }> = [
       if (!/\brevision\b/.test(definition)) db.prepare('ALTER TABLE projects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0').run();
     },
   },
+  {
+    id: '2026-12-12-project-purge-claim',
+    run(db) {
+      if (!tableExists(db, 'projects')) return;
+      const definition = String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='projects'").get()?.sql ?? '');
+      if (!/\bpurge_started_at\b/.test(definition)) db.prepare('ALTER TABLE projects ADD COLUMN purge_started_at TEXT').run();
+    },
+  },
 ];
 
 /** DATABASE_SCHEMA보다 먼저 실행한다. 아직 적용하지 않은 단계만 순서대로 실행한다. */
@@ -155,7 +163,7 @@ export const DATABASE_SCHEMA = `
   CREATE TABLE IF NOT EXISTS projects (
     owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL, document TEXT NOT NULL CHECK(json_valid(document)),
-    archived_at TEXT, revision INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(owner_id,id)
+    archived_at TEXT, revision INTEGER NOT NULL DEFAULT 0, purge_started_at TEXT, PRIMARY KEY(owner_id,id)
   );
   CREATE TABLE IF NOT EXISTS project_sources (
     owner_id TEXT NOT NULL, project_id TEXT NOT NULL, filename TEXT NOT NULL,

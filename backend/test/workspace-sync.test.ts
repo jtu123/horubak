@@ -93,5 +93,11 @@ test('기존 DB의 프로젝트에 revision 열이 추가된다', t => {
   old.close();
   const db = openDatabase(path);
   assert.equal(db.prepare('SELECT revision FROM projects WHERE id=?').get('p1')?.revision, 0);
+  assert.equal(db.prepare('SELECT purge_started_at FROM projects WHERE id=?').get('p1')?.purge_started_at, null);
+  db.prepare('UPDATE projects SET archived_at=?, purge_started_at=? WHERE id=?').run(stamp, stamp, 'p1');
   db.close();
+  const reopened = openDatabase(path);
+  assert.equal(reopened.prepare('SELECT purge_started_at FROM projects WHERE id=?').get('p1')?.purge_started_at, stamp,
+    'an interrupted purge remains irreversible after reopening the database');
+  reopened.close();
 });

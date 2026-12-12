@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openDatabase } from '../src/database.js';
 import { purgeArchivedProjects, retentionDays } from '../src/project-purge.js';
+import { createApp } from '../src/server.js';
 
 const NOW = new Date('2026-12-11T00:00:00.000Z');
 const daysAgo = (days: number) => new Date(NOW.getTime() - days * 86_400_000).toISOString();
@@ -108,4 +109,71 @@ test('a project keeps its records while a job runs, storage fails or storage is 
   result = await purgeArchivedProjects(db, { now: NOW });
   assert.deepEqual(result.skipped.map(item => item.reason), ['ACTIVE_JOB', 'STORAGE_NOT_CONFIGURED']);
   assert.equal(db.prepare('SELECT count(*) AS n FROM projects').get()?.n, 2);
+});
+
+test('an in-flight or partially failed purge cannot restore a project whose source may already be deleted', async t => {
+  const { db, add } = fixture(t);
+  add(project(1), daysAgo(10)); add(project(2), daysAgo(3));
+  addCloudData(db, project(1), '33333333-3333-4333-8333-333333333331', '44444444-4444-4444-8444-444444444441');
+  const origin = 'http://127.0.0.1:5173';
+  const server = (await createApp(db, { origin, secureCookies: false, rateLimit: 50 })).listen(0, '127.0.0.1');
+  await new Promise<void>(done => server.once('listening', done));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let cookie = ''; let csrf = '';
+  const send = async (path: string, method = 'GET', body?: unknown) => {
+    const response = await fetch(base + path, { method, headers: { Origin: origin, Cookie: cookie,
+      ...(method === 'GET' ? {} : { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie')!.split(';')[0]!;
+    const data = await response.json() as any;
+    if (data.csrfToken) csrf = data.csrfToken;
+    return { status: response.status, data };
+  };
+  await send('/api/auth/csrf');
+  const admin = await send('/api/auth/username/signup', 'POST', {
+    username: 'purgeadmin', email: 'purge-admin@example.invalid', name: 'QA', password: 'PurgeAdmin123',
+  });
+  assert.equal(admin.status, 201);
+  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(admin.data.user.id);
+  const restore = (id: string) => send(`/api/admin/projects/${OWNER}/${id}`, 'PATCH', { archived: false, reason: '복원 경합 검증' });
+  // A project still inside retention remains recoverable.
+  assert.equal((await restore(project(2))).status, 200);
+
+  let arrived!: () => void; let release!: () => void;
+  const started = new Promise<void>(done => { arrived = done; });
+  const released = new Promise<void>(done => { release = done; });
+  const provider = createServer(async (req, res) => {
+    req.resume(); arrived(); await released;
+    res.writeHead(503, { 'Content-Type': 'application/json' }).end('{}');
+  });
+  await new Promise<void>(done => provider.listen(0, '127.0.0.1', done));
+  t.after(() => { release(); provider.close(); });
+  const analysis = { baseUrl: `http://127.0.0.1:${(provider.address() as AddressInfo).port}`,
+    serviceToken: 'test-service-token-0123456789abcdef', fullTrackingEnabled: true };
+  const pending = purgeArchivedProjects(db, { now: NOW, analysis });
+  await started;
+  const during = await restore(project(1));
+  release();
+  const result = await pending;
+  assert.equal(during.status, 409); assert.equal(during.data.code, 'PROJECT_PURGING');
+  assert.deepEqual(result.skipped, [{ id: project(1), reason: 'STORAGE_PURGE_FAILED' }]);
+  assert.equal((await restore(project(1))).status, 409, 'partial deletion remains irreversible after a provider failure');
+  assert.ok(db.prepare('SELECT purge_started_at FROM projects WHERE owner_id=? AND id=?').get(OWNER, project(1))?.purge_started_at);
+  const working = await aiServer(t);
+  assert.deepEqual((await purgeArchivedProjects(db, { now: NOW, analysis: working.analysis })).purged, [project(1)]);
+});
+
+test('a local deletion failure retains its claim and metadata for a safe retry', async t => {
+  const { db, add, file, directory } = fixture(t);
+  add(project(1), daysAgo(10));
+  db.prepare('INSERT INTO project_sources(owner_id,project_id,filename) VALUES(?,?,?)').run(OWNER, project(1), 'blocked.mp4');
+  const blocked = join(directory, 'files', 'blocked.mp4');
+  mkdirSync(blocked); writeFileSync(join(blocked, 'child'), 'x');
+  const failed = await purgeArchivedProjects(db, { now: NOW, uploadDirectory: directory });
+  assert.deepEqual(failed.skipped, [{ id: project(1), reason: 'LOCAL_PURGE_FAILED' }]);
+  assert.ok(db.prepare('SELECT purge_started_at FROM projects WHERE owner_id=? AND id=?').get(OWNER, project(1))?.purge_started_at);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM project_sources').get()?.n, 1);
+  rmSync(blocked, { recursive: true }); file('files', 'blocked.mp4');
+  assert.deepEqual((await purgeArchivedProjects(db, { now: NOW, uploadDirectory: directory })).purged, [project(1)]);
 });

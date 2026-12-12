@@ -163,8 +163,9 @@ export function mountAdmin(app: Express, db: Database, security: ReturnType<type
     const reason = validate.text(body.reason, 300, '변경 사유', 5);
     if (typeof body.archived !== 'boolean') throw new HttpError(400, 'INVALID_INPUT', '보관 상태를 확인해 주세요.');
     db.transaction(() => {
-      const project = db.prepare('SELECT document FROM projects WHERE owner_id=? AND id=?').get(ownerId, id);
+      const project = db.prepare('SELECT document, purge_started_at FROM projects WHERE owner_id=? AND id=?').get(ownerId, id);
       if (!project) throw new HttpError(404, 'NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
+      if (project.purge_started_at) throw new HttpError(409, 'PROJECT_PURGING', '영구 정리가 시작된 프로젝트는 복원하거나 보관 상태를 변경할 수 없습니다.');
       if (body.archived) beforeArchive?.(ownerId, id, revision(JSON.parse(String(project.document))));
       db.prepare('UPDATE projects SET archived_at=? WHERE owner_id=? AND id=?').run(body.archived ? new Date().toISOString() : null, ownerId, id);
       db.prepare('UPDATE users SET workspace_version=workspace_version+1 WHERE id=?').run(ownerId);

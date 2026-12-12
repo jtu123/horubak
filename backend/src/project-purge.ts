@@ -62,8 +62,18 @@ export async function purgeArchivedProjects(db: Database, options: PurgeOptions 
     const jobs = Object.fromEntries(Object.entries(JOB_TABLES).map(([kind, table]) =>
       [kind, ids(db.prepare(`SELECT id FROM ${table} WHERE owner_id=? AND project_id=?`).all(owner, id), 'id')])) as Record<keyof typeof JOB_TABLES, string[]>;
     const cloudData = uploadIds.length > 0 || Object.values(jobs).some(list => list.length > 0);
+    if (cloudData && !fullTrackingConfigured(options.analysis)) { skip('STORAGE_NOT_CONFIGURED'); continue; }
+    // Commit the irreversible boundary before external I/O. A failed/partial purge
+    // keeps this claim across restarts so an already-deleted source cannot be restored.
+    const claimed = db.transaction(() => {
+      const current = db.prepare('SELECT archived_at FROM projects WHERE owner_id=? AND id=?').get(owner, id);
+      if (!current || current.archived_at !== project.archived_at) return false;
+      db.prepare('UPDATE projects SET purge_started_at=COALESCE(purge_started_at,?) WHERE owner_id=? AND id=?')
+        .run(new Date().toISOString(), owner, id);
+      return true;
+    });
+    if (!claimed) { skip('RESTORED'); continue; }
     if (cloudData || fullTrackingConfigured(options.analysis)) {
-      if (!fullTrackingConfigured(options.analysis)) { skip('STORAGE_NOT_CONFIGURED'); continue; }
       try {
         await callService(options.analysis, '/api/full-tracking/projects/purge', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -87,7 +97,9 @@ export async function purgeArchivedProjects(db: Database, options: PurgeOptions 
       }
     }
 
-    // 정리하는 사이 복구됐다면 DB는 건드리지 않는다.
+    // Keep the file names and claim for retry if any local deletion fails.
+    try { await Promise.all(localFiles.map(file => rm(file, { force: true }))); }
+    catch { skip('LOCAL_PURGE_FAILED'); continue; }
     const deleted = db.transaction(() => {
       const current = db.prepare('SELECT archived_at FROM projects WHERE owner_id=? AND id=?').get(owner, id) as { archived_at: string | null } | undefined;
       if (!current || current.archived_at !== project.archived_at) return false;
@@ -96,7 +108,6 @@ export async function purgeArchivedProjects(db: Database, options: PurgeOptions 
       return true;
     });
     if (!deleted) { skip('RESTORED'); continue; }
-    await Promise.all(localFiles.map(file => rm(file, { force: true }).catch(() => undefined)));
     result.purged.push(id);
   }
   return result;
