@@ -37,7 +37,28 @@ function contextResult(value: unknown, start: number, end: number, duration: num
   return result;
 }
 
+export interface PurposeSuggestion { label: string; purpose: string }
+export interface PurposeSuggestions { suggestions: PurposeSuggestion[]; reason: 'LOW_SPEECH' | null; generatedAt: string; refreshesLeft: number }
+
+/** 서버가 보낸 목적 제안을 확인한다. 형식이 다르면 화면에 쓰지 않는다. */
+export function purposeSuggestionsResult(value: unknown): PurposeSuggestions {
+  const invalid = () => new Error('목적 제안 결과 형식을 확인하지 못했습니다.');
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalid();
+  const raw = value as Record<string, unknown>, list = raw.suggestions, reason = raw.reason ?? null, left = raw.refreshesLeft;
+  if (!Array.isArray(list) || (list.length !== 0 && list.length !== 3) || (reason !== null && reason !== 'LOW_SPEECH')) throw invalid();
+  if (typeof raw.generatedAt !== 'string' || typeof left !== 'number' || !Number.isInteger(left) || left < 0 || left > 3) throw invalid();
+  const suggestions = list.map(item => {
+    const entry = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    if (typeof entry.label !== 'string' || typeof entry.purpose !== 'string' || !entry.label.trim() || entry.purpose.trim().length < 10) throw invalid();
+    return { label: entry.label.trim(), purpose: entry.purpose.trim() };
+  });
+  return { suggestions, reason, generatedAt: raw.generatedAt, refreshesLeft: left };
+}
+
 export const analysisApi = {
+  purposes: async (projectId: string, expected: ContextTranscriptIdentity, refresh: boolean, signal?: AbortSignal) =>
+    purposeSuggestionsResult(await request<unknown>(`/api/transcripts/projects/${encodeURIComponent(projectId)}/purpose-suggestions`,
+      { method: 'POST', body: JSON.stringify({ ...expected, refresh }), signal }, 120000)),
   interpretEdit: (instruction: string, current: NaturalEditCurrent, signal?: AbortSignal) => {
     const { subtitlePosition, subtitleSize, aspectRatio, start, end, sourceDuration } = current;
     return request<NaturalEditCommand>('/api/edit/interpret', { method: 'POST', body: JSON.stringify({ instruction,

@@ -9,22 +9,32 @@ import { formatSize, formatTime } from '../lib';
 import { analysisBounds, formatAnalysisTimecode, readAnalysisRange } from '../recommendation-range';
 import type { AnalysisRangeDraft } from '../recommendation-range';
 import { RecommendationRange } from './RecommendationRange';
+import { contentTypeLabel, purposeExamples, purposeSentence, purposeTooShort, replaceablePurpose } from '../content-presets';
+import type { PurposeExample } from '../content-presets';
 import './recommendation-panel.css';
+import { usePurposeSuggestions } from '../services/usePurposeSuggestions';
+import type { PurposeTranscript } from '../services/usePurposeSuggestions';
 
 const stateLabels = { queued: '추천 대기', running: '추천 분석 중', cancelling: '중단 요청 중', cancelled: '추천 중단됨', interrupted: '실행 중단됨',
   failed: '추천 실패', completed: '추천 완료', partial: '일부 구간 분석됨', paused: '추천 일시중지' };
 const signalLabels: Array<{ value: ContentSignal; label: string }> = [{ value: 'visual', label: '장면' }, { value: 'speech', label: '발화' }, { value: 'music', label: '소리' }, { value: 'screen', label: '화면 정보' }];
-export function RecommendationPanel({ project, enabled, state, onSourceReady, onInput }: {
+export function RecommendationPanel({ project, enabled, state, transcript, onSourceReady, onInput }: {
   project: Project; enabled: boolean; state: ReturnType<typeof useRecommendations>; onSourceReady?: (id: string) => void; onInput?: (input: RecommendationInput) => void;
+  /** 이 영상의 전체 전사 작업. 완료되면 영상 맞춤 목적 제안을 받는다. */
+  transcript?: PurposeTranscript | null;
 }) {
-  const [purpose, setPurpose] = useState(project.contentProfile?.purpose ?? '핵심 내용을 이해할 수 있는 하이라이트');
+  const tailored = usePurposeSuggestions(project.id, transcript, enabled);
+  // 저장된 목적이 없거나 "하이라이트" 같은 제작 방식 단어뿐이면, 영상 종류에 맞는 문장으로 보여 준다.
+  const [purpose, setPurpose] = useState(() => purposeSentence(project.genre, project.contentProfile?.purpose));
+  /** 직접 쓴 목적을 예시로 바꾸기 전에 확인받는 중인 예시 */
+  const [pendingExample, setPendingExample] = useState<PurposeExample | null>(null);
   const [focus, setFocus] = useState(project.contentProfile?.focus ?? '');
   const [signals, setSignals] = useState<ContentSignal[]>(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']);
   const [count, setCount] = useState(5); const file = useRef<HTMLInputElement>(null);
   const [rangeDraft, setRangeDraft] = useState<AnalysisRangeDraft>({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) });
   const callback = useRef(onSourceReady); callback.current = onSourceReady;
   useEffect(() => { if (state.source) callback.current?.(state.source.uploadId); }, [project.id, state.source?.uploadId]);
-  useEffect(() => { setPurpose(project.contentProfile?.purpose ?? '핵심 내용을 이해할 수 있는 하이라이트'); setFocus(project.contentProfile?.focus ?? '');
+  useEffect(() => { setPurpose(purposeSentence(project.genre, project.contentProfile?.purpose)); setPendingExample(null); setFocus(project.contentProfile?.focus ?? '');
     setSignals(project.contentProfile?.signals?.length ? project.contentProfile.signals : ['visual', 'speech']); setCount(5);
     setRangeDraft({ mode: 'all', start: '00:00', end: formatAnalysisTimecode(project.duration) }); }, [project.id]);
   if (project.source === 'sample') return null;
@@ -46,6 +56,15 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
     onInput?.(value); void state.generate(value, chosen);
   };
   const submit = () => { if (disabled || !valid || !rangeValid) return; if (!state.source && !state.selectedFile) file.current?.click(); else generate(); };
+  const examples = purposeExamples(project.genre);
+  const typeLabel = contentTypeLabel(project.genre);
+  const tailoredValue = tailored.state.status === 'ready' ? tailored.state.value
+    : tailored.state.status === 'loading' || tailored.state.status === 'error' ? tailored.state.previous : null;
+  const tailoredExamples: PurposeExample[] = (tailoredValue?.suggestions ?? []).map(item => ({ genre: project.genre ?? 'general', label: item.label, text: item.purpose }));
+  const chooseExample = (example: PurposeExample) => {
+    if (replaceablePurpose(purpose) || tailoredExamples.some(item => item.text === purpose.trim())) { setPurpose(example.text); setPendingExample(null); }
+    else setPendingExample(example);
+  };
   const rangeSeconds = (values: Array<{ start: number; end: number }>) => values.reduce((sum, range) => sum + range.end - range.start, 0);
   return <section className="recommendation-panel" aria-label="목적 기반 추천" aria-busy={busy}>
     <div className="recommendation-fields">
@@ -53,6 +72,37 @@ export function RecommendationPanel({ project, enabled, state, onSourceReady, on
       <label>관심 대상 <span className="muted">선택</span><input maxLength={200} value={focus} disabled={busy || active} onChange={event => setFocus(event.target.value)} placeholder="인물, 동작, 주제" /></label>
       <label>후보 수<select value={count} disabled={busy || active} onChange={event => setCount(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}개</option>)}</select></label>
     </div>
+    {tailored.state.status !== 'hidden' && <div className="purpose-examples purpose-tailored" role="group" aria-label="이 영상 맞춤 목적 제안" aria-busy={tailored.state.status === 'loading'}>
+      <span className="purpose-examples-title">이 영상 맞춤</span>
+      {tailored.state.status === 'waiting' && <span className="purpose-note">전사가 끝나면 이 영상에 맞는 목적을 제안해 드려요.</span>}
+      {tailored.state.status === 'loading' && !tailoredExamples.length && <span className="purpose-note" role="status">영상 내용을 살펴보는 중…</span>}
+      {tailoredValue?.reason === 'LOW_SPEECH' && <span className="purpose-note">발화가 적어 영상 맞춤 제안을 만들지 못했어요. 아래 일반 예시를 써 주세요.</span>}
+      {tailoredExamples.map(example => <button key={example.text} type="button" className="purpose-chip" title={example.text}
+        aria-pressed={purpose.trim() === example.text} disabled={busy || active} onClick={() => chooseExample(example)}>{example.label}</button>)}
+      {tailored.state.status === 'error' && <span className="purpose-note" role="alert">{tailored.state.message}
+        {' '}<button type="button" className="purpose-link" onClick={tailored.retry}>다시 시도</button></span>}
+      {tailoredValue && !tailoredValue.reason && <button type="button" className="purpose-link" onClick={tailored.refresh}
+        disabled={busy || active || tailored.state.status === 'loading' || tailoredValue.refreshesLeft <= 0}
+        title={tailoredValue.refreshesLeft <= 0 ? '오늘은 이 영상의 제안을 더 받을 수 없어요. 내일 다시 시도해 주세요.' : undefined}>
+        {tailored.state.status === 'loading' ? '새 제안 받는 중…' : `다른 제안 받기 (오늘 ${tailoredValue.refreshesLeft}번 남음)`}</button>}
+    </div>}
+    <div className="purpose-examples" role="group" aria-label="제작 목적 예시">
+      <span className="purpose-examples-title">{typeLabel} 예시</span>
+      {examples.slice(0, 3).map(example => <button key={example.text} type="button" className="purpose-chip" title={example.text}
+        aria-pressed={purpose.trim() === example.text} disabled={busy || active} onClick={() => chooseExample(example)}>{example.label}</button>)}
+      <details className="purpose-examples-more">
+        <summary>다른 종류 예시 보기</summary>
+        <div>{examples.slice(3).map(example => <button key={example.text} type="button" className="purpose-chip" title={example.text}
+          aria-pressed={purpose.trim() === example.text} disabled={busy || active} onClick={() => chooseExample(example)}>
+          {contentTypeLabel(example.genre)} · {example.label}</button>)}</div>
+      </details>
+    </div>
+    {pendingExample && <div className="purpose-replace" role="alert">
+      <span>직접 쓴 제작 목적을 “{pendingExample.label}” 예시로 바꿀까요?</span>
+      <button type="button" className="btn secondary" onClick={() => { setPurpose(pendingExample.text); setPendingExample(null); }}>바꾸기</button>
+      <button type="button" className="text-link" onClick={() => setPendingExample(null)}>그대로 두기</button>
+    </div>}
+    {purposeTooShort(purpose) && <p className="purpose-hint" role="status">무엇을, 어디까지 담을지 적으면 추천이 정확해져요. 예: “{examples[0].text}”</p>}
     <RecommendationRange value={draft} duration={sourceDuration} supported={rangeSupported} disabled={busy || active} onChange={setRangeDraft} />
     <fieldset className="recommendation-signals" disabled={busy || active}><legend>활용할 근거</legend>{signalLabels.map(signal => <label key={signal.value}><input type="checkbox" checked={signals.includes(signal.value)} onChange={event => setSignals(current => event.target.checked ? [...current, signal.value] : current.filter(value => value !== signal.value))} />{signal.label}</label>)}</fieldset>
     {!valid && <p className="field-error">제작 목적과 장면 또는 화면 근거를 선택해 주세요.</p>}

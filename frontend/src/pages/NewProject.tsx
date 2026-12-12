@@ -9,7 +9,8 @@ import { useWorkspace } from '../store';
 import { formatSize, formatTime, MAX_SOURCE_URL_LENGTH, validateSourceUrl, validateVideo } from '../lib';
 import { readVideoDuration, useVideoProbe } from '../video-metadata';
 import type { RegistrationProgress } from '../services/project-registration';
-import type { Project } from '../types';
+import type { Genre, Project } from '../types';
+import { CONTENT_TYPES, contentTypeLabel, recipePurpose } from '../content-presets';
 import '../styles/registration-redesign.css';
 
 const titleFromFile = (file?: File) => file?.name.replace(/\.[^.]+$/, '').slice(0, 80) ?? '';
@@ -33,6 +34,8 @@ export function NewProject() {
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [purpose, setPurpose] = useState(RECIPES.find(recipe => recipe.key === params.get('purpose'))?.purpose ?? '하이라이트');
+  // 영상 종류는 AI에 보내지 않는다. 추천 패널에서 어떤 목적 예시를 먼저 보여 줄지 정한다.
+  const [genre, setGenre] = useState<Genre>('general');
   const [error, setError] = useState('');
   const [phase, setPhase] = useState<'idle' | 'probing' | 'registering'>('idle');
   const probe = useVideoProbe(user?.id);
@@ -72,13 +75,14 @@ export function NewProject() {
       const duration = draft.current?.project.duration ?? (method === 'file' && file ? await readVideoDuration(file, signal) : 0);
       if (signal.aborted) return;
       const project: Project = draft.current?.project ?? {
-        id: crypto.randomUUID(), title: projectTitle.trim(), genre: 'general', source: method,
+        id: crypto.randomUUID(), title: projectTitle.trim(), genre, source: method,
         sourceName: method === 'file' ? file!.name : url.trim(),
         sourceUrl: method === 'url' ? url.trim() : undefined,
         fileSize: method === 'file' ? file?.size : undefined,
         clips: undefined, activeClipId: undefined,
         duration, favorite: false, status: 'ready', progress: 100, createdAt: now, updatedAt: now,
-        contentProfile: { purpose, signals: [] },
+        // "하이라이트" 같은 한 단어 대신, 영상 종류에 맞는 구체적인 목적 문장을 저장한다.
+        contentProfile: { purpose: recipePurpose(genre, purpose), signals: [] },
       };
       let savedProject = project;
       if (method === 'file' && file) {
@@ -118,6 +122,11 @@ export function NewProject() {
         <section className="form-section reg-settings-section" inert={registering || draftLocked}>
           <div className="reg-recipe-select"><Clapperboard size={21} aria-hidden="true" /><label htmlFor="creation-purpose">제작 방식</label><select id="creation-purpose" value={purpose} onChange={event => setPurpose(event.target.value)}>{RECIPES.map(({ key, purpose: recipePurpose, label }) => <option key={key} value={recipePurpose}>{label}</option>)}</select></div>
           <div className="reg-settings-body"><h2>제작 설정</h2>
+            <div className="reg-name-section"><label className="field-label" htmlFor="content-type">영상 종류</label>
+              <select className="text-input" id="content-type" value={genre} onChange={event => setGenre(event.target.value as Genre)}>
+                {CONTENT_TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}
+              </select>
+              <p className="form-hint">고른 종류에 맞는 추천 목적 예시를 먼저 보여 드려요.</p></div>
             <div className="reg-name-section"><label className="field-label" htmlFor="project-name">프로젝트 이름</label><input className="text-input" id="project-name" required maxLength={80} placeholder="프로젝트 이름" value={projectTitle} onChange={event => { setTitle(event.target.value); setError(''); }} /></div>
             {method === 'file' && canAutoTranscribe && <label className="reg-auto-transcribe"><input type="checkbox" checked={autoTranscribe} onChange={event => setAutoTranscribe(event.target.checked)} /><span><b>업로드 후 한국어 전사 자동 시작</b><small>자막 다운로드와 맥락 검토에 필요해요. 영상 길이에 따라 시간이 걸려요.</small></span></label>}
           </div>
@@ -126,7 +135,7 @@ export function NewProject() {
       </form>
       <aside className="reg-summary" aria-label="프로젝트 설정 요약">
         <h2>요약</h2>
-        <dl className="reg-summary-facts"><div><dt>입력 방식</dt><dd>{method === 'file' ? '파일 업로드' : '영상 URL'}</dd></div><div><dt>원본 길이</dt><dd>{sourceDuration === undefined ? '—' : formatTime(sourceDuration)}</dd></div>{method === 'file' && file && <div><dt>파일 크기</dt><dd>{formatSize(file.size)}</dd></div>}<div><dt>제작 목적</dt><dd>{purposeLabel}</dd></div></dl>
+        <dl className="reg-summary-facts"><div><dt>입력 방식</dt><dd>{method === 'file' ? '파일 업로드' : '영상 URL'}</dd></div><div><dt>원본 길이</dt><dd>{sourceDuration === undefined ? '—' : formatTime(sourceDuration)}</dd></div>{method === 'file' && file && <div><dt>파일 크기</dt><dd>{formatSize(file.size)}</dd></div>}<div><dt>영상 종류</dt><dd>{contentTypeLabel(genre)}</dd></div><div><dt>제작 목적</dt><dd>{purposeLabel}</dd></div></dl>
         {error && <p className="field-error reg-error" role="alert">{error}</p>}
         <button className="btn primary full reg-submit" form="new-project-form" type="submit" disabled={busy}>{registering ? '원본 저장 중…' : busy ? '원본 확인 중…' : draftLocked ? '같은 파일로 재시도' : '프로젝트 만들기'}</button>
         <p className="reg-summary-note">{method === 'url'

@@ -12,11 +12,12 @@ const state = (patch: Partial<State> = {}): State => ({ source: null, job: null,
   uploadedBytes: 0, supported: true, ...patch } as State);
 const render = (value: State, item = project, enabled = true) => renderToStaticMarkup(<RecommendationPanel project={item} enabled={enabled} state={value} />);
 describe('purpose-based recommendation controls', () => {
-  it('uses the saved purpose and focus without forcing three content genres or showing an invented score', () => {
+  it('uses the saved purpose and focus without forcing a content genre or showing an invented score', () => {
     const html = render(state());
     expect(html).toContain('인상적인 장면'); expect(html).toContain('주요 대상');
     expect(html).toContain('AI 추천 받기'); expect(html).toContain('후보 30~60초');
-    expect(html).not.toContain('팟캐스트'); expect(html).not.toContain('점수');
+    // 영상 종류는 예시 버튼의 순서만 정한다. 패널에서 종류를 고르라고 요구하지 않는다.
+    expect(html).not.toContain('영상 종류'); expect(html).not.toContain('점수');
     expect(html).toContain('aria-label="추천할 원본 파일"');
   });
   it('does not pretend an unconfigured service is ready or replace errors with sample success', () => {
@@ -127,5 +128,39 @@ describe('recommendation panel empty-result semantics', () => {
     expect(html).not.toContain(raw);
     expect(html).toContain('저장된 결과에서 후보를 찾지 못했습니다.');
     expect(result.emptyReason).toBe(raw);
+  });
+  it('turns a one-word recipe purpose into a sentence for the project genre and offers that genre first', () => {
+    const lecture = { ...project, genre: 'lecture', contentProfile: { purpose: '하이라이트', signals: [] } } as Project;
+    const html = render(state(), lecture);
+    expect(html).toContain('핵심 개념을 정의하고 예시로 설명하는 장면. 설명이 끝나는 곳까지</textarea>');
+    expect(html).toContain('강의 예시');
+    expect(html.indexOf('핵심 개념 설명')).toBeLessThan(html.indexOf('다른 종류 예시 보기'));
+    expect(html).toMatch(/aria-pressed="true"[^>]*>핵심 개념 설명/);
+    expect(html).toContain('팟캐스트 · 질문과 답변');
+  });
+  it('keeps a written purpose and hints when it is too short to guide the recommendation', () => {
+    const short = { ...project, genre: 'general', contentProfile: { purpose: '골 장면', signals: ['visual'] } } as Project;
+    const html = render(state(), short);
+    expect(html).toContain('골 장면</textarea>');
+    expect(html).toContain('무엇을, 어디까지 담을지 적으면 추천이 정확해져요');
+    const lecture = { ...project, genre: 'lecture', contentProfile: { purpose: '하이라이트', signals: [] } } as Project;
+    expect(render(state(), lecture)).not.toContain('무엇을, 어디까지 담을지');
+  });
+});
+
+describe('video-specific purpose suggestions', () => {
+  const sha = 'a'.repeat(64);
+  const panel = (transcript: { id: string; state: string; sourceSha256?: string | null } | null, enabled = true) =>
+    renderToStaticMarkup(<RecommendationPanel project={project} enabled={enabled} state={state()} transcript={transcript} />);
+  it('explains that suggestions come after the transcript finishes', () => {
+    expect(panel(null)).toContain('전사가 끝나면 이 영상에 맞는 목적을 제안해 드려요');
+    expect(panel({ id: 'job', state: 'running', sourceSha256: null })).toContain('전사가 끝나면');
+  });
+  it('starts loading as soon as a completed transcript is available', () => {
+    const html = panel({ id: 'job', state: 'completed', sourceSha256: sha });
+    expect(html).toContain('이 영상 맞춤'); expect(html).toContain('영상 내용을 살펴보는 중');
+  });
+  it('hides the row when the panel cannot analyze', () => {
+    expect(panel({ id: 'job', state: 'completed', sourceSha256: sha }, false)).not.toContain('이 영상 맞춤');
   });
 });
