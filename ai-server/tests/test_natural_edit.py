@@ -191,3 +191,16 @@ def test_installed_sdk_serializes_schema_and_makes_one_mock_transport_attempt(mo
     schema = generation.get('responseJsonSchema') or generation.get('responseSchema')
     assert 'needsConfirmation' in schema['properties']
     assert 'PRIVATE-' not in response.text
+
+
+def test_model_range_value_is_normalized_to_custom(service):
+    _, post, _, state = service
+    state['text'] = json.dumps(COMMAND | dict(target='clip', property='range', value='1-35', startSeconds=1, endSeconds=35))
+    response = post({'instruction': '시작구간을 1초, 끝구간을 35초로', 'current': {'sourceDuration': 60}})
+    assert response.status_code == 200
+    assert response.json()['value'] == 'custom'
+
+
+def test_schema_sent_to_gemini_has_no_additional_properties():
+    # Gemini v1 rejects response schemas carrying additionalProperties (extra='forbid').
+    assert 'additionalProperties' not in json.dumps(edit.NaturalEditCommand.model_json_schema())

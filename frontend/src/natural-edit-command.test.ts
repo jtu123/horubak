@@ -98,3 +98,25 @@ describe('natural edit request lifetime', () => {
     expect(request.signal.aborted).toBe(true);
   });
 });
+
+describe('local fallback clip range', () => {
+  it.each([
+    ['1초부터 35초까지로 해줘', 1, 35],
+    ['10초부터 40초까지', 10, 40],
+    ['구간을 5초에서 45초까지 잘라줘', 5, 45],
+    ['시작구간을1초,끝구간을 35초로해줘', 1, 35],
+    ['시작을 2.5초로 하고 끝을 40초로 바꿔주세요', 2.5, 40],
+  ])('reads a whole range request: %s', (input, start, end) => {
+    expect(parseNaturalEditCommand(input as string, edit, 120)).toMatchObject({ patch: { start, end, contextApplied: false } });
+  });
+
+  it('rejects ranges outside the 30~60 second rule or the source', () => {
+    expect(parseNaturalEditCommand('1초부터 10초까지', edit, 120)).toHaveProperty('error');
+    expect(parseNaturalEditCommand('100초부터 130초까지', edit, 120)).toHaveProperty('error');
+    expect(parseNaturalEditCommand('1초부터 35초까지', edit)).toHaveProperty('error');
+  });
+
+  it.each(['시작을 5초로', '1초부터 35초까지 자르고 자막은 위로', '1초부터 35초까지 자르지 마'])('keeps partial or compound range requests unapplied: %s', input => {
+    expect(parseNaturalEditCommand(input, edit, 120)).toHaveProperty('ambiguous', true);
+  });
+});

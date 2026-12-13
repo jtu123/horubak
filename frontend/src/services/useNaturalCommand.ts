@@ -50,7 +50,7 @@ export function useNaturalCommand() {
       }
     } catch (reason) {
       if (!pending.isCurrent()) return;
-      const result = parseNaturalEditCommand(instruction, edit);
+      const result = parseNaturalEditCommand(instruction, edit, duration);
       if ('patch' in result) {
         setPending({ patch: result.patch, summary: `${result.summary} (로컬 보조 해석)` }); setMessage('');
       } else setMessage('message' in result ? result.message : reason instanceof Error ? reason.message : result.error);

@@ -56,7 +56,7 @@ export function createNaturalEditRequests() {
 }
 
 /** Local fallback accepts a whole single command, never keywords inside a larger request. */
-export function parseNaturalEditCommand(input: string, edit: EditState): EditCommandResult {
+export function parseNaturalEditCommand(input: string, edit: EditState, duration?: number): EditCommandResult {
   const text = input.trim().toLocaleLowerCase('ko-KR').replace(/\s+/g, '').replace(/[.!?。！？]+$/, '');
   if (!text) return { error: '편집 요청을 입력해 주세요.' };
   const polite = '(?:줘요?|주세요|요)?';
@@ -95,5 +95,21 @@ export function parseNaturalEditCommand(input: string, edit: EditState): EditCom
   for (const [value, pattern, summary] of ratios) {
     if (new RegExp(`^${ratioSubject}${pattern}(?:으?로)?${change}$`).test(text)) return { patch: { aspectRatio: value }, summary };
   }
-  return { ambiguous: true, message: '요청 전체를 한 가지 편집으로 해석하지 못해 적용하지 않았어요. 예: “자막을 위로 옮겨줘”, “세로 숏폼으로 바꿔줘”' };
+  const sec = '(\\d+(?:\\.\\d+)?)초';
+  const apply = `(?:으?로)?(?:(?:잘라|바꿔|변경해|설정해|맞춰|해)${polite}|변경|설정)?`;
+  const rangeSubject = '(?:(?:클립|구간|영상)(?:을|를|은|의)?(?:구간(?:을|를|은)?)?)?';
+  const edge = (word: string) => `${word}(?:구간|시간|점|지점)?(?:을|를|은|는)?`;
+  const ranges = [
+    new RegExp(`^${rangeSubject}${sec}(?:부터|에서|~|-)${sec}(?:까지)?${apply}$`),
+    new RegExp(`^${rangeSubject}${edge('시작')}${sec}(?:으?로)?(?:하고|,)?${edge('(?:끝|종료)')}${sec}${apply}$`),
+  ];
+  for (const pattern of ranges) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const start = Number(match[1]), end = Number(match[2]);
+    const issue = rangeError(start, end, duration ?? Number.NaN);
+    if (issue) return { error: duration === undefined ? '원본 길이를 확인한 뒤 다시 요청해 주세요.' : issue };
+    return { patch: { start, end, contextApplied: false }, summary: `클립 구간을 ${start}초부터 ${end}초까지로 변경했어요.` };
+  }
+  return { ambiguous: true, message: '요청 전체를 한 가지 편집으로 해석하지 못해 적용하지 않았어요. 예: “자막을 위로 옮겨줘”, “세로 숏폼으로 바꿔줘”, “10초부터 40초까지”' };
 }
