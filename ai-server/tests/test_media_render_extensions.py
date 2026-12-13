@@ -104,9 +104,9 @@ def test_ass_keyword_color_bold_and_word_underlining_are_independent():
     body["edit"].update(subtitleBold=False, subtitleHighlightKeywords=["고정"], subtitleHighlightColor="#123456")
     text = captions.build_ass(media.validate_request(body).edit)
     assert "0:00:01.00,0:00:01.40" in text
-    assert "{\\c&H563412&\\b-1\\u1}고정" in text
-    assert "{\\c&H563412&\\b-1\\u0}고정" in text  # keyword persists during gap
-    assert "{\\c&Hffffff&\\b0\\u1}응답" in text
+    assert "{\\c&H563412&\\b-1\\u1\\ybord0}고정" in text
+    assert "{\\c&H563412&\\b-1\\u0\\ybord0}고정" in text  # keyword persists during gap
+    assert "{\\c&Hffffff&\\b0\\u1\\ybord0}응답" in text
     body["edit"]["subtitleWordHighlight"] = False
     text = captions.build_ass(media.validate_request(body).edit)
     assert "\\u1" not in text and "563412" in text
@@ -131,7 +131,7 @@ def test_overlapping_keyword_retains_base_color_on_unmatched_suffix():
                         subtitleHighlightKeywords=["축구", "구장"], subtitleHighlightColor="#ff0000",
                         captionSegments=[{"startSeconds": 1, "endSeconds": 3, "text": "축구장", "words": []}])
     ass = captions.build_ass(media.validate_request(body).edit)
-    assert "{\\c&H0000ff&\\b-1\\u0}축구{\\c&Hffffff&\\b0\\u0}장" in ass
+    assert "{\\c&H0000ff&\\b-1\\u0\\ybord0}축구{\\c&Hffffff&\\b0\\u0\\ybord0}장" in ass
 
 
 def test_inward_short_word_keeps_entire_base_caption_and_original_times():

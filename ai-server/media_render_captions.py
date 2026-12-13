@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field
 MAX_JSON_BYTES = 3 * 1024 ** 2
 MAX_ASS_BYTES = 8 * 1024 ** 2
 MAX_ASS_EVENTS = 50000
+# 유튜브식 자막: 글자 뒤 반투명(약 75%) 검은 상자. BorderStyle=3은 OutlineColour로 상자를 칠하고 Outline만큼 여백을 둔다.
+CAPTION_BOX_PADDING = 3
+CAPTION_BOX_COLOUR = "&H40000000"
+CAPTION_BOX_STYLE = f"BorderStyle=3,Outline={CAPTION_BOX_PADDING},Shadow=0,OutlineColour={CAPTION_BOX_COLOUR}"
 
 
 class CaptionWord(BaseModel):
@@ -105,7 +109,8 @@ def _styled_text(text, keywords, active, edit):
     for start, end in zip(boundaries, boundaries[1:]):
         keyword, underline = keywords[start], underlined[start]
         color = _color(edit.subtitleHighlightColor if keyword else edit.subtitleColor)
-        tags = f"{{\\c&H{color}&\\b{-1 if keyword or edit.subtitleBold else 0}\\u{int(underline)}}}"
+        # 상자는 좌우 여백만 둔다(\\ybord0). 위아래 여백이 있으면 두 줄 자막의 반투명 상자가 겹쳐 진한 띠가 생긴다.
+        tags = f"{{\\c&H{color}&\\b{-1 if keyword or edit.subtitleBold else 0}\\u{int(underline)}\\ybord0}}"
         runs.append(tags + ass_literal(text[start:end]))
     return "".join(runs)
 
@@ -115,7 +120,7 @@ def build_ass(edit, check=None):
     alignment = {"bottom": 2, "center": 5, "top": 8}[edit.subtitlePosition]
     header = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 384\nPlayResY: 288\nScaledBorderAndShadow: yes\nYCbCr Matrix: None\nWrapStyle: 0\n"
               "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-              f"Style: Default,Noto Sans CJK KR,{edit.subtitleSize},&H00{_color(edit.subtitleColor)},&H00FFFFFF,&H00000000,&H00000000,{-1 if edit.subtitleBold else 0},0,0,0,100,100,0,0,1,1,0,{alignment},10,10,40,1\n"
+              f"Style: Default,Noto Sans CJK KR,{edit.subtitleSize},&H00{_color(edit.subtitleColor)},&H00FFFFFF,{CAPTION_BOX_COLOUR},&H00000000,{-1 if edit.subtitleBold else 0},0,0,0,100,100,0,0,3,{CAPTION_BOX_PADDING},0,{alignment},10,10,40,1\n"
               "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     plans = []
     for segment in edit.captionSegments:

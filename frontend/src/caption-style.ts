@@ -3,14 +3,16 @@ import type { EditState } from './types';
 
 /**
  * 최종 MP4 자막(ai-server media_render_captions.build_ass + force_style)의 기하를 그대로 옮긴 값.
- * 미리보기는 이 값으로 그려 MP4와 같은 크기·위치·외곽선을 보여 준다. 렌더러 값을 바꾸면 여기도 함께 바꾼다.
+ * 미리보기는 이 값으로 그려 MP4와 같은 크기·위치·자막 상자를 보여 준다. 렌더러 값을 바꾸면 여기도 함께 바꾼다.
  */
 export const CAPTION_RENDER = {
   /** 일반 출력의 ASS PlayRes. 글자 크기·여백 단위의 기준이다. */
   playResX: 384, playResY: 288,
   /** 자료·분할 레이아웃은 PlayRes를 출력 크기(1080×1920)로 바꿔 쓴다. */
   informationPlayResX: 1080, informationPlayResY: 1920,
-  marginV: 40, marginH: 10, outline: 1,
+  marginV: 40, marginH: 10,
+  /** 유튜브식 자막 상자(ASS BorderStyle=3): 여백(Outline 단위)과 색. 렌더러 CAPTION_BOX_*와 같다. */
+  boxPadding: 3, boxColor: 'rgb(0 0 0 / 75%)',
   font: 'Noto Sans CJK KR',
   /**
    * libass는 Fontsize를 글꼴의 usWinAscent+usWinDescent 높이로 맞춘다. Noto Sans CJK KR은 (1160+288)/1000=1.448em.
@@ -39,9 +41,9 @@ export function captionPreviewStyle(edit: Pick<EditState, 'subtitleSize' | 'subt
     lineHeight: render.lineHeight,
     color: edit.subtitleColor,
     fontWeight: edit.subtitleBold ? 700 : 400,
-    // libass 외곽선은 글자 바깥으로 1단위. CSS 획은 가운데 기준이라 두 배 굵기로 그리고 글자를 위에 칠한다.
-    WebkitTextStroke: round(2 * render.outline * unit) + 'cqw #000',
-    paintOrder: 'stroke fill',
+    // 글자 상자는 안쪽 span이 그린다(app.css .subtitle-overlay>span). libass 상자처럼 줄마다 Outline 단위만큼 여백을 둔다.
+    ['--caption-box-padding' as string]: round(render.boxPadding * unit) + 'cqw',
+    ['--caption-box-color' as string]: render.boxColor,
   };
   if (information) return style;
   const marginV = round(render.marginV / render.playResY * 100) + '%';

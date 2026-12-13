@@ -144,3 +144,12 @@
 .editor-output-issue{display:flex;align-items:flex-start;gap:8px;margin:8px 0 0;padding:9px 12px;border:1px solid color-mix(in srgb,#d98b00 40%,var(--border));border-radius:8px;background:color-mix(in srgb,#ffb020 10%,var(--surface,#fff));font-size:12px;line-height:19px}
 .editor-output-issue>svg{flex:none;margin-top:2px;color:#b06e00}
 .editor-output-issue b{font-weight:650;margin-right:4px}
+
+/* 유튜브식 자막 상자: 줄마다 반투명 검은 배경. 여백·색은 captionPreviewStyle이 MP4 렌더러 값으로 넣는다. */
+.subtitle-overlay>span {
+  background: var(--caption-box-color, rgb(0 0 0 / 75%));
+  /* MP4와 같이 좌우 여백만 둔다(위아래 여백은 두 줄 상자를 겹치게 한다). */
+  padding: 0 var(--caption-box-padding, .3em);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}

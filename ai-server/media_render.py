@@ -24,7 +24,7 @@ from auto_crop_render import (AutoCropSelection, CropPlan, MAX_CROP_COMMAND_BYTE
 from full_tracking_engine_process import process_options, terminate_tree
 from information_layout import validate_layout, layout_graph
 from full_tracking_store import checked_source, create_store, source_key
-from media_render_captions import (CaptionSegment, MAX_JSON_BYTES, validate_captions,
+from media_render_captions import (CAPTION_BOX_STYLE, CaptionSegment, MAX_JSON_BYTES, validate_captions,
                                    validate_caption_totals, build_ass, MAX_ASS_BYTES, MAX_ASS_EVENTS)
 
 MAX_OUTPUT_BYTES = 128 * 1024 ** 2
@@ -497,7 +497,7 @@ class RenderSession:
             color = "&H00" + edit.subtitleColor[5:7] + edit.subtitleColor[3:5] + edit.subtitleColor[1:3]
             alignment = {"bottom": 2, "center": 5, "top": 8}[edit.subtitlePosition]
             caption_filter = (f"subtitles=filename={name}:force_style='FontName={FONT_NAME},FontSize={edit.subtitleSize},"
-                        f"PrimaryColour={color},Bold={-1 if edit.subtitleBold else 0},Alignment={alignment},MarginV=40'")
+                        f"PrimaryColour={color},Bold={-1 if edit.subtitleBold else 0},Alignment={alignment},MarginV=40,{CAPTION_BOX_STYLE}'")
         if caption_filter:
             filters += (";[auto_crop]" if crop_plan is not None else ",") + caption_filter
         if crop_plan is not None:
@@ -530,6 +530,10 @@ class RenderSession:
                           "-r", "30", "-fps_mode", "cfr", "-af", "atrim=start=0,aresample=async=1:first_pts=0"]
         else:
             arguments += ["-vf", filters]
+        if crop_plan is None:
+            # 화면이 소리보다 늦게 시작하는 원본(예: video start_time 0.25초)을 0초부터 자르면 화면 길이가 모자라
+            # 출력 검사(±0.2초)에 걸린다. cfr은 원본 프레임 수를 유지한 채 빈 앞부분을 첫 프레임으로 채운다.
+            arguments += ["-fps_mode", "cfr"]
         if self.on_progress is not None:
             (self.directory / "progress.txt").unlink(missing_ok=True)
             arguments += ["-progress", "progress.txt"]

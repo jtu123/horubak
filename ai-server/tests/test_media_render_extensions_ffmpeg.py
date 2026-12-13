@@ -174,8 +174,8 @@ def test_actual_ass_base_font_size_and_position_match_legacy_srt(tmp_path, tools
     (tmp_path / "canonical.ass").write_text(build_ass(edit), encoding="utf-8")
     (tmp_path / "legacy.srt").write_text("1\n00:00:01,000 --> 00:00:03,000\n고정 응답\n", encoding="utf-8")
     frames = []
-    for filters in ["subtitles=filename=canonical.ass:force_style='FontName=Noto Sans CJK KR,FontSize=22,PrimaryColour=&H00ffffff,Bold=0,Alignment=8,MarginV=40'",
-                    "subtitles=filename=legacy.srt:force_style='FontName=Noto Sans CJK KR,FontSize=22,PrimaryColour=&H00ffffff,Bold=0,Alignment=8,MarginV=40'"]:
+    for filters in ["subtitles=filename=canonical.ass:force_style='FontName=Noto Sans CJK KR,FontSize=22,PrimaryColour=&H00ffffff,Bold=0,Alignment=8,MarginV=40,BorderStyle=3,Outline=3,Shadow=0,OutlineColour=&H40000000'",
+                    "subtitles=filename=legacy.srt:force_style='FontName=Noto Sans CJK KR,FontSize=22,PrimaryColour=&H00ffffff,Bold=0,Alignment=8,MarginV=40,BorderStyle=3,Outline=3,Shadow=0,OutlineColour=&H40000000'"]:
         frames.append(native([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=black:size=384x288:rate=30:duration=4",
                               "-vf", filters, "-ss", "1.5", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], cwd=tmp_path))
     for index, pixels in enumerate(frames):
