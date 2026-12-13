@@ -20,24 +20,22 @@ export function useNaturalCommand() {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [requests] = useState(createNaturalEditRequests);
+  /** 해석은 끝났지만 아직 적용하지 않은 변경. 사용자가 [적용]을 눌러야 반영된다. */
+  const [pending, setPending] = useState<{ patch: Partial<EditState>; summary: string } | null>(null);
 
   const cancel = useCallback(() => {
-    requests.invalidate(); setLoading(false);
+    requests.invalidate(); setLoading(false); setPending(previous => { if (previous) setMessage('편집 상태가 바뀌어 확인 중이던 변경을 취소했어요. 다시 요청해 주세요.'); return null; });
     setMessage(current => current === NATURAL_COMMAND_PENDING ? '편집 상태가 바뀌어 이전 요청을 취소했어요. 다시 요청해 주세요.' : current);
   }, [requests]);
   /** 화면을 떠날 때: 진행 중인 요청의 결과만 버리고 문구는 그대로 둔다. */
   const invalidate = useCallback(() => requests.invalidate(), [requests]);
 
-  const apply = async ({ edit, duration, commit, notify }: {
-    edit: EditState;
-    duration: number;
-    commit: (patch: Partial<EditState>) => boolean;
-    notify: ReturnType<typeof useWorkspace>['notify'];
-  }) => {
+  /** 요청을 해석만 한다. 결과는 pending에 담기고, confirm()으로 적용한다. */
+  const apply = async ({ edit, duration }: { edit: EditState; duration: number }) => {
     const instruction = command.trim();
     if (!instruction) { setMessage('편집 요청을 입력해 주세요.'); return; }
     const pending = requests.begin();
-    setLoading(true); setMessage(NATURAL_COMMAND_PENDING);
+    setPending(null); setLoading(true); setMessage(NATURAL_COMMAND_PENDING);
     try {
       const interpreted = await analysisApi.interpretEdit(instruction, {
         subtitlePosition: edit.subtitlePosition, subtitleSize: edit.subtitleSize, aspectRatio: getOutputProfile(edit.aspectRatio).ratio,
@@ -46,8 +44,7 @@ export function useNaturalCommand() {
       if (!pending.isCurrent()) return;
       const result = validateNaturalEditCommand(interpreted, edit, duration);
       if ('patch' in result) {
-        if (!commit(result.patch)) { setMessage(NOT_APPLIED); return; }
-        setMessage(result.summary); notify('AI 자연어 편집 적용', result.summary);
+        setPending({ patch: result.patch, summary: result.summary }); setMessage('');
       } else {
         setMessage('message' in result ? result.message : result.error);
       }
@@ -55,11 +52,19 @@ export function useNaturalCommand() {
       if (!pending.isCurrent()) return;
       const result = parseNaturalEditCommand(instruction, edit);
       if ('patch' in result) {
-        if (commit(result.patch)) setMessage(`${result.summary} (로컬 보조 해석)`);
-        else setMessage(NOT_APPLIED);
+        setPending({ patch: result.patch, summary: `${result.summary} (로컬 보조 해석)` }); setMessage('');
       } else setMessage('message' in result ? result.message : reason instanceof Error ? reason.message : result.error);
     } finally { if (pending.isCurrent()) setLoading(false); }
   };
 
-  return { command, setCommand, message, loading, cancel, invalidate, apply };
+  /** 확인 중인 변경을 적용한다. 적용하는 순간의 편집 상태에 commit하므로 실행 취소도 된다. */
+  const confirm = ({ commit, notify }: { commit: (patch: Partial<EditState>) => boolean; notify: ReturnType<typeof useWorkspace>['notify'] }) => {
+    if (!pending) return;
+    const { patch, summary } = pending; setPending(null);
+    if (!commit(patch)) { setMessage(NOT_APPLIED); return; }
+    setMessage(summary); notify('AI 자연어 편집 적용', summary);
+  };
+  const dismiss = () => { setPending(null); setMessage('변경하지 않았어요.'); };
+
+  return { command, setCommand, message, loading, pending, cancel, invalidate, apply, confirm, dismiss };
 }

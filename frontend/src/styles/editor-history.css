@@ -12,3 +12,7 @@
 .v3-shortcut-table td{text-align:right;color:var(--muted)}
 .v3-shortcut-table kbd{font:inherit;border:1px solid var(--border);border-radius:4px;padding:3px 6px;background:var(--soft);white-space:nowrap}
 .v3-shortcut-note{font-size:12px;line-height:21px;color:var(--muted)}
+/* 자연어 편집 적용 전 확인 */
+.natural-confirm{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--soft,#f5f6f8);font-size:13px}
+.natural-confirm p{margin:0 0 8px}
+.natural-confirm-actions{display:flex;gap:8px}

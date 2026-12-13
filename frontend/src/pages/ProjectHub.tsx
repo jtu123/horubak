@@ -264,7 +264,7 @@ export function ProjectHub() {
     {sample && <p className="hub-sample-note"><Info size={13} aria-hidden="true" />{match ? '실제 경기 영상 · 미리 정한 후보 구간' : '후보·근거는 제작 흐름을 위한 샘플입니다.'}</p>}
     {!sample && <ProjectProgress signedIn={canAnalyze}
       sourceStored={transcriptState.configured === true ? !!(transcriptState.source || recommendations.source) : !!project.sourceUploaded}
-      transcript={transcriptState} recommendation={{ state: recommendations.job?.state ?? null, configured: recommendations.configured, reason: recommendations.reason }}
+      transcript={transcriptState} recommendation={{ state: recommendations.job?.state ?? null, configured: recommendations.configured, reason: recommendations.reason, createdAt: recommendations.job?.createdAt, updatedAt: recommendations.job?.updatedAt }}
       candidateCount={candidates.length} clipCount={clips.length} editable={editable}
       output={{ ready: outputStatus.state === 'ready', label: outputStatus.label, href: active ? '/projects/' + project.id + '/results?clip=' + encodeURIComponent(active.id) : null }}
       onGo={value => { const next = new URLSearchParams(params); next.set('tab', value); setParams(next); }}

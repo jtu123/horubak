@@ -10,6 +10,16 @@ type StepState = 'done' | 'active' | 'blocked' | 'todo';
 interface Action { label: string; onClick?: () => void; href?: string; disabled?: string }
 interface Step { key: string; title: string; state: StepState; detail: string; action?: Action }
 
+/** 작업 시작부터 마지막 갱신까지 걸린 시간. 완료된 작업에서는 실제 처리 시간이다. */
+export function elapsedLabel(createdAt?: string | null, updatedAt?: string | null) {
+  const seconds = (Date.parse(updatedAt ?? '') - Date.parse(createdAt ?? '')) / 1000;
+  if (!Number.isFinite(seconds) || seconds < 0) return '';
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}초`;
+  const minutes = Math.floor(seconds / 60), rest = Math.round(seconds % 60);
+  return minutes < 60 ? `${minutes}분${rest ? ` ${rest}초` : ''}` : `${Math.floor(minutes / 60)}시간 ${minutes % 60}분`;
+}
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+
 const percent = (done: number, total: number) => total > 0 ? Math.min(100, Math.max(0, Math.round(done / total * 100))) : 0;
 
 /**
@@ -18,7 +28,7 @@ const percent = (done: number, total: number) => total > 0 ? Math.min(100, Math.
  */
 export function ProjectProgress({ signedIn, sourceStored, transcript, recommendation, candidateCount, clipCount, editable, output, onGo, onStartTranscript }: {
   signedIn: boolean; sourceStored: boolean; transcript: ProjectTranscriptState;
-  recommendation: { state: string | null; configured: boolean | null; reason: string | null };
+  recommendation: { state: string | null; configured: boolean | null; reason: string | null; createdAt?: string | null; updatedAt?: string | null };
   candidateCount: number; clipCount: number; editable: boolean;
   output: { ready: boolean; label: string; href: string | null };
   onGo: (tab: ProgressTab) => void; onStartTranscript: () => void;
@@ -30,12 +40,15 @@ export function ProjectProgress({ signedIn, sourceStored, transcript, recommenda
       : !transcript.supported ? '최대 4GiB·10시간의 MP4·MOV 원본만 전사할 수 있습니다.'
         : !sourceStored ? '원본 영상이 서버에 저장되지 않았습니다. 원본 탐색에서 원본을 연결해 주세요.' : '';
   const steps: Step[] = [
-    sourceStored
-      ? { key: 'source', title: '원본 저장', state: 'done', detail: '서버에 보관됨' }
-      : { key: 'source', title: '원본 저장', state: 'blocked', detail: '원본 영상이 서버에 저장되지 않았습니다.',
+    transcript.operation === 'upload' || transcript.operation === 'preparing'
+      ? { key: 'source', title: '원본 저장·전처리', state: 'active', detail: transcript.operation === 'upload' ? '원본 업로드 중' : '원본 길이·형식 확인 중' }
+    : sourceStored
+      ? { key: 'source', title: '원본 저장·전처리', state: 'done',
+        detail: transcript.source ? `확인 완료 · ${clock(transcript.source.duration)} · ${transcript.source.width}×${transcript.source.height}` : '서버에 보관됨' }
+      : { key: 'source', title: '원본 저장·전처리', state: 'blocked', detail: '원본 영상이 서버에 저장되지 않았습니다.',
         action: { label: '원본 연결', onClick: () => onGo('source'), disabled: signedIn ? undefined : '로그인 후 사용할 수 있습니다.' } },
     job?.state === 'completed'
-      ? { key: 'transcript', title: '한국어 전사', state: 'done', detail: `발화 ${job.segmentCount}개`, action: { label: '전사 보기', onClick: () => onGo('source') } }
+      ? { key: 'transcript', title: '한국어 전사', state: 'done', detail: `발화 ${job.segmentCount}개` + (elapsedLabel(job.createdAt, job.updatedAt) ? ` · 처리 ${elapsedLabel(job.createdAt, job.updatedAt)}` : ''), action: { label: '전사 보기', onClick: () => onGo('source') } }
       : transcriptActive
         ? { key: 'transcript', title: '한국어 전사', state: 'active',
           detail: job && job.duration > 0 ? `진행 중 ${percent(job.processedSeconds, job.duration)}%` : transcript.operation === 'upload' ? '원본 업로드 중' : '시작하는 중',
@@ -46,7 +59,7 @@ export function ProjectProgress({ signedIn, sourceStored, transcript, recommenda
           : { key: 'transcript', title: '한국어 전사', state: 'todo', detail: transcript.loading ? '확인하는 중' : '자막·맥락 검토에 필요해요.',
             action: { label: '전사 시작', onClick: onStartTranscript, disabled: transcriptBlocked || (transcript.loading ? '전사 상태를 확인하는 중입니다.' : undefined) } },
     candidateCount > 0
-      ? { key: 'candidates', title: '추천 후보', state: 'done', detail: `후보 ${candidateCount}개`, action: { label: '후보 보기', onClick: () => onGo('candidates') } }
+      ? { key: 'candidates', title: '추천 후보', state: 'done', detail: `후보 ${candidateCount}개` + (recommendation.state === 'completed' && elapsedLabel(recommendation.createdAt, recommendation.updatedAt) ? ` · 처리 ${elapsedLabel(recommendation.createdAt, recommendation.updatedAt)}` : ''), action: { label: '후보 보기', onClick: () => onGo('candidates') } }
       : recommendation.state && ['queued', 'running', 'cancelling'].includes(recommendation.state)
         ? { key: 'candidates', title: '추천 후보', state: 'active', detail: '후보를 찾는 중', action: { label: '진행 보기', onClick: () => onGo('candidates') } }
         : { key: 'candidates', title: '추천 후보', state: recommendation.state === 'failed' ? 'blocked' : 'todo',

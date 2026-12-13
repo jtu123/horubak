@@ -16,6 +16,21 @@ import { SourcePoster } from '../SourcePoster';
 
 type SourceRef = ReturnType<typeof useRecommendations>['source'];
 
+export type ClipStatus = 'all' | 'recommended' | 'manual' | 'edited' | 'context';
+export const CLIP_STATUSES: ReadonlyArray<readonly [ClipStatus, string]> = [
+  ['all', '모든 상태'], ['recommended', '추천에서 만든 클립'], ['manual', '직접 만든 클립'], ['edited', '편집한 클립'], ['context', '맥락 보정한 클립'],
+];
+/** 클립 상태 필터. 편집 여부는 만든 뒤 1초 넘게 지나 저장된 적이 있는지로 판단한다. */
+export function matchesClipStatus(clip: Clip, status: ClipStatus) {
+  switch (status) {
+    case 'recommended': return !!clip.recommendationRef || !!clip.recommendationCandidate;
+    case 'manual': return !clip.recommendationRef && !clip.recommendationCandidate;
+    case 'edited': return Date.parse(clip.updatedAt) - Date.parse(clip.createdAt) > 1000;
+    case 'context': return !!clip.edit.contextApplied;
+    default: return true;
+  }
+}
+
 export interface ClipsTabProps {
   project: Project;
   clips: Clip[];
@@ -61,6 +76,7 @@ export function ClipsTab(props: ClipsTabProps) {
   const { project, clips, active, sample, editable, canAnalyze, editReason, sceneSource, sceneReason, layout, setLayout, scene } = props;
   const { moveClip, duplicateClip, renameClip, deleteClip, setSceneSelection, notify } = useWorkspace();
   const [clipQuery, setClipQuery] = useState('');
+  const [clipStatus, setClipStatus] = useState<ClipStatus>('all');
   const [clipSort, setClipSort] = useState('saved');
   const [selecting, setSelecting] = useState(false);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
@@ -80,16 +96,16 @@ export function ClipsTab(props: ClipsTabProps) {
     (next ?? actions?.querySelector<HTMLButtonElement>('button[data-clip-edit]'))?.focus();
   }, [project.clips]);
 
-  const searching = !!searchText(clipQuery);
+  const searching = !!searchText(clipQuery) || clipStatus !== 'all';
   const orderLocked = searching || clipSort !== 'saved';
-  const visibleClips = searchClips(clips, clipQuery).sort((a, b) => clipSort === 'start' ? a.edit.start - b.edit.start
+  const visibleClips = searchClips(clips, clipQuery).filter(clip => matchesClipStatus(clip, clipStatus)).sort((a, b) => clipSort === 'start' ? a.edit.start - b.edit.start
     : clipSort === 'name' ? a.title.localeCompare(b.title, 'ko')
       : clipSort === 'recent' ? b.updatedAt.localeCompare(a.updatedAt) : 0);
   const selectedClips = clips.filter(clip => selectedClipIds.includes(clip.id));
   const allVisibleSelected = visibleClips.length > 0 && visibleClips.every(clip => selectedClipIds.includes(clip.id));
   const sceneIssue = sceneReason(selectedClipIds.length);
 
-  const clearClipSearch = () => { setClipQuery(''); setSelectedClipIds([]); clipSearchInput.current?.focus(); };
+  const clearClipSearch = () => { setClipQuery(''); setClipStatus('all'); setSelectedClipIds([]); clipSearchInput.current?.focus(); };
   const moveSavedClip = (clipId: string, direction: -1 | 1, button: HTMLButtonElement) => {
     if (!orderLocked && moveClip(project.id, clipId, direction)) pendingMoveFocus.current = button;
   };
@@ -114,6 +130,9 @@ export function ClipsTab(props: ClipsTabProps) {
           onChange={event => { setClipQuery(event.target.value); setSelectedClipIds([]); }} />
         {clipQuery && <button className="icon-button" aria-label="클립 검색 지우기" onClick={clearClipSearch}><X size={14} /></button>}
       </label>
+      <select aria-label="클립 상태" value={clipStatus} onChange={event => { setClipStatus(event.target.value as ClipStatus); setSelectedClipIds([]); }}>
+        {CLIP_STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
       <button ref={props.selectionTrigger} className="btn secondary" aria-pressed={selecting} onClick={() => { setSelecting(value => !value); setSelectedClipIds([]); }}>
         <CheckSquare size={15} />{selecting ? '선택 취소' : '선택'}
       </button>

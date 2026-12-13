@@ -11,7 +11,7 @@ import type { Candidate, EditState } from '../types';
 import { transcriptPreview } from '../transcript-words';
 import { Modal } from '../components/Modal';
 import { getOutputProfile } from '../output-profile';
-import { EMPTY_EDIT_HISTORY, rememberEdit, stepEditHistory } from '../edit-history';
+import { EMPTY_EDIT_HISTORY, loadEditHistories, rememberEdit, saveEditHistories, stepEditHistory } from '../edit-history';
 import type { EditHistories } from '../edit-history';
 import { MP4_RENDER_ENABLED } from '../services/api';
 import { renderEditIssue, supportsInformationLayout, supportsWordHighlight } from '../services/media-render';
@@ -115,7 +115,9 @@ export function Editor() {
   useEffect(() => { setTime(clip?.edit.start ?? 0); setPlaying(false); setReview(null); setTranscriptQuery(''); }, [id, clipId]);
 
   // ── 편집 이력 (클립마다 따로, 최근 20개, 새로고침하면 초기화) ──
-  const [histories, setHistories] = useState<EditHistories>({});
+  // 실행 취소 이력은 탭을 닫기 전까지 유지한다(새로고침해도 남음). 탭마다 따로 보관한다.
+  const [histories, setHistories] = useState<EditHistories>(loadEditHistories);
+  useEffect(() => saveEditHistories(histories), [histories]);
   const historyKey = project && clip ? project.id + ':' + clip.id : '';
   const history = histories[historyKey] ?? EMPTY_EDIT_HISTORY;
   const commit = useCallback((patch: Partial<EditState>) => {
@@ -288,7 +290,8 @@ export function Editor() {
           {rightTab === 'ai' && <AiInspector mode={aiMode} onMode={setAiMode} project={project} clip={clip} edit={edit} sample={sample} selected={selected}
             canAnalyze={canAnalyze} ownerId={user?.id} transcriptState={transcriptState} rangeIssue={error} pinnedContextIssue={pinnedContextIssue}
             context={{ loading: contextReview.loading, error: contextReview.error, onCheck: checkContext }}
-            natural={natural} onApplyNatural={() => void natural.apply({ edit, duration: project.duration, commit, notify })}
+            natural={natural} onApplyNatural={() => void natural.apply({ edit, duration: project.duration })}
+            onConfirmNatural={() => natural.confirm({ commit, notify })}
             information={information} informationSaved={syncStatus !== 'saving' && !storageError} canRenderInformation={supportsInformationLayout(renderConfig.config)}
             commit={commit} onReview={setReview} onOpenSource={() => setLeftTab('source')} onSeek={seek} onPause={() => setPlaying(false)} />}
         </div>

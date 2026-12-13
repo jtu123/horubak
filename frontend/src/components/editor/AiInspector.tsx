@@ -12,7 +12,7 @@ export type AiMode = 'context' | 'command' | 'screen';
 
 /** 편집 화면 오른쪽 "AI 검토" 패널: 맥락 확인 / 말로 편집하기 / 화면 보존(자료 분석). */
 export function AiInspector({ mode, onMode, project, clip, edit, sample, selected, canAnalyze, ownerId, transcriptState, rangeIssue, pinnedContextIssue,
-  context, natural, onApplyNatural, information, informationSaved, canRenderInformation, commit, onReview, onOpenSource, onSeek, onPause }: {
+  context, natural, onApplyNatural, onConfirmNatural, information, informationSaved, canRenderInformation, commit, onReview, onOpenSource, onSeek, onPause }: {
   mode: AiMode;
   onMode: (value: AiMode) => void;
   project: Project;
@@ -29,6 +29,8 @@ export function AiInspector({ mode, onMode, project, clip, edit, sample, selecte
   context: { loading: boolean; error: string; onCheck: () => void };
   natural: ReturnType<typeof useNaturalCommand>;
   onApplyNatural: () => void;
+  /** 해석된 변경을 사용자가 확인하고 적용할 때 */
+  onConfirmNatural: () => void;
   information: ReturnType<typeof useInformationAnalysis>;
   informationSaved: boolean;
   canRenderInformation: boolean;
@@ -75,9 +77,16 @@ export function AiInspector({ mode, onMode, project, clip, edit, sample, selecte
       <textarea id="natural-command" className="text-input" rows={3} maxLength={500} disabled={natural.loading} value={natural.command}
         onChange={event => natural.setCommand(event.target.value)} placeholder="예: 자막을 위로 옮겨줘" aria-describedby="natural-command-status" />
       <button type="button" className="btn secondary full" disabled={natural.loading || !natural.command.trim()}
-        onClick={onApplyNatural}>
-        {natural.loading ? '명령 해석 중…' : '명령 해석·적용'}
+        title={!natural.command.trim() ? '편집 요청을 먼저 입력해 주세요.' : undefined} onClick={onApplyNatural}>
+        {natural.loading ? '명령 해석 중…' : '명령 해석'}
       </button>
+      {natural.pending && <div className="natural-confirm" role="alert">
+        <p><b>이렇게 바꿀까요?</b><br />{natural.pending.summary}</p>
+        <div className="natural-confirm-actions">
+          <button type="button" className="btn primary" onClick={onConfirmNatural}>적용</button>
+          <button type="button" className="btn secondary" onClick={natural.dismiss}>취소</button>
+        </div>
+      </div>}
       <p id="natural-command-status" className="v3-tool-footnote" role="status" aria-live="polite">{natural.message}</p>
     </div>}
 
