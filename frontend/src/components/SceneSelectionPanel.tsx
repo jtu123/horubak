@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, Eye, Film, Layers3, Pencil, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, Eye, Film, Layers3, Pencil, PlayCircle, X } from 'lucide-react';
 import { sceneSelectionIssue } from '../scene-selection';
 import { formatTime } from '../lib';
 import { getProjectClips } from '../workspace-model';
@@ -8,6 +8,7 @@ import type { AspectRatio, Candidate, Clip, Project } from '../types';
 import { Modal } from './Modal';
 import { VideoPreview } from './VideoPreview';
 import { CandidateEvidence } from './CandidateEvidence';
+import { SceneSequencePreview, playableScenes } from './SceneSequencePreview';
 import './scene-workflow.css';
 import type { useAssemblyRender } from '../services/useAssemblyRender';
 
@@ -22,6 +23,7 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
   const [evidenceMode, setEvidenceMode] = useState(false);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [sequenceOpen, setSequenceOpen] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
   const selection = project.sceneSelection;
@@ -37,7 +39,10 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
   const invalidEvidence = candidate?.evidence?.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end)
     || item.start < 0 || item.end > project.duration || item.end <= item.start) ?? false;
   const total = rows.reduce((sum, row) => sum + (row.clip ? row.clip.edit.end - row.clip.edit.start : 0), 0);
-  useEffect(() => { setPreviewId(null); setPlaying(false); setEvidenceMode(false); },
+  const sequence = playableScenes(rows.map(row => row.clip), project.duration);
+  const sequenceBlocked = blocked ? (issue ?? '서버 원본을 확인한 뒤 미리 볼 수 있어요.') : !sequence.length ? '재생할 수 있는 장면이 없어요.' : '';
+  const closeSequence = useCallback(() => setSequenceOpen(false), []);
+  useEffect(() => { setPreviewId(null); setPlaying(false); setEvidenceMode(false); setSequenceOpen(false); },
     [project.id, source?.uploadId, source?.generation, source?.checksum]);
   useLayoutEffect(() => {
     const id = pendingFocus.current;
@@ -87,6 +92,8 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
     {pendingSave && <p className="muted" role="status">변경 내용 저장 중…</p>}
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
     <div className="scene-selection-footer">{rows.length > 0 && !issue && <span>총 {formatTime(total)}</span>}
+      <button type="button" className="btn secondary" data-scene-export="sequence" disabled={!!sequenceBlocked} title={sequenceBlocked || undefined}
+        onClick={() => setSequenceOpen(true)}><PlayCircle size={15} />이어서 미리보기</button>
       <button type="button" className="btn secondary" data-scene-export="plan" disabled={!selection || blocked || pendingSave || !!saveError} onClick={onExport}><Download size={15} />합본 계획 받기</button></div>
     <div className="scene-selection-footer">
       <label>합본 화면 비율 <select aria-label="합본 화면 비율" value={assembly?.aspectRatio ?? '9:16'} disabled={!assembly || assembly.rendering}
@@ -102,6 +109,7 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
       ? '이 화면을 떠나도 출력은 계속되며, 결과 화면의 출력 기록에서 받을 수 있어요.'
       : '다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단합니다. 저장 후 다시 시도해 주세요.'}</p>}
     <p className="muted scene-selection-note">계획 받기는 JSON 파일입니다. MP4는 위 합본 출력으로 받을 수 있어요.</p>
+    {sequenceOpen && !sequenceBlocked && <SceneSequencePreview project={project} scenes={sequence} sourceVersion={source?.uploadId} onClose={closeSequence} />}
     {preview && <Modal title="선택 장면 살펴보기" onClose={() => { setPreviewId(null); setPlaying(false); }}>
       {issue ? <p className="field-error" role="alert">{issue}</p> : <VideoPreview project={project}
         edit={evidenceMode ? { ...preview.edit, start: 0, end: project.duration, subtitleVisible: false, layout: 'full',
