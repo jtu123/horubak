@@ -208,3 +208,23 @@ def test_resume_status_matches_legacy_runtime_compatibility(current, monkeypatch
         jobs.resume_job(store, identity)
     monkeypatch.setattr(jobs, 'configuration', lambda: (_ for _ in ()).throw(TrackingFailure('RECOMMENDATION_DISABLED', 'off')))
     assert not jobs.job_status(store, identity)['resumeAllowed']
+
+
+@pytest.mark.parametrize('failures, expected', [(1, 'completed'), (2, 'partial')])
+def test_invalid_model_output_is_retried_once_with_the_same_evidence(current, monkeypatch, failures, expected):
+    store = MemoryStore()
+    saved = legacy(current)
+    monkeypatch.setattr(jobs, 'configuration', lambda: saved)
+    identity = str(uuid.uuid4())
+    jobs.create_job(store, identity, source(60), {'purpose': '관측', 'signals': ['visual']})
+    calls = []
+
+    def flaky(*args):
+        calls.append(args)
+        if len(calls) <= failures:
+            raise TrackingFailure('MODEL_RESPONSE_INVALID', '규칙을 어긴 후보')
+        return recommend(*args)
+
+    result = jobs.run_job(store, identity, collect=collect, recommend=flaky)
+    assert len(calls) == 2, '같은 구간은 최대 한 번만 다시 묻는다'
+    assert result['state'] == expected

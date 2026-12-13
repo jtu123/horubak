@@ -465,7 +465,14 @@ def run_job(store, job_id, external_guard=None, collect=None, recommend=None, ev
                 guard(); release()
                 update_state(store, job_id, {'phase': 'generating'}, run_id=run_id)
                 try:
-                    candidates = recommend(store, plan, pack, start, end, guard)
+                    try:
+                        candidates = recommend(store, plan, pack, start, end, guard)
+                    except TrackingFailure as first:
+                        # 모델이 가끔 시간·근거 규칙을 어긴 후보만 돌려준다. 같은 근거로 한 번만 다시 묻는다.
+                        if first.code != 'MODEL_RESPONSE_INVALID':
+                            raise
+                        guard()
+                        candidates = recommend(store, plan, pack, start, end, guard)
                 except TrackingFailure as error:
                     if is_rate_limited(error):
                         stop_error = error
