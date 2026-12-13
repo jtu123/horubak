@@ -69,7 +69,7 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
           };
         }
       } else {
-        const { subtitle: _manual, subtitleHighlightColor: _color, subtitleWordHighlight: _words, ...edit } = expected.clips[0]!.edit;
+        const { subtitle: _manual, subtitleHighlightColor: _color, subtitleWordHighlight: _words, informationAnalysisId: _analysisId, ...edit } = expected.clips[0]!.edit;
         payload = { ownerId: expected.ownerId, projectId: expected.projectId, clipId: expected.clips[0]!.clipId, source: expected.source, edit: { ...edit, subtitleSrt } };
       }
       if (expected.clips.some(clip => clip.informationAnalysis)) {
@@ -78,9 +78,6 @@ export function mountCloudRender(app: Express, db: Database, security: Security,
         const inputPayload = payload as { edit: Record<string, unknown> };
         delete (payload as Record<string, unknown>).informationAnalysis;
         inputPayload.edit.informationAnalysis = expected.clips[0]!.informationAnalysis;
-        delete inputPayload.edit.informationAnalysisId;
-      } else if (payload && typeof payload === 'object' && 'edit' in payload) {
-        delete (payload as { edit: Record<string, unknown> }).edit.informationAnalysisId;
       }
       const body = JSON.stringify(payload);
       if (mode !== 'base' && Buffer.byteLength(body, 'utf8') > MAX_INTERNAL_RENDER_BYTES) throw new HttpError(413, 'MEDIA_RENDER_INPUT_LIMIT', '출력 자막이 요청 한도를 초과했습니다.');

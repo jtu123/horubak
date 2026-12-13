@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, Eye, Film, Layers3, Pencil, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, Eye, Film, Layers3, Pencil, PlayCircle, X } from 'lucide-react';
 import { sceneSelectionIssue } from '../scene-selection';
 import { formatTime } from '../lib';
 import { getProjectClips } from '../workspace-model';
@@ -8,10 +8,13 @@ import type { AspectRatio, Candidate, Clip, Project } from '../types';
 import { Modal } from './Modal';
 import { VideoPreview } from './VideoPreview';
 import { CandidateEvidence } from './CandidateEvidence';
+import { SceneSequencePreview, playableScenes } from './SceneSequencePreview';
 import './scene-workflow.css';
 import type { useAssemblyRender } from '../services/useAssemblyRender';
+import type { PlaybackTranscriptSource } from '../services/usePlaybackTranscript';
 
-export function SceneSelectionPanel({ project, source, pendingSave, saveError, onChange, onClear, onEdit, onExport, assembly }: {
+export function SceneSelectionPanel({ project, source, pendingSave, saveError, onChange, onClear, onEdit, onExport, assembly, transcript }: {
+  transcript: PlaybackTranscriptSource;
   project: Project; source: FullSource | null; pendingSave: boolean; saveError: string;
   onChange: (clipIds: string[]) => boolean; onClear: () => boolean; onEdit: (clip: Clip) => void; onExport: () => void;
   assembly?: ReturnType<typeof useAssemblyRender>;
@@ -24,6 +27,7 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
   const [playing, setPlaying] = useState(false);
   const onTime = useCallback((value: number) => setTime(value), []);
   const onPlaying = useCallback((value: boolean) => setPlaying(value), []);
+  const [sequenceOpen, setSequenceOpen] = useState(false);
   const selection = project.sceneSelection;
   const order = Array.isArray(selection?.clipIds) ? selection.clipIds.filter(id => typeof id === 'string').slice(0, 20) : [];
   const orderKey = JSON.stringify(order);
@@ -37,7 +41,10 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
   const invalidEvidence = candidate?.evidence?.some(item => !Number.isFinite(item.start) || !Number.isFinite(item.end)
     || item.start < 0 || item.end > project.duration || item.end <= item.start) ?? false;
   const total = rows.reduce((sum, row) => sum + (row.clip ? row.clip.edit.end - row.clip.edit.start : 0), 0);
-  useEffect(() => { setPreviewId(null); setPlaying(false); setEvidenceMode(false); },
+  const sequence = playableScenes(rows.map(row => row.clip), project.duration);
+  const sequenceBlocked = blocked ? (issue ?? '서버 원본을 확인한 뒤 미리 볼 수 있어요.') : !sequence.length ? '재생할 수 있는 장면이 없어요.' : '';
+  const closeSequence = useCallback(() => setSequenceOpen(false), []);
+  useEffect(() => { setPreviewId(null); setPlaying(false); setEvidenceMode(false); setSequenceOpen(false); },
     [project.id, source?.uploadId, source?.generation, source?.checksum]);
   useLayoutEffect(() => {
     const id = pendingFocus.current;
@@ -86,7 +93,7 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
     {!source && !issue && <p className="muted">서버 원본을 확인한 후 선택 순서를 저장할 수 있어요.</p>}
     {pendingSave && <p className="muted" role="status">변경 내용 저장 중…</p>}
     {saveError && <p className="field-error" role="alert">{saveError}</p>}
-    <div className="scene-selection-footer">{rows.length > 0 && !issue && <span>총 {formatTime(total)}</span>}
+    <div className="scene-selection-footer"><button type="button" className="btn secondary" disabled={!!sequenceBlocked} title={sequenceBlocked || undefined} onClick={() => setSequenceOpen(true)}><PlayCircle size={15} />이어서 미리보기</button>{rows.length > 0 && !issue && <span>총 {formatTime(total)}</span>}
       <button type="button" className="btn secondary" data-scene-export="plan" disabled={!selection || blocked || pendingSave || !!saveError} onClick={onExport}><Download size={15} />합본 계획 받기</button></div>
     <div className="scene-selection-footer">
       <label>합본 화면 비율 <select aria-label="합본 화면 비율" value={assembly?.aspectRatio ?? '9:16'} disabled={!assembly || assembly.rendering}
@@ -100,6 +107,7 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
     <p className="muted scene-selection-note" role="status">{assembly?.rendering ? '영상 생성과 전송이 끝나면 MP4를 내려받아요.' : assembly?.issue ?? (!assembly ? '합본 출력 서버 연결 준비 중' : '모든 장면에 적용 · 개별 편집값은 유지')}</p>
     {assembly?.rendering && <p className="muted scene-selection-note">다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단합니다. 저장 후 다시 시도해 주세요.</p>}
     <p className="muted scene-selection-note">계획 받기는 JSON 파일입니다. MP4는 위 합본 출력으로 받을 수 있어요.</p>
+    {sequenceOpen && !sequenceBlocked && source && <SceneSequencePreview project={project} scenes={sequence} transcript={transcript} source={source} onClose={closeSequence} />}
     {preview && <Modal title="선택 장면 살펴보기" onClose={() => { setPreviewId(null); setPlaying(false); }}>
       {issue ? <p className="field-error" role="alert">{issue}</p> : <VideoPreview project={project}
         edit={evidenceMode ? { ...preview.edit, start: 0, end: project.duration, subtitleVisible: false, layout: 'full',

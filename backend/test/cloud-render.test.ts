@@ -221,6 +221,37 @@ test('assembly executes only saved ordered clips and source, without changing st
   assert.deepEqual(f.settings.requests, ['/api/media/config', '/api/media/render-assembly']);
 });
 
+test('assembly omits saved analysis references in either order without losing supported caption edits', async t => {
+  const f = await fixture(t, 263), body = assemblyInput(f);
+  const informationAnalysisId = randomUUID();
+  Object.assign(f.project.clips[0].edit, { start: 160, end: 200, layout: 'full', informationAnalysisId,
+    subtitleVisible: true, subtitleWordHighlight: true, subtitleHighlightKeywords: ['슈팅'] });
+  Object.assign(f.project.clips[1].edit, { start: 40, end: 70, layout: 'full', subtitleVisible: true, subtitlePosition: 'center' });
+  f.settings.config = { ...config, wordHighlightVersion: 1, assembly: assemblyCapability };
+  const transcript = transcriptFixture(f, [
+    { segmentIndex: 0, startSeconds: 51, endSeconds: 52, text: '전반' },
+    { segmentIndex: 1, startSeconds: 178, endSeconds: 179, text: '슈팅', words: [{ startSeconds: 178, endSeconds: 179, text: '슈팅' }] },
+  ]);
+  for (const clipIds of [body.clipIds, [...body.clipIds].reverse()]) {
+    f.project.sceneSelection.clipIds = clipIds;
+    f.save();
+    const response = await f.assembly({ ...body, clipIds, transcript, aspectRatio: '9:16' });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    const { clips } = f.received.at(-1);
+    assert.deepEqual(clips.map((clip: any) => clip.clipId), clipIds);
+    const a = clips[clipIds.indexOf(f.input.clipId)].edit;
+    assert.equal(Object.hasOwn(a, 'informationAnalysisId'), false);
+    assert.deepEqual([a.cropX, a.scale, a.subtitleWordHighlight, a.captionSegments[0].words[0].startSeconds], [50, 1, true, 18]);
+    assert.equal(clips[1 - clipIds.indexOf(f.input.clipId)].edit.subtitlePosition, 'center');
+    const saved = f.db.prepare('SELECT document FROM projects WHERE id=?').get(f.project.id);
+    assert.equal(JSON.parse(String(saved!.document)).clips[0].edit.informationAnalysisId, informationAnalysisId);
+  }
+  f.project.clips[0].edit.cropX = 51;
+  f.save();
+  assert.equal((await f.assembly({ ...body, clipIds: f.project.sceneSelection.clipIds, transcript })).status, 422);
+});
+
 test('assembly rejects stale versions, changed source fields/order and old executors before rendering', async t => {
   const f = await fixture(t), body = assemblyInput(f);
   for (const patch of [{ workspaceVersion: 1 }, { clipIds: [...body.clipIds].reverse() }, { sourceGeneration: 'old' }]) assert.equal((await f.assembly({ ...body, ...patch })).status, 409);
@@ -378,6 +409,8 @@ test('actual Node assembly JSON is accepted by Python for OFF, mixed ON/OFF, and
     captured.push(f.received.at(-1));
   };
   await capture(body);
+  // Returning to a plain layout preserves this reference in storage, never on the wire.
+  f.project.clips[0].edit.informationAnalysisId = randomUUID();
   for (const clip of f.project.clips) clip.edit.subtitleWordHighlight = true;
   f.save(); await capture(body);
   for (const clip of f.received.at(-1).clips) {

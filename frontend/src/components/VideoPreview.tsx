@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import { FileVideo, Link2, Maximize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { Poster } from './Poster';
 import { SubtitleText } from './SubtitleText';
@@ -19,6 +19,7 @@ import type { InformationAnalysis } from '../information-layout';
 import { InformationCanvas } from './InformationCanvas';
 
 const sampleVideos = new Map<string, Promise<Blob>>();
+const SEEK_TOLERANCE_SECONDS = .35;
 
 function loadSampleVideo(source: string): Promise<Blob> {
   const existing = sampleVideos.get(source);
@@ -62,9 +63,11 @@ export function SourceReconnect({ project }: { project: Project }) {
   }} /></div>;
 }
 
-export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sourceVersion, words, cropPlan, cropIssue, informationAnalysis, controlsTarget }: {
+export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, sequence, sourceVersion, words, cropPlan, cropIssue, informationAnalysis, controlsTarget }: {
   project: Project; edit: EditState; time: number; playing: boolean;
   onTime: (time: number) => void; onPlaying: (playing: boolean) => void; sourceVersion?: string; words?: TranscriptWord[];
+  /** A sequence owns the next seek. Single previews rewind the current clip. */
+  sequence?: { clipId: string; onEnd: () => void; waitingForCaptions: boolean; nextCaptionChange?: number };
   cropPlan?: CropPlan | null; cropIssue?: string | null; informationAnalysis?: InformationAnalysis | null;
   controlsTarget?: HTMLElement | null;
 }) {
@@ -92,19 +95,40 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
   const informationReason = usableInformation && informationMode ? informationFrame(usableInformation, edit.layout as 'material' | 'split', time).reason : '';
   const previewLayout = edit.autoCrop ? 'full' : edit.layout === 'speaker' ? 'speaker' : 'full';
   const automatic = !!edit.autoCrop && !informationMode;
-  const callbacks = useRef({ onTime, onPlaying, playing, start: edit.start, end: edit.end, automatic, cropPlan });
-  callbacks.current = { onTime, onPlaying, playing, start: edit.start, end: edit.end, automatic, cropPlan };
-  const presented = useRef<{ url: string; time: number } | null>(null);
+  const finishClip = (node: HTMLVideoElement) => {
+    node.pause();
+    if (sequence) { sequence.onEnd(); return; }
+    onPlaying(false);
+    node.currentTime = edit.start;
+    onTime(edit.start);
+  };
+  // Keep the pause control active while waiting so a late response cannot undo a user pause.
+  const playMedia = playing && !sequence?.waitingForCaptions;
+  const playback = { onTime, finishClip, playing: playMedia, start: edit.start, end: edit.end, automatic, cropPlan, sequence };
+  const callbacks = useRef(playback);
+  callbacks.current = playback;
+  const presented = useRef<{ url: string; time: number; clipId?: string } | null>(null);
   useEffect(() => {
     const node = video.current;
     if (!node || !url) return;
     return observePresentedFrames(node, mediaTime => {
-      presented.current = { url, time: mediaTime };
       const state = callbacks.current;
+      if (state.sequence) {
+        if (!state.playing || node.seeking) return;
+        if (mediaTime >= state.end && node.currentTime >= state.end) { state.finishClip(node); return; }
+        if (mediaTime < state.start || mediaTime >= state.end || Math.abs(mediaTime - node.currentTime) > SEEK_TOLERANCE_SECONDS) return;
+        presented.current = { url, time: mediaTime, clipId: state.sequence.clipId };
+        // Commit only cue/word changes before this frame is painted. Short cues may fit between timeupdates.
+        if (state.sequence.nextCaptionChange !== undefined && mediaTime >= state.sequence.nextCaptionChange) {
+          flushSync(() => state.onTime(mediaTime));
+        }
+        return;
+      }
+      presented.current = { url, time: mediaTime };
       if (!state.automatic || !state.cropPlan) return;
       Object.assign(node.style, cropVideoStyle(cropFrameAt(state.cropPlan, mediaTime)));
       node.dataset.cropFrame = String(cropFrameIndex(state.cropPlan, mediaTime));
-      if (mediaTime >= state.end && state.playing) { state.onPlaying(false); node.pause(); node.currentTime = state.start; state.onTime(state.start); }
+      if (mediaTime >= state.end && state.playing) state.finishClip(node);
       else state.onTime(mediaTime);
     }) ?? undefined;
   }, [url]);
@@ -151,16 +175,21 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [sampleSource]);
-  useEffect(() => {
+  const sequenceBoundary = !!sequence && (time === edit.start || time === edit.end);
+  useLayoutEffect(() => {
     const node = video.current;
-    if (node && Math.abs(node.currentTime - time) > .35) node.currentTime = time;
-  }, [time, url]);
+    // Commit the new scene position before queued media events can publish the old one.
+    if (sequenceBoundary) presented.current = null;
+    if (node && Math.abs(node.currentTime - time) > (sequenceBoundary ? .001 : SEEK_TOLERANCE_SECONDS)) node.currentTime = time;
+  }, [time, url, sequenceBoundary, sequence?.clipId]);
   useEffect(() => {
     const node = video.current;
     if (!node) return;
-    if (playing) void node.play().catch(() => { onPlaying(false); setError(true); });
-    else node.pause();
-  }, [playing, url, onPlaying]);
+    if (!playMedia) { node.pause(); return; }
+    let active = true;
+    void node.play().catch(() => { if (active) { onPlaying(false); setError(true); } });
+    return () => { active = false; };
+  }, [playMedia, url, onPlaying, sequence?.clipId]);
   useEffect(() => {
     if (!stillSample || !playing) return;
     const timer = window.setInterval(() => onTime(time + .2 >= edit.end ? edit.start : time + .2), 200);
@@ -176,11 +205,19 @@ export function VideoPreview({ project, edit, time, playing, onTime, onPlaying, 
           const duration = event.currentTarget.duration;
           const start = Math.min(Math.max(0, edit.start), Math.max(0, duration));
           event.currentTarget.currentTime = Math.min(Math.max(start, time), Math.max(start, duration - .05));
-        }} onTimeUpdate={event => {
+        }} onSeeking={() => { if (sequence) presented.current = null; }} onTimeUpdate={event => {
           const value = event.currentTarget.currentTime;
-          if (value >= edit.end && playing) { event.currentTarget.pause(); onPlaying(false); event.currentTarget.currentTime = edit.start; onTime(edit.start); }
-          else if (!automatic || !cropPlan) onTime(value);
-        }} onEnded={() => { onPlaying(false); onTime(edit.start); }} onError={() => { setError(true); onPlaying(false); }} /> : match || stillSample ? <div className="sample-visual" style={stillSample ? { transform: 'translate(' + (50 - edit.cropX) * .5 + '%, ' + (50 - edit.cropY) * .5 + '%)' } : undefined}><Poster project={project} candidateId={edit.candidateId} vertical /></div> : <div className="no-video"><FileVideo size={32} /><b>원본을 연결해 주세요</b><p>이 브라우저에서 영상을 재생합니다.</p></div>}
+          if (sequence?.waitingForCaptions || (sequence && !playing && time === edit.end)) return;
+          if (value >= edit.end && playMedia) finishClip(event.currentTarget);
+          else if (!automatic || !cropPlan) {
+            const last = presented.current;
+            const useFrame = sequence && playMedia && !event.currentTarget.seeking && last?.url === url
+              && last?.clipId === sequence.clipId && Math.abs(last.time - value) < SEEK_TOLERANCE_SECONDS;
+            onTime(useFrame ? last.time : value);
+          }
+        }} onEnded={event => {
+          if (playMedia && event.currentTarget.ended) finishClip(event.currentTarget);
+        }} onError={() => { setError(true); onPlaying(false); }} /> : match || stillSample ? <div className="sample-visual" style={stillSample ? { transform: 'translate(' + (50 - edit.cropX) * .5 + '%, ' + (50 - edit.cropY) * .5 + '%)' } : undefined}><Poster project={project} candidateId={edit.candidateId} vertical /></div> : <div className="no-video"><FileVideo size={32} /><b>원본을 연결해 주세요</b><p>이 브라우저에서 영상을 재생합니다.</p></div>}
       </div>
       {usableInformation && informationMode && <InformationCanvas video={video} analysis={usableInformation} layout={edit.layout as 'material' | 'split'} subtitles={edit.subtitleVisible} time={time} />}
       <span className="preview-watermark">{automatic && cropPlan ? '자동 구도 미리보기' : match ? '경기 샘플' : stillSample ? '샘플 이미지' : '원본 미리보기'}</span>

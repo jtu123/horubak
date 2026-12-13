@@ -6,7 +6,7 @@ import { fullTranscriptionApi, requireTranscriptionSource, watchTranscriptionJob
 import { sourceUploadKey, withSourceUpload } from './source-upload';
 import { MAX_FULL_SOURCE_BYTES, MAX_FULL_SOURCE_SECONDS, trackingWindowStart } from '../full-tracking-model';
 import type { FullSource, UploadSession } from '../full-tracking-model';
-import { activeTranscriptionJob, TRANSCRIPT_PAGE_SIZE, TRANSCRIPTION_CHUNK_SECONDS } from '../full-transcription-model';
+import { activeTranscriptionJob, transcriptContextStarts, TRANSCRIPT_PAGE_SIZE, TRANSCRIPTION_CHUNK_SECONDS } from '../full-transcription-model';
 import type { FullTranscriptionJob, FullTranscriptionWindow } from '../full-transcription-model';
 import { validateVideo } from '../lib';
 import { readVideoDuration } from '../video-metadata';
@@ -173,11 +173,8 @@ export function useProjectTranscript(project: Project | undefined, enabled: bool
     if (!job) return [];
     if (job.state !== 'completed' || !source) throw new Error('전체 전사가 완료된 뒤 맥락을 확인해 주세요.');
     const expected = identity;
-    const first = trackingWindowStart(Math.max(0, start - 20), job.duration, TRANSCRIPTION_CHUNK_SECONDS);
-    const last = trackingWindowStart(Math.min(job.duration, end + 20), job.duration, TRANSCRIPTION_CHUNK_SECONDS);
-    const starts = first === last ? [first] : [first, last];
     const results: Utterance[] = [];
-    for (const stamp of starts) {
+    for (const stamp of transcriptContextStarts(start, end, job.duration)) {
       const data = await fullTranscriptionApi.window(project.id, job.id, stamp, signal); requireTranscriptionSource(data.job, source);
       if (data.job.sourceSha256 !== job.sourceSha256) throw new Error('전사 원본의 지문이 변경됐어요. 다시 검토해 주세요.');
       if (signal.aborted || identityRef.current !== expected) throw new Error('전사가 변경됐어요. 현재 구간으로 다시 확인해 주세요.');

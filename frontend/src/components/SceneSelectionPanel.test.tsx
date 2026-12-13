@@ -15,6 +15,7 @@ const project: Project = { id: 'project', title: '두 장면', genre: 'general',
   sceneSelection: { schemaVersion: 1, source: { uploadId: source.uploadId, generation: source.generation, checksum: source.checksum,
     size: source.size, duration: source.duration }, clipIds: ['B', 'A'] } };
 const render = (props: Partial<Parameters<typeof SceneSelectionPanel>[0]> = {}) => renderToStaticMarkup(<SceneSelectionPanel
+  transcript={{ identity: 'none', job: null, loading: false, windowItems: [], contextItems: async () => [] }}
   project={project} source={source} pendingSave={false} saveError="" onChange={() => true} onClear={() => true} onEdit={() => {}} onExport={() => {}} {...props} />);
 const planButton = (html: string) => html.match(/<button[^>]*data-scene-export="plan"[^>]*>/)?.[0];
 const mp4Button = (html: string) => html.match(/<button[^>]*data-scene-export="mp4"[^>]*>/)?.[0];
@@ -77,6 +78,9 @@ describe('source-bound scene selection panel', () => {
     expect(html).toContain('목록 비우기');
     expect(html).toContain('role="alert"');
     expect(planButton(html)).toContain('disabled=""');
+  });
+  it('offers exactly one continuous preview action for the saved sequence', () => {
+    expect(render().match(/이어서 미리보기/g)).toHaveLength(1);
   });
   it('offers an honest empty state without creating a source binding or a fake clip', () => {
     const html = render({ project: { ...project, sceneSelection: undefined }, source: null });

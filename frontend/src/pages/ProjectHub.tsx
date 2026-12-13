@@ -229,7 +229,7 @@ export function ProjectHub() {
     setSelectedClipIds([]); setSelectingClips(false); setSceneExpanded(true); pendingPanelFocus.current = 'scene';
     notify('합본 준비 목록을 바꿨어요', '선택한 순서대로 장면을 담았어요.');
   };
-  const scenePanel = <SceneSelectionPanel project={project} source={sceneSource} assembly={assembly} pendingSave={syncStatus === 'saving' || hasUnsavedChanges}
+  const scenePanel = <SceneSelectionPanel project={project} source={sceneSource} assembly={assembly} transcript={transcriptState} pendingSave={syncStatus === 'saving' || hasUnsavedChanges}
     saveError={storageError ? syncError || '저장 상태를 확인한 뒤 합본 계획을 받아 주세요.' : ''}
     onChange={ids => !!sceneSource && setSceneSelection(project.id, ids, sceneSource)} onClear={() => {
       const cleared = clearSceneSelection(project.id); if (cleared) pendingPanelFocus.current = 'clips'; return cleared;

@@ -72,7 +72,8 @@ export async function prepareRenderCaptions(snapshot: RenderSnapshot, analysis: 
   for (const start of [...starts].sort((a, b) => a - b)) { windows.set(start, await load(start)); recheck(); }
   let captionCount = 0, wordCount = 0;
   const clips = snapshot.clips.map(clip => {
-    const { subtitle, ...edit } = clip.edit;
+    // The analysis ID belongs to the saved project. The renderer only accepts resolved layout data.
+    const { subtitle, informationAnalysisId: _analysisId, ...edit } = clip.edit;
     // OFF keeps the receiver's legacy empty-caption shape, even if a previous
     // saved ON setting left the word flag enabled. No hidden caption is sent.
     if (!edit.subtitleVisible) return { clipId: clip.clipId, edit: { ...edit, subtitleWordHighlight: false } };

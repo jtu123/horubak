@@ -452,6 +452,8 @@ class RenderSession:
         arguments += ["-t", str(duration), "-map", video_map, "-map", audio_map, "-sn", "-dn"]
         if normalized:
             filters += ",fps=30,setpts=PTS-STARTPTS"
+            # With CFR, FFmpeg 7.1 can default to 25 fps after setpts. Pin the encoder as well.
+            arguments += ["-r", "30"]
             if audio:
                 # A stream may exist in the original but have no samples after
                 # this seek. A finite silent clock keeps EOF/tails renderable;

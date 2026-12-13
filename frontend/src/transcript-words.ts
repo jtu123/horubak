@@ -23,10 +23,23 @@ export function validTranscriptWords(value: unknown, start: number, end: number)
 }
 
 /** The playback clock uses the whole current window, never a list's page/filter. */
-export function transcriptPreview(edit: EditState, items: Utterance[], time: number, hasTranscript: boolean): { edit: EditState; words: TranscriptWord[] | undefined } {
+export function transcriptPreview(edit: EditState, items: Utterance[], time: number, hasTranscript: boolean): {
+  edit: EditState; words: TranscriptWord[] | undefined; nextChange?: number;
+} {
   if (!edit.subtitleVisible || !hasTranscript) return { edit, words: undefined };
-  const active = items.find(item => time >= item.start && time < item.end);
-  return { edit: { ...edit, subtitle: active?.text ?? '' }, words: active?.words };
+  // Compute the next boundary once per caption update, not on every video frame.
+  let nextChange = edit.end;
+  for (const item of items) {
+    if (item.end <= time) continue;
+    if (item.start > time) {
+      nextChange = Math.min(nextChange, item.start);
+      continue;
+    }
+    const word = edit.subtitleWordHighlight ? item.words?.find(w => w.endSeconds > time) : undefined;
+    const boundary = word ? (time < word.startSeconds ? word.startSeconds : word.endSeconds) : item.end;
+    return { edit: { ...edit, subtitle: item.text }, words: item.words, nextChange: Math.min(nextChange, boundary) };
+  }
+  return { edit: { ...edit, subtitle: '' }, words: undefined, nextChange };
 }
 
 export function subtitleWordParts(text: string, words: TranscriptWord[] | undefined, time: number): Array<{ text: string; active: boolean }> {

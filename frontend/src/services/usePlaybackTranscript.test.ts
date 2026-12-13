@@ -12,7 +12,13 @@ const hooks = vi.hoisted(() => {
   return {
     render<T>(callback: () => T) { cursor = 0; const result = callback(); pending.splice(0).forEach(run => run()); return result; },
     useRef<T>(value: T) { const index = cursor++; if (!(index in slots)) slots[index] = { current: value }; return slots[index] as { current: T }; },
-    useState<T>(initial: T) { const index = cursor++; if (!(index in slots)) slots[index] = initial; return [slots[index] as T, (next: T) => { slots[index] = next; }] as const; },
+    useState<T>(initial: T) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = initial;
+      return [slots[index] as T, (next: T | ((prev: T) => T)) => {
+        slots[index] = typeof next === 'function' ? (next as (prev: T) => T)(slots[index] as T) : next;
+      }] as const;
+    },
     useEffect(callback: () => (() => void) | void, deps: unknown[]) {
       const index = cursor++; const previous = slots[index] as unknown[] | undefined;
       if (!previous || deps.some((value, offset) => !Object.is(value, previous[offset]))) {
@@ -25,6 +31,7 @@ const hooks = vi.hoisted(() => {
 });
 vi.mock('react', () => ({ useEffect: hooks.useEffect, useRef: hooks.useRef, useState: hooks.useState }));
 import { usePlaybackTranscript } from './usePlaybackTranscript';
+import { ApiError } from './api';
 import { transcriptPreview } from '../transcript-words';
 import { addProjectClip, normalizeProject } from '../workspace-model';
 
@@ -38,6 +45,85 @@ type Reader = (start: number, end: number, signal: AbortSignal) => Promise<Utter
 const state = (read: Reader = vi.fn(async (_start: number, _end: number, _signal: AbortSignal) => [first, second])) => ({ identity: 'owner:source:job:sha', job, loading: false, error: '', windowItems: [first], contextItems: read });
 const settle = async () => { for (let index = 0; index < 5; index++) await Promise.resolve(); };
 afterEach(() => hooks.reset());
+
+describe('sequence transcript recovery', () => {
+  const a = { start: 160, end: 200 }, b = { start: 40, end: 70 }, far = { start: 350, end: 390 };
+  const recovered = { ...first, start: 40, end: 41, words: undefined };
+
+  it('recovers a failed shared window on scene change and shares the successful result', async () => {
+    const read = vi.fn<Reader>().mockRejectedValueOnce(new Error('일시적 실패')).mockResolvedValue([recovered]);
+    const transcript = state(read);
+    const render = (clipId: string) => hooks.render(() => usePlaybackTranscript(clipId === 'A' ? a : b, transcript, { clipId }));
+    render('A'); await settle();
+    expect(render('A')).toMatchObject({ pending: false, error: '일시적 실패' });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(render('B')).toMatchObject({ pending: true, error: '', retry: undefined });
+    await settle();
+    expect(render('B')).toMatchObject({ pending: false, error: '', items: [recovered] });
+    expect(render('A').items).toEqual([recovered]);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('only retries a failed lookahead when promoted to the current scene', async () => {
+    const read = vi.fn<Reader>().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('선조회 실패')).mockResolvedValue([recovered]);
+    const transcript = state(read);
+    const render = (isFirst: boolean) => hooks.render(() => usePlaybackTranscript(isFirst ? far : b, transcript,
+      isFirst ? { clipId: 'far', next: b } : { clipId: 'B' }));
+    render(true); await settle();
+    expect(render(true)).toMatchObject({ pending: false, error: '', retry: undefined });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(render(false).pending).toBe(true);
+    await settle();
+    expect(render(false).items).toEqual([recovered]);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('caps automatic retries per retained key and accepts one explicit retry even on repeated clicks', async () => {
+    const read = vi.fn<Reader>().mockRejectedValueOnce(new Error('첫 실패')).mockRejectedValueOnce(new Error('계속 실패'))
+      .mockResolvedValue([recovered]);
+    const transcript = state(read);
+    const render = (clipId: string) => hooks.render(() => usePlaybackTranscript(b, transcript, { clipId }));
+    render('B'); await settle(); render('other'); await settle();
+    for (const clipId of ['other', 'B', 'other', 'B']) {
+      expect(render(clipId)).toMatchObject({ error: '계속 실패', pending: false });
+      await settle();
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    const retry = render('B').retry!;
+    retry(); retry();
+    expect(render('B')).toMatchObject({ pending: true, error: '', retry: undefined });
+    await settle();
+    expect(render('B')).toMatchObject({ items: [recovered], pending: false, retry: undefined });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([401, 403])('does not retry permission status %i automatically', async status => {
+    const read = vi.fn<Reader>().mockRejectedValue(new ApiError(status, 'DENIED', '권한 오류'));
+    const transcript = state(read);
+    const render = (clipId: string) => hooks.render(() => usePlaybackTranscript(a, transcript, { clipId }));
+    render('A'); await settle();
+    expect(render('other')).toMatchObject({ pending: false, error: '권한 오류' });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts a manual retry and discards stale callbacks on transcript replacement', async () => {
+    let resolve!: (items: Utterance[]) => void;
+    const read = vi.fn<Reader>().mockRejectedValueOnce(new Error('실패'))
+      .mockImplementationOnce(() => new Promise(done => { resolve = done; })).mockResolvedValue([]);
+    let transcript = state(read);
+    const render = () => hooks.render(() => usePlaybackTranscript(b, transcript, { clipId: 'B' }));
+    render(); await settle();
+    const retry = render().retry!;
+    retry(); render();
+    transcript = { ...transcript, identity: 'replacement' };
+    render();
+    expect(read.mock.calls[1][2].aborted).toBe(true);
+    retry(); resolve([recovered]); await settle();
+    expect(render()).toMatchObject({ items: [], pending: false, retry: undefined });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('independent playback transcript', () => {
   it('keeps both sides of a 290–330 clip when playback crosses 300 seconds or seeks back', async () => {

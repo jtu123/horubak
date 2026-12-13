@@ -72,6 +72,19 @@ def assembly_payload(count=2):
     return body
 
 
+@pytest.mark.parametrize("audio", [True, False])
+def test_assembly_pins_output_frame_rate_even_if_filter_rate_is_lost(tmp_path, monkeypatch, audio):
+    value = media.validate_assembly(assembly_payload())
+    session = media.AssemblySession(threading.Lock(), value, directory=tmp_path)
+    commands = []
+    monkeypatch.setattr(session, "run", commands.append)
+    session.encode_clip(value.clips[0].edit, "local-source", "segment.mp4", normalized=True, audio=audio)
+    command, = commands
+    assert command[command.index("-r") + 1] == "30"
+    assert command.index("-r") > command.index("-i")
+    assert "fps=30,setpts=PTS-STARTPTS" in command[command.index("-vf") + 1]
+
+
 def test_assembly_accepts_twenty_maximum_clips_without_changing_saved_ratios():
     body = assembly_payload(20)
     for clip in body["clips"]:

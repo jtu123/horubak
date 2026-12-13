@@ -1,8 +1,16 @@
-import type { FullJobState, FullSource } from './full-tracking-model';
+import { trackingWindowStart, type FullJobState, type FullSource } from './full-tracking-model';
 import type { SavedTranscriptSegment } from './services/analysis';
 
 export const TRANSCRIPTION_CHUNK_SECONDS = 300;
 export const TRANSCRIPT_PAGE_SIZE = 100;
+
+/** Clip context includes 20 seconds on either side and returns whole transcript windows. */
+export function transcriptContextStarts(start: number, end: number, duration: number) {
+  const first = trackingWindowStart(Math.max(0, start - 20), duration, TRANSCRIPTION_CHUNK_SECONDS);
+  const last = trackingWindowStart(Math.min(duration, end + 20), duration, TRANSCRIPTION_CHUNK_SECONDS);
+  return first === last ? [first] : [first, last];
+}
+
 export interface FullTranscriptionJob {
   id: string; state: FullJobState; source: FullSource; processedSeconds: number; duration: number;
   chunkSeconds: number; completedChunks: number; totalChunks: number; segmentCount: number;
