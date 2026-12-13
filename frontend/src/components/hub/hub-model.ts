@@ -5,9 +5,9 @@ export type HubTab = 'candidates' | 'clips' | 'source' | 'jobs';
 
 export const HUB_TABS: Array<{ value: HubTab; label: string }> = [
   { value: 'clips', label: '내 클립' },
-  { value: 'candidates', label: '추천 후보' },
-  { value: 'source', label: '원본 탐색' },
-  { value: 'jobs', label: '작업·출력' },
+  { value: 'candidates', label: 'AI 추천 장면' },
+  { value: 'source', label: '전체 영상' },
+  { value: 'jobs', label: '저장한 영상' },
 ];
 
 export const RECOMMENDATION_STATES = {

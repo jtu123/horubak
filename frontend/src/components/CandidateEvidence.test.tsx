@@ -12,7 +12,7 @@ describe('candidate original evidence', () => {
   it('renders a native evidence button with both original times even when evidence crosses the candidate boundary', () => {
     const html = renderToStaticMarkup(<CandidateEvidence candidate={candidate} disabled={false} onEvidence={() => {}} />);
     expect(html).toContain('type="button"');
-    expect(html).toContain('발화 근거 0:35부터 0:45까지 원본에서 확인');
+    expect(html).toContain('말소리 근거 0:35부터 0:45까지 원본에서 확인');
     expect(html).toContain('후보 앞에서 시작하는 설명');
     expect(html).not.toContain('disabled');
   });

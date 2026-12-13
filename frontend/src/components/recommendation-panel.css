@@ -48,3 +48,7 @@
 .purpose-note{font-size:12px;color:var(--muted,#6b7684)}
 .purpose-link{border:0;background:none;padding:0 4px;font-size:12px;color:var(--accent,#3182f6);cursor:pointer;text-decoration:underline}
 .purpose-link:disabled{color:var(--muted,#6b7684);cursor:not-allowed;text-decoration:none}
+/* 고급 설정 접기 */
+.recommendation-advanced{margin-top:12px;border-top:1px solid var(--line,#e5e8eb);padding-top:10px}
+.recommendation-advanced>summary{cursor:pointer;font-size:13px;color:var(--muted,#6b7684);font-weight:600}
+.recommendation-advanced[open]>summary{margin-bottom:10px}

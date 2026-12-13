@@ -46,7 +46,7 @@ export function EditorTrackingDialog({ open, onClose, children, returnFocusRef }
       if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
     }}>
     <div className="editor-tracking-dialog-heading">
-      <h2 id={titleId}>피사체 추적</h2>
+      <h2 id={titleId}>인물 따라가기</h2>
       <button type="button" className="icon-button" aria-label="닫기" onClick={onClose} autoFocus><X size={18} /></button>
     </div>
     <div className="editor-tracking-dialog-content">{children}</div>

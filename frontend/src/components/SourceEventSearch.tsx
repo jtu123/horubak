@@ -16,7 +16,7 @@ interface SearchDraft {
   query: string; focus: string; signals: ContentSignal[]; targetCount: number; range: AnalysisRangeDraft;
 }
 const signalLabels: Array<{ value: ContentSignal; label: string }> = [
-  { value: 'visual', label: '장면' }, { value: 'speech', label: '발화' }, { value: 'music', label: '소리' }, { value: 'screen', label: '화면 정보' },
+  { value: 'visual', label: '화면' }, { value: 'speech', label: '말소리' }, { value: 'music', label: '효과음·음악' }, { value: 'screen', label: '슬라이드·화면 글자' },
 ];
 const jobLabels = { queued: '분석 대기', running: '분석 중', cancelling: '중단 요청 중', cancelled: '분석 중단됨',
   interrupted: '실행 중단됨', failed: '분석 실패', completed: '분석 완료', partial: '일부 구간 분석됨', paused: '분석 일시중지' };

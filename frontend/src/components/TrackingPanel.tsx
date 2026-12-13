@@ -175,7 +175,7 @@ export function TrackingPanel({ project, clip, enabled, ownerId, videoUrl, onSou
   };
 
   const controls = <>
-    <div className="control-title"><h3>주요 피사체 추적</h3><span className="tiny-tag">원본 전체</span></div>
+    <div className="control-title"><h3>주요 인물 따라가기</h3><span className="tiny-tag">원본 전체</span></div>
     <p className="tracking-help">처음부터 끝까지 대상을 추적하고, 재생 위치에 맞춰 관측 결과를 보여줍니다.</p>
     {!enabled && <p className="tracking-note">로그인 후 전체 추적과 결과 저장을 사용할 수 있어요.</p>}
     {enabled && configured === false && <p className="tracking-note">전체 영상 추적 설정이 아직 준비되지 않았어요. 서버 설정 후 사용할 수 있습니다.</p>}

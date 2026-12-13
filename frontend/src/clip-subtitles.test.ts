@@ -28,7 +28,7 @@ describe('clip subtitle availability for the actual source transcript', () => {
     const result = getClipSubtitleExport(uploaded, { start: 100, end: 140 }, []);
     expect(result.available).toBe(false);
     expect(result.content).toBe('');
-    expect(result.description).toBe('저장된 전사 없음');
+    expect(result.description).toBe('만든 자막 없음');
   });
   it('disables export while fetching, outside the source, or during project processing', () => {
     expect(getClipSubtitleExport(uploaded, { start: 100, end: 140 }, transcript, true).available).toBe(false);

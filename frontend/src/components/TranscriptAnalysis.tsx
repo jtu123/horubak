@@ -5,7 +5,7 @@ import { activeTranscriptionJob, resumableTranscriptionJob, TRANSCRIPTION_CHUNK_
 import { formatSize, formatTime } from '../lib';
 import './transcript-analysis.css';
 
-const labels = { queued: '전사 대기', running: '전체 한국어 전사 중', cancelling: '전사 중단 중', cancelled: '전사 중단됨', interrupted: '전사 실행이 중단됐어요', failed: '전사 실패', completed: '전체 한국어 전사 완료' };
+const labels = { queued: '전사 대기', running: '자막 만드는 중', cancelling: '전사 중단 중', cancelled: '전사 중단됨', interrupted: '전사 실행이 중단됐어요', failed: '전사 실패', completed: '자막 만들기 완료' };
 
 export function TranscriptAnalysis({ project, enabled, transcript, onSourceReady }: {
   project: Project; videoUrl?: string; enabled: boolean; ownerId?: string;
@@ -29,10 +29,10 @@ export function TranscriptAnalysis({ project, enabled, transcript, onSourceReady
     <input ref={input} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" aria-label="전사할 원본 파일" disabled={disabled || active}
       onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void transcript.analyze(file); }} />
     <div className="transcript-analysis-actions">
-      <button type="button" className="btn secondary" disabled={disabled || active} onClick={begin}>{operation === 'preparing' ? '원본 확인 중…' : operation === 'upload' ? '원본 업로드 중…' : operation === 'start' ? '전사 시작 중…' : transcript.loading ? '전사 불러오는 중…' : job?.state === 'completed' ? '전체 전사 다시 생성' : source ? '전체 한국어 전사 시작' : transcript.selectedFile ? '원본 이어 올리고 전사' : '원본 업로드 후 전사'}</button>
+      <button type="button" className="btn secondary" disabled={disabled || active} onClick={begin}>{operation === 'preparing' ? '원본 확인 중…' : operation === 'upload' ? '원본 업로드 중…' : operation === 'start' ? '전사 시작 중…' : transcript.loading ? '자막 불러오는 중…' : job?.state === 'completed' ? '전체 전사 다시 생성' : source ? '자막 만들기 시작' : transcript.selectedFile ? '원본 이어 올리고 전사' : '원본 업로드 후 전사'}</button>
       <button type="button" className="text-link" disabled={busy || !enabled} onClick={transcript.reload}>다시 불러오기</button>
     </div>
-    {!enabled && <p className="muted">로그인 후 원본을 전사할 수 있어요.</p>}
+    {!enabled && <p className="muted">로그인하면 자막을 만들 수 있어요.</p>}
     {enabled && transcript.configured === false && <p className="muted">전체 영상 전사 저장소와 작업 서버가 아직 연결되지 않았어요.</p>}
     {!transcript.supported && <p className="field-error">최대 4GiB·10시간의 MP4·MOV 파일 원본으로 등록해 주세요.</p>}
     {source ? <p className="muted">{source.filename} · 서버 원본 연결됨</p> : <p className="muted">{transcript.selectedFile ? `${transcript.selectedFile.name} · ${formatSize(transcript.selectedFile.size)}` : '등록한 원본 파일 · 최대 4GiB·10시간'}</p>}
@@ -44,8 +44,8 @@ export function TranscriptAnalysis({ project, enabled, transcript, onSourceReady
       <strong role="status">{labels[job.state]}</strong>
       <span>{formatTime(job.processedSeconds)} / {formatTime(job.duration)} 처리 · {job.completedChunks} / {job.totalChunks} 구간 · 전사 {job.segmentCount.toLocaleString()}개</span>
       <progress aria-label="전체 영상 전사 진행" max={job.duration} value={job.processedSeconds} />
-      {active && <button type="button" className="text-link" disabled={busy || job.state === 'cancelling'} onClick={() => void transcript.cancel()}>전체 전사 중단</button>}
-      {resumableTranscriptionJob(job) && <button type="button" className="btn secondary" disabled={disabled} onClick={() => void transcript.resume()}>저장된 지점부터 전사 재개</button>}
+      {active && <button type="button" className="text-link" disabled={busy || job.state === 'cancelling'} onClick={() => void transcript.cancel()}>자막 만들기 중단</button>}
+      {resumableTranscriptionJob(job) && <button type="button" className="btn secondary" disabled={disabled} onClick={() => void transcript.resume()}>멈춘 곳부터 자막 이어 만들기</button>}
       {job.error && <p className="field-error">{job.error.message}</p>}
     </div>}
     {active && <p className="muted">이 창을 닫아도 서버 전사는 계속됩니다. 처리된 구간부터 읽을 수 있으며 맥락 검토는 전체 완료 후 사용할 수 있어요.</p>}

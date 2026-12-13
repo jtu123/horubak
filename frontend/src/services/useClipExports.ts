@@ -114,7 +114,7 @@ export function useClipExports(
   const subtitleLoading = transcript.loading || canReadTranscript && (!readState || readState.loading);
   const subtitleItems = sample ? transcript.windowItems : readState?.items ?? [];
   const baseSubtitles = project && edit ? getClipSubtitleExport(project, edit, subtitleItems, subtitleLoading)
-    : { content: '', available: false, sample: false, description: '저장된 전사 없음', suffix: '.srt' };
+    : { content: '', available: false, sample: false, description: '만든 자막 없음', suffix: '.srt' };
   const subtitles = { ...baseSubtitles, available: baseSubtitles.available && !subtitleError && !transcript.analyzing,
     description: subtitleError || (transcript.analyzing ? '전체 전사가 완료된 뒤 받을 수 있어요' : baseSubtitles.description) };
   const hasTranscript = !!transcript.job || transcript.windowItems.length > 0;

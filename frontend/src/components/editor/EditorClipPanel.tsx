@@ -51,7 +51,7 @@ export function EditorClipPanel({ project, clip, clips, tab, onTab, transcriptSt
     </> : <>
       <div className="panel-subheading"><span>{transcript.length ? '발화 근거' : '장면·이벤트 근거'}</span><b>{transcript.length || evidence.length}</b></div>
       <details className="reference-transcript-analysis" open={!transcriptState.job || transcriptState.analyzing || !!transcriptState.error || !!transcriptState.job?.error}>
-        <summary>{transcriptState.job?.state === 'completed' ? '전체 한국어 전사 완료' : '전체 영상 한국어 전사'}<ChevronDown size={13} /></summary>
+        <summary>{transcriptState.job?.state === 'completed' ? '자막 만들기 완료' : '전체 영상 한국어 전사'}<ChevronDown size={13} /></summary>
         <TranscriptAnalysis project={project} videoUrl={videoUrl} enabled={canAnalyze} ownerId={ownerId} transcript={transcriptState} onSourceReady={onSourceReady} />
       </details>
       <div className="opus-transcript-search">
@@ -70,8 +70,8 @@ export function EditorClipPanel({ project, clip, clips, tab, onTab, transcriptSt
           </button>)
           : <div className="v3-evidence-empty">
             <ScanLine size={26} />
-            <h3>{transcriptState.loading || transcriptState.windowLoading ? '전사 불러오는 중…' : transcriptState.job ? '다른 전사 구간도 확인할 수 있어요' : '저장된 전사가 없어요'}</h3>
-            <p>{transcriptState.job ? '위의 전사 구간 이동에서 확인할 위치를 선택하세요.' : '한국어 전사를 시작하거나 원본에서 직접 구간을 지정하세요.'}</p>
+            <h3>{transcriptState.loading || transcriptState.windowLoading ? '자막 불러오는 중…' : transcriptState.job ? '다른 전사 구간도 확인할 수 있어요' : '아직 만든 자막이 없어요'}</h3>
+            <p>{transcriptState.job ? '위의 전사 구간 이동에서 확인할 위치를 선택하세요.' : '자막을 만들거나 전체 영상에서 직접 구간을 정하세요.'}</p>
           </div>}
       </div>
       {sample && !transcript.length && <div className="v3-inline-note"><Info size={13} />음성 없는 영상의 샘플입니다.</div>}

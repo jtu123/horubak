@@ -21,7 +21,7 @@ const render = (value: State) => renderToStaticMarkup(<TranscriptAnalysis projec
 describe('long-video transcription controls', () => {
   it('restores a ten-hour completed server job and offers bounded result navigation', () => {
     const html = render(state({ pageCount: 20 }));
-    expect(html).toContain('전체 한국어 전사 완료');
+    expect(html).toContain('자막 만들기 완료');
     expect(html).toContain('120 / 120 구간');
     expect(html).toContain('서버 원본 연결됨');
     expect(html).toContain('max="36000"');
@@ -40,10 +40,10 @@ describe('long-video transcription controls', () => {
   });
   it('offers cancellation only for an active job and resume for a cancelled job', () => {
     const running = render(state({ job: { ...job, state: 'running', processedSeconds: 300, completedChunks: 1 }, analyzing: true }));
-    expect(running).toContain('전체 전사 중단');
+    expect(running).toContain('자막 만들기 중단');
     expect(running).toContain('이 창을 닫아도 서버 전사는 계속됩니다');
     const cancelled = render(state({ job: { ...job, state: 'cancelled' } }));
-    expect(cancelled).toContain('저장된 지점부터 전사 재개');
+    expect(cancelled).toContain('멈춘 곳부터 자막 이어 만들기');
     expect(cancelled).not.toContain('>전체 전사 중단<');
   });
 });

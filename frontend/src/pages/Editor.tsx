@@ -43,7 +43,7 @@ import '../styles/editor-history.css';
 import '../styles/editor-reference.css';
 
 type InspectorTab = 'subtitles' | 'crop' | 'ai';
-const INSPECTOR_TITLES: Record<InspectorTab, string> = { subtitles: '자막', crop: '구도', ai: 'AI 검토' };
+const INSPECTOR_TITLES: Record<InspectorTab, string> = { subtitles: '자막', crop: '화면 맞추기', ai: 'AI 도우미' };
 
 /**
  * 클립 편집 화면. 왼쪽(클립·전사), 가운데(미리보기·타임라인), 오른쪽(자막·구도·AI 검토)을 조립한다.
@@ -160,7 +160,7 @@ export function Editor() {
     const shortSource = project.duration < 30;
     const notReady = !['ready', 'completed'].includes(project.status);
     return <div className="v3-hub-empty">
-      <Layers3 size={32} /><h1>편집할 클립을 만들어주세요</h1><p>원본에서 구간을 지정하거나 추천 후보를 채택할 수 있어요.</p>
+      <Layers3 size={32} /><h1>편집할 클립을 만들어주세요</h1><p>전체 영상에서 구간을 정하거나 추천 장면을 고를 수 있어요.</p>
       <div className="v3-empty-actions">
         <Link className="btn secondary" to={'/projects/' + project.id}>프로젝트로</Link>
         <button className="btn primary" disabled={shortSource || notReady} onClick={() => { const next = createClip(project.id); if (next) setParams({ clip: next }); }}><Plus size={16} />직접 클립 만들기</button>
@@ -213,7 +213,7 @@ export function Editor() {
     if (!commit({ start: suggestion.startSeconds, end: suggestion.endSeconds, contextApplied: true, contextCorrection: {
       source: 'ai', reason: current.result.reason, beforeStart: edit.start, beforeEnd: edit.end,
       afterStart: suggestion.startSeconds, afterEnd: suggestion.endSeconds, appliedAt: new Date().toISOString() } })) return;
-    seek(suggestion.startSeconds); contextReview.close(); notify('이 클립에 맥락 보정안을 적용했어요');
+    seek(suggestion.startSeconds); contextReview.close(); notify('이 클립의 앞뒤를 다듬었어요');
   };
   const applySampleReview = (warning: NonNullable<Candidate['warning']>) => {
     const invalid = rangeError(warning.correctedStart, warning.correctedEnd, project.duration);
@@ -221,7 +221,7 @@ export function Editor() {
     commit({ start: warning.correctedStart, end: warning.correctedEnd, contextApplied: true, contextCorrection: {
       source: 'sample', reason: warning.description, beforeStart: edit.start, beforeEnd: edit.end,
       afterStart: warning.correctedStart, afterEnd: warning.correctedEnd, appliedAt: new Date().toISOString() } });
-    seek(warning.correctedStart); setReview(null); notify('이 클립에 맥락 보정안을 적용했어요');
+    seek(warning.correctedStart); setReview(null); notify('이 클립의 앞뒤를 다듬었어요');
   };
   const openInspector = (tool: InspectorTab, trigger: HTMLButtonElement, forceOpen = false) => {
     inspectorTrigger.current = trigger;
@@ -237,7 +237,7 @@ export function Editor() {
   const tools: Array<{ tab: InspectorTab; icon: typeof ShieldCheck; label: string }> = [
     { tab: 'ai', icon: ShieldCheck, label: 'AI 검토' },
     { tab: 'subtitles', icon: Subtitles, label: '자막' },
-    { tab: 'crop', icon: SlidersHorizontal, label: '구도' },
+    { tab: 'crop', icon: SlidersHorizontal, label: '화면' },
   ];
 
   return <div className="editor-page v3-editor opus-editor reference-editor" data-inspector-open={inspectorExpanded} data-timeline-collapsed={timelineCollapsed}>

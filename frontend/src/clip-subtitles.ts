@@ -26,8 +26,8 @@ export function getClipSubtitleExport(
   const invalid = rangeError(edit.start, edit.end, project.duration);
   const editable = project.status === 'ready' || project.status === 'completed';
   const content = !loading && editable && !invalid ? buildSrt(transcript, edit) : '';
-  const description = loading ? '전사 불러오는 중…' : invalid ? '클립 구간을 확인해 주세요'
-    : !editable ? '편집 준비가 끝난 뒤 받을 수 있어요' : !transcript.length ? '저장된 전사 없음'
+  const description = loading ? '자막 불러오는 중…' : invalid ? '클립 구간을 확인해 주세요'
+    : !editable ? '편집 준비가 끝난 뒤 받을 수 있어요' : !transcript.length ? '만든 자막 없음'
     : !content ? '선택 구간 내 발화 없음' : sample ? 'SRT · 샘플 전사' : 'SRT · 저장된 원본 전사';
   return { content, available: !!content, sample, description, suffix: sample ? '_sample.srt' : '.srt' };
 }

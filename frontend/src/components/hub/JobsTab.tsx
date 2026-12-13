@@ -21,7 +21,7 @@ export function JobsTab({ project, sample, clipCount, active, saveLabel, transcr
   const transcriptLabel = sample ? '제작 흐름 확인용 · 실제 AI 분석 결과가 아닙니다.'
     : transcriptState.analyzing ? '원본을 전사하고 있어요.'
       : transcriptState.items.length ? '저장된 발화 ' + (transcriptState.job?.segmentCount ?? transcriptState.windowItems.length) + '개 · 편집에서 맥락 검토 가능'
-        : '원본 탐색에서 전사를 생성해 주세요.';
+        : '[전체 영상] 탭에서 자막을 만들어 주세요.';
 
   return <>
     <div className="v3-section-heading"><div><h2>작업·출력</h2><p>편집 저장과 영상 출력은 별도의 단계입니다.</p></div></div>

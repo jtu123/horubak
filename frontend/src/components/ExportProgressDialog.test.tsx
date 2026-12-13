@@ -21,7 +21,7 @@ describe('export progress media lifetime', () => {
     const html = render(true);
     expect(html).toContain('<video');
     expect(html).toContain('/authorized-original.mp4');
-    expect(html).toContain('MP4 출력 취소');
+    expect(html).toContain('영상 만들기 취소');
     expect(html).toContain('aria-label="MP4 출력 진행"');
   });
 });

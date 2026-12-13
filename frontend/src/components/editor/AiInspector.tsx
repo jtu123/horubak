@@ -55,13 +55,13 @@ export function AiInspector({ mode, onMode, project, clip, edit, sample, selecte
         <p>{selected?.warning?.description ?? '샘플의 원본 근거를 확인하고 구간을 결정해 주세요.'}</p>
         {selected?.warning && <button className="btn secondary full" onClick={() => onReview(selected)}>보정 전후 비교<ArrowRight size={14} /></button>}
       </> : <>
-        <p>전사와 현재 클립의 앞뒤 발화를 함께 검토합니다.</p>
+        <p>클립 앞뒤의 말이 중간에 잘리지 않았는지 확인해요.</p>
         <button type="button" className="btn secondary full" disabled={contextBlocked} onClick={context.onCheck}>
-          {context.loading ? '맥락 검토 중…' : '현재 구간 맥락 확인'}<ShieldCheck size={14} />
+          {context.loading ? '맥락 검토 중…' : '앞뒤 말 잘림 확인'}<ShieldCheck size={14} />
         </button>
         {!canAnalyze ? <DisabledReason>로그인 후 사용할 수 있습니다.</DisabledReason>
-          : transcriptState.analyzing ? <DisabledReason>전사가 진행 중입니다. 완료 후 사용할 수 있습니다.</DisabledReason>
-            : !transcriptState.contextReady && <span className="v3-tool-footnote">전사 완료 후 사용할 수 있습니다. 원본 근거에서 한국어 전사를 먼저 생성해 주세요.</span>}
+          : transcriptState.analyzing ? <DisabledReason>자막을 만드는 중입니다. 끝나면 사용할 수 있습니다.</DisabledReason>
+            : !transcriptState.contextReady && <span className="v3-tool-footnote">자막을 만든 뒤 사용할 수 있습니다. [전체 영상] 탭에서 자막을 먼저 만들어 주세요.</span>}
         {rangeIssue && <p className="field-error">{rangeIssue}</p>}
         {pinnedContextIssue && <p className="field-error" role="status">{pinnedContextIssue}</p>}
         {context.error && <p className="field-error" role="alert">{context.error}</p>}

@@ -25,8 +25,8 @@ describe('source-bound scene selection panel', () => {
   it('offers a distinct MP4 action and common ratio after save while keeping the JSON plan', () => {
     const html = render({ assembly });
     expect(mp4Button(html)).not.toContain('disabled');
-    expect(html).toContain('합본 MP4 받기');
-    expect(html).toContain('aria-label="합본 화면 비율"');
+    expect(html).toContain('이어 붙인 영상 저장하기');
+    expect(html).toContain('aria-label="이어 붙인 영상 화면 비율"');
     expect(html).toContain('모든 장면에 적용 · 개별 편집값은 유지');
     expect(planButton(html)).not.toContain('disabled');
     expect(project.clips![0].edit.aspectRatio).not.toBe('16:9');
@@ -38,7 +38,7 @@ describe('source-bound scene selection panel', () => {
     expect(mp4Button(render({ assembly: { ...assembly, issue: '이 서버는 합본을 지원하지 않아요.' } }))).toContain('disabled');
     const html = render({ assembly: { ...assembly, rendering: true } });
     expect(mp4Button(html)).toContain('disabled');
-    expect(html).toContain('합본 출력 취소');
+    expect(html).toContain('영상 만들기 취소');
     expect(html).toContain('다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단');
     expect(html).not.toContain('생성 완료');
   });

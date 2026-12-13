@@ -128,7 +128,7 @@ export function NewProject() {
               </select>
               <p className="form-hint">고른 종류에 맞는 추천 목적 예시를 먼저 보여 드려요.</p></div>
             <div className="reg-name-section"><label className="field-label" htmlFor="project-name">프로젝트 이름</label><input className="text-input" id="project-name" required maxLength={80} placeholder="프로젝트 이름" value={projectTitle} onChange={event => { setTitle(event.target.value); setError(''); }} /></div>
-            {method === 'file' && canAutoTranscribe && <label className="reg-auto-transcribe"><input type="checkbox" checked={autoTranscribe} onChange={event => setAutoTranscribe(event.target.checked)} /><span><b>업로드 후 한국어 전사 자동 시작</b><small>자막 다운로드와 맥락 검토에 필요해요. 영상 길이에 따라 시간이 걸려요.</small></span></label>}
+            {method === 'file' && canAutoTranscribe && <label className="reg-auto-transcribe"><input type="checkbox" checked={autoTranscribe} onChange={event => setAutoTranscribe(event.target.checked)} /><span><b>올린 뒤 자막 자동으로 만들기</b><small>자막 다운로드와 맥락 검토에 필요해요. 영상 길이에 따라 시간이 걸려요.</small></span></label>}
           </div>
         </section>
         {uploadProgress && <div role="status" aria-live="polite" className="reg-upload-progress"><p>{registering ? uploadProgress.phase === 'saving' ? '프로젝트를 서버에 저장하고 있어요.' : uploadProgress.phase === 'verifying' ? '서버 원본을 확인하고 있어요.' : '원본 영상을 올리고 있어요.' : '등록한 프로젝트를 유지하고 있어요. 같은 파일로 재시도할 수 있어요.'}</p>{uploadProgress.phase === 'uploading' && <><progress aria-label="원본 업로드" max={uploadProgress.total} value={uploadProgress.bytes} /><span>{Math.floor(uploadProgress.bytes / uploadProgress.total * 100)}%</span></>}</div>}

@@ -69,8 +69,8 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
     saveOrder(next, next[index] ?? next[index - 1] ?? null);
   };
   const inspect = (clip: Clip) => { setPreviewId(clip.id); setTime(clip.edit.start); setPlaying(false); setEvidenceMode(false); };
-  return <section ref={root} tabIndex={-1} className="scene-selection-panel" aria-label="합본 준비">
-    <div className="scene-workflow-heading"><div><h2><Layers3 size={17} />합본 준비 <span className="muted">{order.length}/20개</span></h2>
+  return <section ref={root} tabIndex={-1} className="scene-selection-panel" aria-label="여러 장면 이어 붙이기">
+    <div className="scene-workflow-heading"><div><h2><Layers3 size={17} />여러 장면 이어 붙이기 <span className="muted">{order.length}/20개</span></h2>
       <p className="muted">선택한 장면의 재생 순서를 정하세요.</p></div>
       <button type="button" className="text-link" disabled={!selection} onClick={() => saveOrder([], null)}>목록 비우기</button></div>
     {rows.length ? <ol className="scene-selection-list">{rows.map(({ id, clip }, index) => <li key={id} data-scene-clip-id={id}>
@@ -94,21 +94,22 @@ export function SceneSelectionPanel({ project, source, pendingSave, saveError, o
     <div className="scene-selection-footer">{rows.length > 0 && !issue && <span>총 {formatTime(total)}</span>}
       <button type="button" className="btn secondary" data-scene-export="sequence" disabled={!!sequenceBlocked} title={sequenceBlocked || undefined}
         onClick={() => setSequenceOpen(true)}><PlayCircle size={15} />이어서 미리보기</button>
-      <button type="button" className="btn secondary" data-scene-export="plan" disabled={!selection || blocked || pendingSave || !!saveError} onClick={onExport}><Download size={15} />합본 계획 받기</button></div>
+      <details className="advanced-actions"><summary>고급</summary>
+        <button type="button" className="btn secondary" data-scene-export="plan" disabled={!selection || blocked || pendingSave || !!saveError} onClick={onExport}><Download size={15} />합본 계획 받기</button>
+        <p className="muted scene-selection-note">계획 받기는 JSON 파일입니다. 영상은 아래 [이어 붙인 영상 저장하기]로 받을 수 있어요.</p></details></div>
     <div className="scene-selection-footer">
-      <label>합본 화면 비율 <select aria-label="합본 화면 비율" value={assembly?.aspectRatio ?? '9:16'} disabled={!assembly || assembly.rendering}
+      <label>화면 비율 <select aria-label="이어 붙인 영상 화면 비율" value={assembly?.aspectRatio ?? '9:16'} disabled={!assembly || assembly.rendering}
         onChange={event => assembly?.setAspectRatio(event.target.value as AspectRatio)}>
         <option value="9:16">9:16 · 세로</option><option value="16:9">16:9 · 가로</option><option value="1:1">1:1 · 정사각형</option><option value="4:5">4:5 · 세로 피드</option>
       </select></label>
       <button type="button" className="btn primary" data-scene-export="mp4" disabled={!assembly || !!assembly.issue || assembly.rendering || !selection || blocked || pendingSave || !!saveError}
-        onClick={() => void assembly?.render()}><Film size={15} />{assembly?.rendering ? '합본 MP4 출력 중…' : '합본 MP4 받기'}</button>
-      {assembly?.rendering && <button type="button" className="btn secondary" onClick={assembly.cancel}>합본 출력 취소</button>}
+        onClick={() => void assembly?.render()}><Film size={15} />{assembly?.rendering ? '이어 붙인 영상 만드는 중…' : '이어 붙인 영상 저장하기'}</button>
+      {assembly?.rendering && <button type="button" className="btn secondary" onClick={assembly.cancel}>영상 만들기 취소</button>}
     </div>
     <p className="muted scene-selection-note" role="status">{assembly?.rendering ? assembly.progress || '영상 생성과 전송이 끝나면 MP4를 내려받아요.' : assembly?.issue ?? (!assembly ? '합본 출력 서버 연결 준비 중' : '모든 장면에 적용 · 개별 편집값은 유지')}</p>
     {assembly?.rendering && <p className="muted scene-selection-note">{assembly.background
       ? '이 화면을 떠나도 출력은 계속되며, 결과 화면의 출력 기록에서 받을 수 있어요.'
       : '다른 프로젝트를 포함해 저장 내용이 바뀌면 출력을 중단합니다. 저장 후 다시 시도해 주세요.'}</p>}
-    <p className="muted scene-selection-note">계획 받기는 JSON 파일입니다. MP4는 위 합본 출력으로 받을 수 있어요.</p>
     {sequenceOpen && !sequenceBlocked && <SceneSequencePreview project={project} scenes={sequence} sourceVersion={source?.uploadId} onClose={closeSequence} />}
     {preview && <Modal title="선택 장면 살펴보기" onClose={() => { setPreviewId(null); setPlaying(false); }}>
       {issue ? <p className="field-error" role="alert">{issue}</p> : <VideoPreview project={project}

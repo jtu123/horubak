@@ -17,7 +17,7 @@ import type { PurposeTranscript } from '../services/usePurposeSuggestions';
 
 const stateLabels = { queued: '추천 대기', running: '추천 분석 중', cancelling: '중단 요청 중', cancelled: '추천 중단됨', interrupted: '실행 중단됨',
   failed: '추천 실패', completed: '추천 완료', partial: '일부 구간 분석됨', paused: '추천 일시중지' };
-const signalLabels: Array<{ value: ContentSignal; label: string }> = [{ value: 'visual', label: '장면' }, { value: 'speech', label: '발화' }, { value: 'music', label: '소리' }, { value: 'screen', label: '화면 정보' }];
+const signalLabels: Array<{ value: ContentSignal; label: string }> = [{ value: 'visual', label: '화면' }, { value: 'speech', label: '말소리' }, { value: 'music', label: '효과음·음악' }, { value: 'screen', label: '슬라이드·화면 글자' }];
 export function RecommendationPanel({ project, enabled, state, transcript, onSourceReady, onInput }: {
   project: Project; enabled: boolean; state: ReturnType<typeof useRecommendations>; onSourceReady?: (id: string) => void; onInput?: (input: RecommendationInput) => void;
   /** 이 영상의 전체 전사 작업. 완료되면 영상 맞춤 목적 제안을 받는다. */
@@ -68,15 +68,13 @@ export function RecommendationPanel({ project, enabled, state, transcript, onSou
   const rangeSeconds = (values: Array<{ start: number; end: number }>) => values.reduce((sum, range) => sum + range.end - range.start, 0);
   return <section className="recommendation-panel" aria-label="목적 기반 추천" aria-busy={busy}>
     <div className="recommendation-fields">
-      <label>제작 목적<textarea maxLength={1000} rows={2} value={purpose} disabled={busy || active} onChange={event => setPurpose(event.target.value)} placeholder="어떤 장면을 남길까요?" /></label>
-      <label>관심 대상 <span className="muted">선택</span><input maxLength={200} value={focus} disabled={busy || active} onChange={event => setFocus(event.target.value)} placeholder="인물, 동작, 주제" /></label>
-      <label>후보 수<select value={count} disabled={busy || active} onChange={event => setCount(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}개</option>)}</select></label>
+      <label>어떤 장면을 찾을까요?<textarea maxLength={1000} rows={2} value={purpose} disabled={busy || active} onChange={event => setPurpose(event.target.value)} placeholder="예: 핵심 개념을 설명하는 장면" /></label>
     </div>
     {tailored.state.status !== 'hidden' && <div className="purpose-examples purpose-tailored" role="group" aria-label="이 영상 맞춤 목적 제안" aria-busy={tailored.state.status === 'loading'}>
       <span className="purpose-examples-title">이 영상 맞춤</span>
-      {tailored.state.status === 'waiting' && <span className="purpose-note">전사가 끝나면 이 영상에 맞는 목적을 제안해 드려요.</span>}
+      {tailored.state.status === 'waiting' && <span className="purpose-note">자막이 만들어지면 이 영상에 맞는 장면을 제안해 드려요.</span>}
       {tailored.state.status === 'loading' && !tailoredExamples.length && <span className="purpose-note" role="status">영상 내용을 살펴보는 중…</span>}
-      {tailoredValue?.reason === 'LOW_SPEECH' && <span className="purpose-note">발화가 적어 영상 맞춤 제안을 만들지 못했어요. 아래 일반 예시를 써 주세요.</span>}
+      {tailoredValue?.reason === 'LOW_SPEECH' && <span className="purpose-note">영상 속 말이 적어 맞춤 제안을 만들지 못했어요. 아래 일반 예시를 써 주세요.</span>}
       {tailoredExamples.map(example => <button key={example.text} type="button" className="purpose-chip" title={example.text}
         aria-pressed={purpose.trim() === example.text} disabled={busy || active} onClick={() => chooseExample(example)}>{example.label}</button>)}
       {tailored.state.status === 'error' && <span className="purpose-note" role="alert">{tailored.state.message}
@@ -98,14 +96,21 @@ export function RecommendationPanel({ project, enabled, state, transcript, onSou
       </details>
     </div>
     {pendingExample && <div className="purpose-replace" role="alert">
-      <span>직접 쓴 제작 목적을 “{pendingExample.label}” 예시로 바꿀까요?</span>
+      <span>직접 쓴 문장을 “{pendingExample.label}” 예시로 바꿀까요?</span>
       <button type="button" className="btn secondary" onClick={() => { setPurpose(pendingExample.text); setPendingExample(null); }}>바꾸기</button>
       <button type="button" className="text-link" onClick={() => setPendingExample(null)}>그대로 두기</button>
     </div>}
     {purposeTooShort(purpose) && <p className="purpose-hint" role="status">무엇을, 어디까지 담을지 적으면 추천이 정확해져요. 예: “{examples[0].text}”</p>}
-    <RecommendationRange value={draft} duration={sourceDuration} supported={rangeSupported} disabled={busy || active} onChange={setRangeDraft} />
-    <fieldset className="recommendation-signals" disabled={busy || active}><legend>활용할 근거</legend>{signalLabels.map(signal => <label key={signal.value}><input type="checkbox" checked={signals.includes(signal.value)} onChange={event => setSignals(current => event.target.checked ? [...current, signal.value] : current.filter(value => value !== signal.value))} />{signal.label}</label>)}</fieldset>
-    {!valid && <p className="field-error">제작 목적과 장면 또는 화면 근거를 선택해 주세요.</p>}
+    <details className="recommendation-advanced">
+      <summary>고급 설정 (선택)</summary>
+      <div className="recommendation-fields">
+      <label>특히 보고 싶은 사람·물건 <span className="muted">선택</span><input maxLength={200} value={focus} disabled={busy || active} onChange={event => setFocus(event.target.value)} placeholder="인물, 동작, 주제" /></label>
+      <label>찾을 장면 수<select value={count} disabled={busy || active} onChange={event => setCount(Number(event.target.value))}>{Array.from({ length: 10 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}개</option>)}</select></label>
+      </div>
+      <RecommendationRange value={draft} duration={sourceDuration} supported={rangeSupported} disabled={busy || active} onChange={setRangeDraft} />
+      <fieldset className="recommendation-signals" disabled={busy || active}><legend>AI가 참고할 것</legend>{signalLabels.map(signal => <label key={signal.value}><input type="checkbox" checked={signals.includes(signal.value)} onChange={event => setSignals(current => event.target.checked ? [...current, signal.value] : current.filter(value => value !== signal.value))} />{signal.label}</label>)}</fieldset>
+    </details>
+    {!valid && <p className="field-error">찾을 장면을 적고, 고급 설정의 “AI가 참고할 것”에서 화면 또는 슬라이드를 하나 이상 골라 주세요.</p>}
     <input ref={file} className="sr-only" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" aria-label="추천할 원본 파일" disabled={disabled || !valid || !rangeValid}
       onChange={event => { const chosen = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (chosen) generate(chosen); }} />
     <div className="recommendation-actions"><button type="button" className="btn primary" disabled={disabled || !valid || !rangeValid} onClick={submit}>{state.operation === 'upload' ? '원본 업로드 중…' : state.operation === 'preparing' ? '원본 확인 중…' : state.operation === 'start' ? '추천 시작 중…' : 'AI 추천 받기'}</button>
@@ -136,7 +141,7 @@ export function RecommendationPanel({ project, enabled, state, transcript, onSou
         {' · '}목표 개수 제한 {state.result.evaluation.coverage.targetLimited}개</p>
       {state.result.evaluation.coverage.truncatedPairs && <p className="muted">비교 한도에 도달해 일부 후보 쌍은 중복 여부를 확인하지 못했어요.</p>}
     </div>}
-    {state.resultLoading && <p role="status" className="muted">추천 후보 불러오는 중…</p>}
+    {state.resultLoading && <p role="status" className="muted">추천 장면 불러오는 중…</p>}
     {emptyMessage && <p className="muted" role="status">{emptyMessage}</p>}
     {state.notice && <p className="muted" role="status">{state.notice}</p>}{state.error && <p className="field-error" role="alert">{state.error}</p>}
   </section>;

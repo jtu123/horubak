@@ -156,26 +156,28 @@ export function ClipsTab(props: ClipsTabProps) {
           onChange={() => setSelectedClipIds(allVisibleSelected ? [] : visibleClips.map(clip => clip.id))} />전체 선택
       </label>
       <span role="status">{selectedClips.length}개 선택</span>
-      <button className="btn secondary" disabled={!selectedClips.length} onClick={exportSelected}><Download size={15} />편집 정보 받기</button>
       <button type="button" className="btn secondary" disabled={!editable || !canAnalyze || !sceneSource || !selectedClipIds.length || selectedClipIds.length > 20}
-        title={sceneIssue || undefined} onClick={prepareSavedScenes}><Layers3 size={15} />선택 장면으로 설정</button>
-      {(sceneIssue || !selectedClipIds.length) && <DisabledReason>{sceneIssue || '장면으로 설정할 클립을 먼저 선택해 주세요.'}</DisabledReason>}
+        title={sceneIssue || undefined} onClick={prepareSavedScenes}><Layers3 size={15} />선택한 클립 이어 붙이기</button>
+      {(sceneIssue || !selectedClipIds.length) && <DisabledReason>{sceneIssue || '이어 붙일 클립을 먼저 선택해 주세요.'}</DisabledReason>}
+      <details className="advanced-actions"><summary>고급</summary>
+        <button className="btn secondary" disabled={!selectedClips.length} title={!selectedClips.length ? '클립을 먼저 선택해 주세요.' : '구간·자막·화면 설정을 JSON 파일로 받아요.'}
+          onClick={exportSelected}><Download size={15} />편집 정보 파일 받기 (JSON)</button></details>
     </div>}
 
     <div className="priority-scene-disclosure" hidden={!scene.visible}>
       <div className="priority-scene-bar">
         <Layers3 size={17} aria-hidden="true" />
-        <span><b>{scene.count}개 장면 선택</b>{scene.rendering && <small role="status">합본 MP4 출력 중…</small>}</span>
+        <span><b>{scene.count}개 장면 선택</b>{scene.rendering && <small role="status">이어 붙인 영상 만드는 중…</small>}</span>
         <button ref={scene.trigger} type="button" className="btn secondary" aria-expanded={scene.open} aria-controls="scene-preparation-panel"
           disabled={scene.rendering} onClick={() => { scene.setExpanded(value => !value); if (!scene.expanded) props.focusScenePanel(); }}>
-          {scene.open ? '합본 접기' : '합본 만들기'}
+          {scene.open ? '이어 붙이기 접기' : '장면 이어 붙이기'}
         </button>
       </div>
       {!scene.open && scene.issue && <p className="priority-scene-issue field-error" role="status">{scene.issue}</p>}
       <div ref={scene.container} id="scene-preparation-panel" className="priority-disclosure-panel priority-scene-panel" tabIndex={-1} hidden={!scene.open}>
         {scene.panel}
         <button type="button" className="text-link priority-scene-close" disabled={scene.rendering}
-          onClick={() => { scene.setExpanded(false); scene.trigger.current?.focus(); }}>합본 접기<X size={14} /></button>
+          onClick={() => { scene.setExpanded(false); scene.trigger.current?.focus(); }}>이어 붙이기 접기<X size={14} /></button>
       </div>
     </div>
 
@@ -215,9 +217,9 @@ export function ClipsTab(props: ClipsTabProps) {
       : searching
         ? <div className="v3-hub-empty"><Search size={30} /><h3>검색 결과가 없어요</h3><button className="btn secondary" onClick={clearClipSearch}>검색 지우기</button></div>
         : <div className="v3-hub-empty">
-          <Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 후보를 채택하거나 원본에서 직접 구간을 정할 수 있어요.</p>
+          <Clapperboard size={32} /><h3>첫 클립을 만들어보세요</h3><p>추천 장면을 고르거나 전체 영상에서 직접 구간을 정할 수 있어요.</p>
           <button className="btn primary" disabled={!editable} title={editReason || undefined} onClick={props.onCreateClip}>직접 클립 만들기<ArrowRight size={14} /></button>
-          <button className="btn secondary" onClick={props.onShowCandidates}>추천 후보 보기</button>
+          <button className="btn secondary" onClick={props.onShowCandidates}>추천 장면 보기</button>
           {editReason && <DisabledReason>{editReason}</DisabledReason>}
         </div>}
 

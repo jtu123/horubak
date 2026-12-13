@@ -170,7 +170,7 @@ export function ProjectHub() {
   // 비활성 버튼 옆에 보여 줄 이유. 빈 문자열이면 사용할 수 있다.
   const editReason = editable ? '' : project.duration < 30 ? '30초 이상의 원본에서 클립을 만들 수 있습니다.' : '프로젝트 준비가 끝난 뒤 사용할 수 있습니다.';
   const sceneReason = (count: number) => editReason || (!canAnalyze ? '로그인 후 사용할 수 있습니다.'
-    : !sceneSource ? '원본 영상이 서버에 저장되지 않았습니다. 원본 탐색에서 원본을 연결해 주세요.'
+    : !sceneSource ? '영상이 서버에 올라가지 않았습니다. [전체 영상] 탭에서 영상을 다시 연결해 주세요.'
       : count > 20 ? '한 번에 20개 장면까지 담을 수 있습니다.' : '');
   const outputStatus = outputAvailability({ enabled: MP4_RENDER_ENABLED, authenticated: canAnalyze, config: renderConfig.config, error: renderConfig.error });
   const sourceEdit: EditState = { ...initialEdit(project.genre), start: 0, end: project.duration, subtitleVisible: false, layout: 'full', cropX: 50, cropY: 50, scale: 1, aspectRatio: match ? '16:9' : undefined };
@@ -240,7 +240,7 @@ export function ProjectHub() {
 
   return <div className="v3-project-hub priority-project-hub collection-project-hub">
     <div className="v3-hub-heading">
-      <button className="opus-hub-source-mini" aria-label="원본 탐색 열기" onClick={() => goTab('source')}><SourcePoster project={project} sourceVersion={posterSourceVersion} /></button>
+      <button className="opus-hub-source-mini" aria-label="전체 영상 보기" onClick={() => goTab('source')}><SourcePoster project={project} sourceVersion={posterSourceVersion} /></button>
       <div className="hub-source-heading">
         <Link to="/projects" className="back-link"><ArrowLeft size={15} />프로젝트</Link>
         <div className="hub-source-title">

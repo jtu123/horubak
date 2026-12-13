@@ -153,8 +153,8 @@ describe('video-specific purpose suggestions', () => {
   const panel = (transcript: { id: string; state: string; sourceSha256?: string | null } | null, enabled = true) =>
     renderToStaticMarkup(<RecommendationPanel project={project} enabled={enabled} state={state()} transcript={transcript} />);
   it('explains that suggestions come after the transcript finishes', () => {
-    expect(panel(null)).toContain('전사가 끝나면 이 영상에 맞는 목적을 제안해 드려요');
-    expect(panel({ id: 'job', state: 'running', sourceSha256: null })).toContain('전사가 끝나면');
+    expect(panel(null)).toContain('자막이 만들어지면 이 영상에 맞는 장면을 제안해 드려요');
+    expect(panel({ id: 'job', state: 'running', sourceSha256: null })).toContain('자막이 만들어지면');
   });
   it('starts loading as soon as a completed transcript is available', () => {
     const html = panel({ id: 'job', state: 'completed', sourceSha256: sha });

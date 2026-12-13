@@ -34,7 +34,7 @@ export function ExportProgressDialog({ open, status, preview, onClose, onCancel,
     </div>
     <div className="clip-export-progress-actions">
       {busy ? <>
-        <button type="button" className="btn secondary" autoFocus onClick={onCancel}>MP4 출력 취소</button>
+        <button type="button" className="btn secondary" autoFocus onClick={onCancel}>영상 만들기 취소</button>
         {background && <button type="button" className="btn secondary" onClick={onClose}>창 닫기 (출력은 계속)</button>}
       </> : <>
         <button type="button" className="btn secondary" autoFocus onClick={onClose}>편집으로 돌아가기</button>

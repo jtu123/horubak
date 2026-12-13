@@ -10,7 +10,7 @@ import type { Candidate, Clip, EditState, Project } from '../../types';
 import { AutoCropStatus } from '../AutoCropControls';
 import { SourceReconnect, VideoPreview } from '../VideoPreview';
 
-export const LAYOUT_LABELS = { speaker: '피사체 중심', full: '원본 전체', material: '자료 중심', split: '분할 화면' };
+export const LAYOUT_LABELS = { speaker: '사람 중심', full: '원본 전체', material: '자료 중심', split: '분할 화면' };
 
 /** 편집 화면 가운데 위: 화면 비율·구도 바로가기, 클립 미리보기, 선정 근거. */
 export function EditorPreviewPanel({ project, clip, edit, ratio, caption, time, playing, onTime, onPlaying, controlsTarget, sourceVersion,
@@ -44,7 +44,7 @@ export function EditorPreviewPanel({ project, clip, edit, ratio, caption, time, 
       <div className="reference-canvas-tools">
         <button type="button" aria-label={'화면 비율 ' + ratio} onClick={event => onOpenCrop(event.currentTarget)}>{ratio}</button>
         <button type="button" onClick={event => onOpenCrop(event.currentTarget)}><SlidersHorizontal size={14} />{LAYOUT_LABELS[edit.layout]}</button>
-        <button ref={trackingTrigger} type="button" aria-label="피사체 추적 열기" onClick={onOpenTracking}><Crosshair size={14} />피사체 추적</button>
+        <button ref={trackingTrigger} type="button" aria-label="피사체 추적 열기" onClick={onOpenTracking}><Crosshair size={14} />인물 따라가기</button>
       </div>
     </div>
     {mediaIssue
@@ -61,7 +61,7 @@ export function EditorPreviewPanel({ project, clip, edit, ratio, caption, time, 
         <SourceReconnect project={project} />
       </>}
     {selected && <details className="v3-reason opus-clip-reason">
-      <summary><span>{selected.evidenceKind === 'scene' ? <ScanLine size={14} /> : <FileText size={14} />}선정 근거</span><ChevronRight size={14} /></summary>
+      <summary><span>{selected.evidenceKind === 'scene' ? <ScanLine size={14} /> : <FileText size={14} />}AI가 고른 이유</span><ChevronRight size={14} /></summary>
       <div className="opus-reason-content">
         <p>{selected.reason}</p>
         {selected.evidence?.map(item => <p key={item.id} className="muted">{formatTime(item.start)} · {item.description}</p>)}

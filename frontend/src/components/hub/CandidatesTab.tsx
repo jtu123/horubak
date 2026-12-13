@@ -99,17 +99,18 @@ export function CandidatesTab(props: CandidatesTabProps) {
   return <>
     <div className="hub-result-toolbar">
       <div className="priority-candidate-toolbar">
-        <h2>추천 후보 <span>{visible.length}개</span></h2>
+        <h2>AI 추천 장면 <span>{visible.length}개</span></h2>
         <div className="priority-candidate-tools">
           {!sample && <>
             {hasCandidates && <button ref={panels.settingsTrigger} type="button" className="btn secondary" aria-expanded={settingsExpanded}
               aria-controls="recommendation-settings-panel" onClick={() => {
                 setSettingsExpanded(value => !value); if (!settingsExpanded) focusPanel('settings');
               }}>추천 설정</button>}
+            <details className="advanced-actions" open={comparisonExpanded || undefined}><summary>고급</summary>
             <button ref={panels.comparisonTrigger} type="button" className="btn secondary" aria-expanded={comparisonExpanded}
-              aria-controls="recommendation-comparison-panel" onClick={() => {
+              aria-controls="recommendation-comparison-panel" title="두 가지 목적으로 추천을 각각 받아 결과를 비교해요." onClick={() => {
                 setComparisonExpanded(value => !value); if (!comparisonExpanded) focusPanel('comparison');
-              }}>목적별 비교</button>
+              }}>목적별 비교</button></details>
           </>}
           {hasCandidates && <div className="view-toggle" role="group" aria-label="후보 보기 방식">
             <button type="button" aria-label="후보 카드 보기" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}><Grid2X2 size={16} /></button>
@@ -210,14 +211,14 @@ export function CandidatesTab(props: CandidatesTabProps) {
         : <div className="v3-hub-empty">
           <ScanLine size={32} /><h3>모든 후보를 숨겼어요</h3>
           <p>{sample ? '숨긴 후보를 복구하거나 직접 클립을 만들 수 있어요.' : '숨긴 후보를 복구하거나 원본에서 직접 구간을 선택하세요.'}</p>
-          <button className="btn secondary" onClick={props.onOpenSource}>원본 탐색<ArrowRight size={14} /></button>
+          <button className="btn secondary" onClick={props.onOpenSource}>전체 영상 보기<ArrowRight size={14} /></button>
         </div>)}
 
     {props.hiddenCount > 0 && <button className="v3-restore-link" onClick={props.onRestoreHidden}><RotateCcw size={14} />숨긴 후보 {props.hiddenCount}개 복구</button>}
 
     {!hasCandidates && <div className="priority-candidate-empty">
       <p>{recommendations.result?.emptyReason || '목적을 입력해 추천을 시작하거나 원본에서 직접 구간을 선택하세요.'}</p>
-      <button type="button" className="text-link" onClick={props.onOpenSource}>원본 탐색<ArrowRight size={14} /></button>
+      <button type="button" className="text-link" onClick={props.onOpenSource}>전체 영상 보기<ArrowRight size={14} /></button>
     </div>}
   </>;
 }

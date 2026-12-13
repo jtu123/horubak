@@ -65,9 +65,9 @@ function ExportSession({ project, clip, time, transcript, renderConfig, automati
       </div>
       {output.exportStatus.state !== 'idle' && <div className="editor-export-status" data-state={output.exportStatus.state}>
         <p role={output.exportStatus.state === 'failed' ? 'alert' : 'status'}>{output.exportStatus.message}</p>
-        {output.rendering && <button type="button" className="text-link" onClick={output.cancelRender}>MP4 출력 취소</button>}
+        {output.rendering && <button type="button" className="text-link" onClick={output.cancelRender}>영상 만들기 취소</button>}
       </div>}
-      {output.subtitleError && <p className="field-error" role="alert">{output.subtitleError}<button type="button" className="text-link" onClick={output.transcript.reload}>전사 다시 불러오기</button></p>}
+      {output.subtitleError && <p className="field-error" role="alert">{output.subtitleError}<button type="button" className="text-link" onClick={output.transcript.reload}>자막 다시 불러오기</button></p>}
     </div>
     <ExportProgressDialog open={progressOpen} status={output.exportStatus} preview={preview}
       onClose={closeProgress} onCancel={() => { output.cancelRender(); setShowProgress(false); onClose(true); }} background={output.background}

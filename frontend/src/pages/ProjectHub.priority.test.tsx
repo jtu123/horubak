@@ -63,7 +63,7 @@ describe('result-first project workspace', () => {
     const html = render();
     expect(openingTag(html, 'recommendation-settings-panel')).not.toContain('hidden');
     expect(html).toContain('목적 초안');
-    expect(html).toContain('원본 탐색');
+    expect(html).toContain('전체 영상');
   });
   it('keeps latest failures, preserved result version and comparison errors visible outside closed settings', () => {
     recommendations = { ...recommendations, showingPrevious: true, result: { resultVersion: 2 } as RecommendationState['result'],
@@ -99,7 +99,7 @@ describe('result-first project workspace', () => {
     project.sceneSelection = { schemaVersion: 1, source: { uploadId: source.uploadId, generation: source.generation, checksum: source.checksum, size: source.size, duration: source.duration }, clipIds: ['A'] };
     const html = render('clips');
     expect(html).toContain('1개 장면 선택');
-    expect(html).toContain('합본 만들기');
+    expect(html).toContain('장면 이어 붙이기');
     expect(html).not.toContain('class="priority-scene-disclosure" hidden=""');
     expect(openingTag(html, 'scene-preparation-panel')).toContain('hidden=""');
     expect(html).toContain('data-scene-export="mp4"');
@@ -122,8 +122,8 @@ describe('result-first project workspace', () => {
     const html = render('clips');
     expect(html).not.toContain('class="priority-scene-disclosure" hidden=""');
     expect(openingTag(html, 'scene-preparation-panel')).not.toContain('hidden');
-    expect(html).toContain('합본 출력 취소');
-    expect(html).toContain('합본 MP4 출력 중…');
+    expect(html).toContain('영상 만들기 취소');
+    expect(html).toContain('이어 붙인 영상 만드는 중…');
   });
 });
 

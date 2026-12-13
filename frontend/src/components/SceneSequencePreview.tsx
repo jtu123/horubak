@@ -54,7 +54,7 @@ export function SceneSequencePreview({ project, scenes, sourceVersion, onClose }
   const total = scenes.reduce((sum, clip) => sum + clip.edit.end - clip.edit.start, 0);
   const before = scenes.slice(0, index).reduce((sum, clip) => sum + clip.edit.end - clip.edit.start, 0);
   const elapsed = before + Math.min(Math.max(time - scene.edit.start, 0), scene.edit.end - scene.edit.start);
-  return <Modal title="합본 이어서 미리보기" onClose={onClose}>
+  return <Modal title="이어서 미리보기" onClose={onClose}>
     <VideoPreview project={project} edit={scene.edit} time={time} playing={playing} onTime={onTime} onPlaying={onPlaying} sourceVersion={sourceVersion} />
     <h3 className="scene-selection-preview-title">{index + 1}/{scenes.length} · {scene.title}</h3>
     <p className="muted" role="status">합본 {formatTime(elapsed)} / {formatTime(total)} · 원본 {formatTime(scene.edit.start)} — {formatTime(scene.edit.end)}

@@ -6,11 +6,11 @@ export function AutoCropControls({ edit, state, onChange }: { edit: EditState; s
     : !['speaker', 'full'].includes(edit.layout) ? '피사체 중심 또는 원본 전체 구성을 선택해 주세요.' : null;
   const issue = geometryIssue || state.toggleIssue;
   return <div className="auto-crop-controls">
-    <div className="control-title"><h3>피사체 자동 구도</h3><button type="button" className="btn secondary" role="switch" aria-label="피사체 자동 구도" aria-checked={!!edit.autoCrop}
+    <div className="control-title"><h3>사람 따라 화면 맞추기</h3><button type="button" className="btn secondary" role="switch" aria-label="피사체 자동 구도" aria-checked={!!edit.autoCrop}
       disabled={!edit.autoCrop && !!issue} onClick={() => onChange({ autoCrop: edit.autoCrop ? undefined : { version: 1, jobId: state.jobId! } })}>{edit.autoCrop ? '켜짐' : '꺼짐'}</button></div>
     <p className="settings-note">저장한 대상을 따라가며 장면이 바뀌면 구도를 전환해요. 대상을 담기 어려운 구간은 원본 전체를 보여 줍니다.</p>
     {(edit.autoCrop ? state.issue : issue) && <p className="settings-note" role="status">{edit.autoCrop ? state.issue : issue}</p>}
-    {edit.autoCrop && <button type="button" className="text-link" disabled={state.loading} onClick={state.refresh}><RefreshCw size={13} />자동 구도 다시 확인</button>}
+    {edit.autoCrop && <button type="button" className="text-link" disabled={state.loading} onClick={state.refresh}><RefreshCw size={13} />화면 맞추기 다시 확인</button>}
   </div>;
 }
 export function AutoCropStatus({ state }: { state: AutoCropState }) {

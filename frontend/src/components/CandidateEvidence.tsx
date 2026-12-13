@@ -1,7 +1,7 @@
 import { formatTime } from '../lib';
 import type { Candidate, RecommendationEvidence } from '../types';
 
-const evidenceNames = { speech: '발화', scene: '장면', sound: '소리', track: '피사체' };
+const evidenceNames = { speech: '말소리', scene: '화면', sound: '효과음', track: '인물' };
 
 export function CandidateEvidence({ candidate, disabled, onEvidence }: {
   candidate: Candidate; disabled: boolean; onEvidence: (evidence: RecommendationEvidence) => void;

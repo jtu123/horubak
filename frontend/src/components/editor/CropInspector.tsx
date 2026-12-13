@@ -28,7 +28,7 @@ export function CropInspector({ edit, commit, automaticCrop, onOpenScreenAnalysi
     <div className="control-title"><h3>화면 구성</h3><span className="tiny-tag">수동</span></div>
     <div className="layout-picker">
       <button className={edit.layout === 'speaker' ? 'selected' : ''} onClick={() => commit({ layout: 'speaker', autoCrop: undefined })}>
-        <span className="layout-glyph portrait" /><b>피사체 중심</b>
+        <span className="layout-glyph portrait" /><b>사람 중심</b>
       </button>
       <button className={edit.layout === 'full' ? 'selected' : ''} onClick={() => commit({ layout: 'full', autoCrop: undefined })}>
         <span className="layout-glyph landscape" /><b>원본 전체</b>
@@ -47,7 +47,7 @@ export function CropInspector({ edit, commit, automaticCrop, onOpenScreenAnalysi
       <input id={control.key} type="range" min={control.min} max={control.max} step={control.step} disabled={locked}
         value={edit[control.key]} onChange={event => commit({ [control.key]: Number(event.target.value) })} />
     </div>)}
-    <button className="text-link v3-reset-crop" disabled={locked} onClick={() => commit({ cropX: 50, cropY: 50, scale: 1 })}><Undo2 size={13} />구도 초기화</button>
+    <button className="text-link v3-reset-crop" disabled={locked} onClick={() => commit({ cropX: 50, cropY: 50, scale: 1 })}><Undo2 size={13} />화면 위치 초기화</button>
     {locked && <DisabledReason>자동 구도가 켜져 있어 위치와 확대를 직접 바꿀 수 없습니다. 자동 구도를 끄면 직접 조정할 수 있습니다.</DisabledReason>}
     <div className="settings-note"><ScanLine size={15} />피사체 탭에서 대상을 선택하고 자동 구도를 켤 수 있어요. 자동 구도를 끄면 기존 수동 위치와 확대를 다시 사용합니다.</div>
   </>;

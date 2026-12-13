@@ -33,7 +33,7 @@ export function ContextReviewModal({ review, edit, onClose, onShowInSource, onAp
         <p>{spokenText(items, suggestion.startSeconds, suggestion.endSeconds)}</p>
       </div>}
     </div>
-    <p className="muted">원본 발화를 확인한 뒤 보정안을 적용해 주세요.</p>
+    <p className="muted">앞뒤 말을 확인한 뒤 다듬기를 적용해 주세요.</p>
     <div className="modal-actions">
       <button className="btn secondary" onClick={onClose}>닫기</button>
       {result.status === 'expand' && suggestion && <button className="btn primary" onClick={onApply}>확인하고 적용<Check size={15} /></button>}
